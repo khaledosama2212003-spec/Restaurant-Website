@@ -1,4 +1,5 @@
 import { CheckCircle2, ChefHat, Clock, PackageCheck, Truck, XCircle } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
 import { Order, OrderStatus } from '../types';
 
 interface OrderStatusTrackerProps {
@@ -18,16 +19,20 @@ const STAGES: {
 ];
 
 export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
+  const { lang, t } = useLanguage();
+
   if (order.status === 'cancelled') {
     return (
       <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-4">
         <div className="flex items-center gap-2.5 text-[#9E1C22]">
           <XCircle className="h-5 w-5 shrink-0" />
           <div>
-            <p className="text-sm font-extrabold">تم إلغاء هذا الطلب</p>
+            <p className="text-sm font-extrabold">
+              {t('تم إلغاء هذا الطلب', 'This order was cancelled')}
+            </p>
             {order.cancelReason && (
               <p className="mt-0.5 text-xs font-semibold text-[#9E1C22]/85">
-                السبب: {order.cancelReason}
+                {t('السبب:', 'Reason:')} {order.cancelReason}
               </p>
             )}
           </div>
@@ -45,16 +50,21 @@ export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
   return (
     <div className="rounded-xl border border-[#D4A43A]/25 bg-[#FAF6EE] p-4">
       <div className="mb-3 flex items-center justify-between text-xs font-bold">
-        <span className="text-[#12100E]">تتبع حالة الطلب لحظياً</span>
+        <span className="text-[#12100E]">
+          {t('تتبع حالة الطلب لحظياً', 'Live Order Status Tracker')}
+        </span>
         <span className="text-[#9C6F14]">
-          المرحلة الحالية: {STAGES[currentIndex]?.label}
+          {t('المرحلة الحالية:', 'Current Stage:')}{' '}
+          {lang === 'en' ? STAGES[currentIndex]?.englishLabel : STAGES[currentIndex]?.label}
         </span>
       </div>
 
       {/* Animated Progress Track */}
       <div className="relative mb-5 h-2 w-full overflow-hidden rounded-full bg-[#12100E]/10">
         <div
-          className="relative h-full rounded-full bg-gradient-to-l from-[#D4A43A] to-[#9C6F14] transition-all duration-700 ease-out"
+          className={`relative h-full rounded-full ${
+            lang === 'en' ? 'bg-gradient-to-r' : 'bg-gradient-to-l'
+          } from-[#D4A43A] to-[#9C6F14] transition-all duration-700 ease-out`}
           style={{ width: `${Math.max(8, progressPercent)}%` }}
         >
           {order.status !== 'delivered' && (
@@ -95,14 +105,16 @@ export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
                   isCompleted || isCurrent ? 'text-[#12100E]' : 'text-[#12100E]/45'
                 }`}
               >
-                {stage.label}
+                {lang === 'en' ? stage.englishLabel : stage.label}
               </span>
               <span className="mt-0.5 text-[10px] font-semibold text-[#12100E]/45">
                 {logEntry
-                  ? new Date(logEntry.at).toLocaleTimeString('ar-EG', {
+                  ? new Date(logEntry.at).toLocaleTimeString(lang === 'en' ? 'en-US' : 'ar-EG', {
                       hour: '2-digit',
                       minute: '2-digit',
                     })
+                  : lang === 'en'
+                  ? stage.label
                   : stage.englishLabel}
               </span>
             </div>

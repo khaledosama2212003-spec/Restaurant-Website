@@ -3,10 +3,12 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, ExternalLink, MapPin, RotateCcw } from 'lucide-react';
 import { getActiveMapProvider, MAP_CONFIG } from '../config/mapConfig';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface DeliveryMapProps {
   lat?: number;
   lng?: number;
+  defaultZoom?: number;
   onChangeLocation: (lat: number, lng: number) => void;
   onClearLocation: () => void;
 }
@@ -14,15 +16,19 @@ interface DeliveryMapProps {
 export default function DeliveryMap({
   lat,
   lng,
+  defaultZoom,
   onChangeLocation,
   onClearLocation,
 }: DeliveryMapProps) {
+  const { t } = useLanguage();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState('');
   const provider = getActiveMapProvider();
+
+  const resolvedDefaultZoom = defaultZoom ?? MAP_CONFIG.defaultZoom;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -32,8 +38,11 @@ export default function DeliveryMap({
 
     const map = L.map(containerRef.current, {
       center: [initialLat, initialLng],
-      zoom: typeof lat === 'number' && typeof lng === 'number' ? MAP_CONFIG.locatedZoom : MAP_CONFIG.defaultZoom,
-      attributionControl: false, // Explicit attribution is always rendered visibly below the map
+      zoom:
+        typeof lat === 'number' && typeof lng === 'number'
+          ? MAP_CONFIG.locatedZoom
+          : resolvedDefaultZoom,
+      attributionControl: false,
     });
 
     L.tileLayer(provider.tileUrl, {
@@ -70,10 +79,9 @@ export default function DeliveryMap({
     mapRef.current = map;
     markerRef.current = marker;
 
-    // Ensure full-width 300px canvas tiles size properly on initial render
     const resizeTimer = window.setTimeout(() => {
       map.invalidateSize();
-    }, 100);
+    }, 120);
 
     return () => {
       window.clearTimeout(resizeTimer);
@@ -92,17 +100,19 @@ export default function DeliveryMap({
       markerRef.current.setLatLng([MAP_CONFIG.defaultCenter.lat, MAP_CONFIG.defaultCenter.lng]);
       mapRef.current.setView(
         [MAP_CONFIG.defaultCenter.lat, MAP_CONFIG.defaultCenter.lng],
-        MAP_CONFIG.defaultZoom
+        resolvedDefaultZoom
       );
     }
-  }, [lat, lng]);
+  }, [lat, lng, resolvedDefaultZoom]);
 
-  const FRIENDLY_GPS_NOTICE =
-    'مقدرناش نوصل لمكانك أوتوماتيك، مفيش مشكلة، حرّك الدبوس بإيدك على بيتك بالظبط';
+  const friendlyNotice = t(
+    'مقدرناش نوصل لمكانك أوتوماتيك، مفيش مشكلة، حرّك الدبوس بإيدك على بيتك بالظبط',
+    "We couldn't get your GPS automatically, no problem — drag or click the pin manually on the map."
+  );
 
   const handleDetectLocation = () => {
     if (!navigator.geolocation) {
-      setGeoError(FRIENDLY_GPS_NOTICE);
+      setGeoError(friendlyNotice);
       return;
     }
     setGeoError('');
@@ -119,7 +129,7 @@ export default function DeliveryMap({
         setLocating(false);
       },
       () => {
-        setGeoError(FRIENDLY_GPS_NOTICE);
+        setGeoError(friendlyNotice);
         setLocating(false);
       },
       { enableHighAccuracy: true, timeout: 9000 }
@@ -154,8 +164,11 @@ export default function DeliveryMap({
           <Crosshair className="h-3.5 w-3.5 text-[#9C6F14]" />
           <span>
             {locating
-              ? 'جاري تحديد موقعك...'
-              : 'Use My Current Location · تحديد موقعي الحالي (اختياري)'}
+              ? t('جاري تحديد موقعك...', 'Detecting location...')
+              : t(
+                  'Use My Current Location · تحديد موقعي الحالي (اختياري)',
+                  'Use My Current Location (Optional)'
+                )}
           </span>
         </button>
 
@@ -179,19 +192,22 @@ export default function DeliveryMap({
               className="inline-flex items-center gap-1 rounded-lg border border-[#12100E]/15 px-2.5 py-1 text-[11px] font-bold text-[#12100E]/70 hover:bg-[#FAF6EE]"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>إعادة ضبط الدبوس</span>
+              <span>{t('إعادة ضبط الدبوس', 'Reset Pin')}</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Required always-visible attribution and Arabic note */}
+      {/* Required always-visible attribution and note */}
       <div className="space-y-1 text-xs">
         <p className="font-semibold text-[#12100E]/75" dir="ltr">
           © OpenStreetMap contributors © CARTO
         </p>
         <p className="font-bold text-[#12100E]/70">
-          تحديد الخريطة اختياري لتأكيد الموقع فقط ولا يستبدل العنوان المكتوب.
+          {t(
+            'تحديد الخريطة اختياري لتأكيد الموقع فقط ولا يستبدل العنوان المكتوب.',
+            'Map pin confirms your location only and does not replace your written address.'
+          )}
         </p>
       </div>
     </div>

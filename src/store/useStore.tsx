@@ -1,28 +1,37 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BRANCHES,
   BRAND,
+  DEFAULT_LOYALTY_SETTINGS,
+  INITIAL_BRANCHES,
   INITIAL_REVIEWS,
-  LOYALTY_CONFIG,
   MENU_ITEMS,
+  normalizePhoneKey,
 } from '../data/restaurant';
+import { calculateOrderTotals } from '../services/paymentController';
 import {
+  Branch,
   CartItem,
+  CategoryId,
   CustomerReview,
   Expense,
+  LoyaltyCard,
+  LoyaltySettings,
   MenuItem,
   Order,
   OrderStatus,
   PaymentAuditEntry,
   PaymentMethod,
   PaymentStatus,
+  PushNotificationRecord,
+  RestaurantSettings,
   ShiftClosing,
   UserAccount,
   UserRole,
 } from '../types';
+import { showBrowserNotification } from '../utils/notifications';
 
-const STORAGE_KEY = 'getboatk_app_state_v1';
-const CHANNEL_NAME = 'getboatk_realtime_sync_v1';
+const STORAGE_KEY = 'getboatk_app_state_v2';
+const CHANNEL_NAME = 'getboatk_realtime_sync_v2';
 
 interface PersistedState {
   currentUid: string | null;
@@ -32,7 +41,13 @@ interface PersistedState {
   expenses: Expense[];
   shifts: ShiftClosing[];
   itemCosts: Record<string, number>;
+  customMenuItems: MenuItem[];
+  branches: Branch[];
   reviews: CustomerReview[];
+  loyaltyCards: Record<string, LoyaltyCard>;
+  loyaltySettings: LoyaltySettings;
+  restaurantSettings: RestaurantSettings;
+  notifications: PushNotificationRecord[];
 }
 
 export interface LiveAlert {
@@ -57,8 +72,33 @@ interface PlaceOrderInput {
   paymentReceiptDataUrl?: string;
   gatewayTransactionRef?: string;
   orderNotes?: string;
-  pointsToRedeem: number;
   deliveryFee: number;
+}
+
+interface BranchInput {
+  name: string;
+  nameEn?: string;
+  area: string;
+  areaEn?: string;
+  address: string;
+  addressEn?: string;
+  hours: string;
+  hoursEn?: string;
+  branch_lat?: number;
+  branch_lng?: number;
+}
+
+interface NewMenuItemInput {
+  name: string;
+  nameEn?: string;
+  desc: string;
+  descEn?: string;
+  price: number;
+  cost?: number;
+  category: CategoryId;
+  unit: string;
+  unitEn?: string;
+  popular?: boolean;
 }
 
 interface StoreContextValue {
@@ -68,15 +108,22 @@ interface StoreContextValue {
   cartCount: number;
   cartSubtotal: number;
   menuItems: MenuItem[];
+  branches: Branch[];
   orders: Order[];
   myOrders: Order[];
   expenses: Expense[];
   shifts: ShiftClosing[];
   reviews: CustomerReview[];
+  loyaltyCards: Record<string, LoyaltyCard>;
+  loyaltySettings: LoyaltySettings;
+  restaurantSettings: RestaurantSettings;
+  notifications: PushNotificationRecord[];
   liveAlerts: LiveAlert[];
   preselectedBranchId: string;
   setPreselectedBranchId: (branchId: string) => void;
   dismissAlert: (id: string) => void;
+  getLoyaltyCardForPhone: (phone: string) => LoyaltyCard;
+  canApplyLoyaltyRewardForPhone: (phone: string) => boolean;
 
   // Auth & Profile
   signInWithEmail: (email: string, name?: string) => UserAccount;
@@ -114,6 +161,15 @@ interface StoreContextValue {
   closeShift: (data: Omit<ShiftClosing, 'id' | 'closedByUid' | 'closedByName' | 'closedAt'>) => { ok: boolean; error?: string };
   updateItemCost: (productId: string, cost: number | undefined) => { ok: boolean; error?: string };
   setUserRole: (targetUid: string, role: UserRole) => { ok: boolean; error?: string };
+
+  // New Admin Features: Loyalty Card, Branches Map, Menu/Offers + Push Notifications, Settings
+  updateLoyaltySettings: (updates: Partial<LoyaltySettings>) => { ok: boolean; error?: string };
+  addBranch: (input: BranchInput) => { ok: boolean; error?: string };
+  updateBranch: (id: string, input: BranchInput) => { ok: boolean; error?: string };
+  deleteBranch: (id: string) => { ok: boolean; error?: string };
+  addMenuItem: (input: NewMenuItemInput) => { ok: boolean; error?: string; item?: MenuItem };
+  updateRestaurantSettings: (updates: Partial<RestaurantSettings>) => { ok: boolean; error?: string };
+  sendAdminNotification: (title: string, body: string) => { ok: boolean; error?: string };
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -146,18 +202,6 @@ function buildInitialState(): PersistedState {
       savedAddress: 'شارع طلعت حرب، وسط البلد، القاهرة',
       preferredBranchId: 'downtown',
       role: 'admin',
-      loyaltyPoints: 180,
-      pointsHistory: [
-        {
-          id: 'lp-seed-1',
-          orderId: 'ord-seed-1',
-          orderCode: '#GB-1041',
-          points: 28,
-          type: 'earned',
-          description: 'مكافأة إتمام طلب #GB-1041',
-          createdAt: isoAtOffset(-1, 16),
-        },
-      ],
       createdAt: isoAtOffset(-10, 10),
       lastLoginAt: isoAtOffset(0, 9),
     },
@@ -170,8 +214,6 @@ function buildInitialState(): PersistedState {
       savedAddress: 'وسط البلد، القاهرة',
       preferredBranchId: 'downtown',
       role: 'cashier',
-      loyaltyPoints: 0,
-      pointsHistory: [],
       createdAt: isoAtOffset(-8, 10),
       lastLoginAt: isoAtOffset(0, 9),
     },
@@ -184,18 +226,6 @@ function buildInitialState(): PersistedState {
       savedAddress: '١٤ شارع قصر النيل، الدور الثالث شقة ٦، بجوار بنك مصر',
       preferredBranchId: 'downtown',
       role: 'customer',
-      loyaltyPoints: 65,
-      pointsHistory: [
-        {
-          id: 'lp-seed-2',
-          orderId: 'ord-seed-1',
-          orderCode: '#GB-1041',
-          points: 28,
-          type: 'earned',
-          description: 'نقاط مكتسبة من طلب #GB-1041',
-          createdAt: isoAtOffset(-1, 18),
-        },
-      ],
       createdAt: isoAtOffset(-5, 12),
       lastLoginAt: isoAtOffset(0, 11),
     },
@@ -213,33 +243,38 @@ function buildInitialState(): PersistedState {
       writtenAddress: '١٤ شارع قصر النيل، الدور الثالث شقة ٦، بجوار بنك مصر',
       deliveryLat: 30.0478,
       deliveryLng: 31.2385,
+      deliveryMapLink: 'https://www.google.com/maps?q=30.0478,31.2385',
       branchId: 'downtown',
       branchName: 'فرع وسط البلد',
+      branchNameEn: 'Downtown Branch',
       items: [
         {
           productId: 'sh-arabi-chicken-double',
           name: 'وجبة عربي دجاج دبل',
+          nameEn: 'Arabi Chicken Shawarma Meal (Double)',
           price: 175,
           unit: 'وجبة',
+          unitEn: 'Meal',
           qty: 1,
           note: 'تحميص زيادة وبدون مخلل',
         },
         {
           productId: 'sh-beef-sandwich',
           name: 'شاورما لحم دمشقي (ساندوتش)',
+          nameEn: 'Damascene Beef Shawarma Wrap',
           price: 95,
           unit: 'ساندوتش',
+          unitEn: 'Sandwich',
           qty: 1,
           note: 'طحينة زيادة',
         },
       ],
       subtotal: 270,
       deliveryFee: 0,
-      pointsRedeemed: 0,
-      pointsDiscount: 0,
+      loyaltyDiscount: 0,
+      loyaltyRewardUsed: false,
+      loyaltyStampCounted: true,
       total: 270,
-      pointsEarned: 27,
-      pointsAwarded: true,
       paymentMethod: 'cash',
       paymentStatus: 'verified',
       paymentAuditLogs: [
@@ -301,25 +336,28 @@ function buildInitialState(): PersistedState {
       writtenAddress: '٢٢ شارع عباس العقاد، الدور الخامس، أمام كوك دور، مدينة نصر',
       deliveryLat: 30.0566,
       deliveryLng: 31.3365,
+      deliveryMapLink: 'https://www.google.com/maps?q=30.0566,31.3365',
       branchId: 'nasr-city',
       branchName: 'فرع مدينة نصر — عباس العقاد',
+      branchNameEn: 'Nasr City — Abbas El Akkad',
       items: [
         {
           productId: 'of-lamma-tray',
           name: 'صينية اللمة السورية',
+          nameEn: 'Syrian Gathering Tray',
           price: 450,
           unit: 'صينية',
+          unitEn: 'Tray',
           qty: 1,
           note: 'إضافة ثومية حارة جانبية',
         },
       ],
       subtotal: 450,
       deliveryFee: 0,
-      pointsRedeemed: 0,
-      pointsDiscount: 0,
+      loyaltyDiscount: 0,
+      loyaltyRewardUsed: false,
+      loyaltyStampCounted: false,
       total: 450,
-      pointsEarned: 45,
-      pointsAwarded: false,
       paymentMethod: 'vodafone_cash',
       paymentStatus: 'awaiting_verification',
       paymentRefNumber: 'VF984210',
@@ -363,25 +401,30 @@ function buildInitialState(): PersistedState {
       customerName: 'أحمد محمود',
       phone: '01098765432',
       writtenAddress: 'شارع الحجاز، روكسي، مصر الجديدة',
+      deliveryLat: 30.0915,
+      deliveryLng: 31.3168,
+      deliveryMapLink: 'https://www.google.com/maps?q=30.0915,31.3168',
       branchId: 'heliopolis',
       branchName: 'فرع مصر الجديدة',
+      branchNameEn: 'Heliopolis Branch',
       items: [
         {
           productId: 'mr-chicken',
           name: 'ماريا شاورما دجاج',
+          nameEn: 'Chicken Shawarma Maria',
           price: 120,
           unit: 'طلب',
+          unitEn: 'Order',
           qty: 2,
           note: 'بدون فلفل',
         },
       ],
       subtotal: 240,
       deliveryFee: 0,
-      pointsRedeemed: 0,
-      pointsDiscount: 0,
+      loyaltyDiscount: 0,
+      loyaltyRewardUsed: false,
+      loyaltyStampCounted: true,
       total: 240,
-      pointsEarned: 24,
-      pointsAwarded: true,
       paymentMethod: 'instapay',
       paymentStatus: 'verified',
       paymentRefNumber: 'IPN-77312',
@@ -464,7 +507,22 @@ function buildInitialState(): PersistedState {
     expenses: sampleExpenses,
     shifts: [],
     itemCosts,
+    customMenuItems: [],
+    branches: INITIAL_BRANCHES,
     reviews: INITIAL_REVIEWS,
+    loyaltyCards: {
+      '01098765432': {
+        phone: '01098765432',
+        stamps_count: 2,
+        is_reward_unlocked: false,
+        updatedAt: isoAtOffset(-1, 18),
+      },
+    },
+    loyaltySettings: DEFAULT_LOYALTY_SETTINGS,
+    restaurantSettings: {
+      whatsappNumber: BRAND.whatsappDigits,
+    },
+    notifications: [],
   };
 }
 
@@ -472,11 +530,21 @@ function loadState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return buildInitialState();
-    const parsed = JSON.parse(raw) as PersistedState;
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const initial = buildInitialState();
     if (!parsed || !parsed.users || !Array.isArray(parsed.orders)) {
-      return buildInitialState();
+      return initial;
     }
-    return parsed;
+    return {
+      ...initial,
+      ...parsed,
+      branches: Array.isArray(parsed.branches) && parsed.branches.length > 0 ? parsed.branches : initial.branches,
+      customMenuItems: Array.isArray(parsed.customMenuItems) ? parsed.customMenuItems : [],
+      loyaltyCards: parsed.loyaltyCards ?? initial.loyaltyCards,
+      loyaltySettings: { ...initial.loyaltySettings, ...(parsed.loyaltySettings ?? {}) },
+      restaurantSettings: { ...initial.restaurantSettings, ...(parsed.restaurantSettings ?? {}) },
+      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+    };
   } catch {
     return buildInitialState();
   }
@@ -484,7 +552,9 @@ function loadState(): PersistedState {
 
 function playNotificationBeep(kind: 'new' | 'cancel') {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -509,9 +579,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [preselectedBranchId, setPreselectedBranchId] = useState<string>('downtown');
   const channelRef = useRef<BroadcastChannel | null>(null);
 
+  const dispatchPush = (title: string, body: string, tag?: string) => {
+    void showBrowserNotification(title, body, tag);
+  };
+
   const persistAndBroadcast = (
     updater: (prev: PersistedState) => PersistedState,
-    alertToBroadcast?: LiveAlert
+    alertToBroadcast?: LiveAlert,
+    pushPayload?: { title: string; body: string; tag?: string }
   ) => {
     setState((prev) => {
       const next = updater(prev);
@@ -524,6 +599,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         channelRef.current.postMessage({
           state: next,
           alert: alertToBroadcast ?? null,
+          push: pushPayload ?? null,
         });
       }
       return next;
@@ -531,6 +607,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (alertToBroadcast) {
       setLiveAlerts((prev) => [alertToBroadcast, ...prev].slice(0, 6));
       playNotificationBeep(alertToBroadcast.type === 'new_order' ? 'new' : 'cancel');
+    }
+    if (pushPayload) {
+      dispatchPush(pushPayload.title, pushPayload.body, pushPayload.tag);
     }
   };
 
@@ -542,7 +621,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (event.data?.state) {
         setState((prev) => ({
           ...event.data.state,
-          // Keep each tab's active signed-in session independent if desired, or sync shared data:
           currentUid: prev.currentUid,
           cart: prev.cart,
         }));
@@ -551,6 +629,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const incomingAlert: LiveAlert = event.data.alert;
         setLiveAlerts((prev) => [incomingAlert, ...prev].slice(0, 6));
         playNotificationBeep(incomingAlert.type === 'new_order' ? 'new' : 'cancel');
+      }
+      if (event.data?.push) {
+        const p = event.data.push as { title: string; body: string; tag?: string };
+        dispatchPush(p.title, p.body, p.tag);
       }
     };
     return () => {
@@ -562,11 +644,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const currentUser = state.currentUid ? state.users[state.currentUid] ?? null : null;
 
   const menuItems = useMemo(() => {
-    return MENU_ITEMS.map((item) => ({
+    const merged = [...MENU_ITEMS, ...state.customMenuItems];
+    return merged.map((item) => ({
       ...item,
       cost: state.itemCosts[item.id] ?? item.cost,
     }));
-  }, [state.itemCosts]);
+  }, [state.itemCosts, state.customMenuItems]);
 
   const usersList = useMemo(() => Object.values(state.users), [state.users]);
 
@@ -586,6 +669,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       .filter((o) => o.customerUid === currentUser.uid)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [state.orders, currentUser]);
+
+  const getLoyaltyCardForPhone = (rawPhone: string): LoyaltyCard => {
+    const key = normalizePhoneKey(rawPhone);
+    if (key && state.loyaltyCards[key]) {
+      return state.loyaltyCards[key];
+    }
+    return {
+      phone: key,
+      stamps_count: 0,
+      is_reward_unlocked: false,
+      updatedAt: '',
+    };
+  };
+
+  const canApplyLoyaltyRewardForPhone = (rawPhone: string): boolean => {
+    if (!state.loyaltySettings.is_active) return false;
+    const key = normalizePhoneKey(rawPhone);
+    if (!key) return false;
+    const card = state.loyaltyCards[key];
+    if (!card?.is_reward_unlocked) return false;
+    const hasPendingRewardOrder = state.orders.some(
+      (o) =>
+        normalizePhoneKey(o.phone) === key &&
+        o.loyaltyRewardUsed &&
+        o.status !== 'delivered' &&
+        o.status !== 'cancelled'
+    );
+    return !hasPendingRewardOrder;
+  };
 
   const dismissAlert = (id: string) => {
     setLiveAlerts((prev) => prev.filter((a) => a.id !== id));
@@ -613,8 +725,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return updatedUser;
     }
 
-    // Server-authoritative role assignment: ONLY pre-approved admin owner email gets 'admin';
-    // every new email starts strictly as 'customer' and cannot self-assign staff roles.
     const defaultRole: UserRole =
       email === BRAND.adminOwnerEmail.toLowerCase() ? 'admin' : 'customer';
 
@@ -626,10 +736,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       phone: '',
       additionalPhone: '',
       savedAddress: '',
-      preferredBranchId: preselectedBranchId || 'downtown',
+      preferredBranchId: preselectedBranchId || state.branches[0]?.id || 'downtown',
       role: defaultRole,
-      loyaltyPoints: 0,
-      pointsHistory: [],
       createdAt: now,
       lastLoginAt: now,
     };
@@ -690,7 +798,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const cleanNote = note.trim();
     const safeQty = Math.max(1, Math.floor(qty));
     persistAndBroadcast((prev) => {
-      // Keep items separate if notes differ; merge if same product & exact same note.
       const existingIndex = prev.cart.findIndex(
         (c) => c.productId === product.id && c.note.trim() === cleanNote
       );
@@ -705,8 +812,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         lineId,
         productId: product.id,
         name: product.name,
+        nameEn: product.nameEn,
         price: product.price,
         unit: product.unit,
+        unitEn: product.unitEn,
         qty: safeQty,
         note: cleanNote,
       };
@@ -749,18 +858,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!state.cart.length) {
       return { ok: false, error: 'السلة فارغة.' };
     }
-    const branch = BRANCHES.find((b) => b.id === input.branchId);
+    const branch = state.branches.find((b) => b.id === input.branchId);
     if (!branch) {
       return { ok: false, error: 'يرجى اختيار فرع صالح.' };
     }
 
-    const subtotal = state.cart.reduce((s, i) => s + i.qty * i.price, 0);
-    const availablePoints = currentUser.loyaltyPoints;
-    const maxRedeemable = Math.min(availablePoints, subtotal);
-    const pointsRedeemed = Math.max(0, Math.min(Math.floor(input.pointsToRedeem), maxRedeemable));
-    const pointsDiscount = pointsRedeemed * LOYALTY_CONFIG.egpPerPointRedeemed;
-    const total = Math.max(0, subtotal - pointsDiscount + input.deliveryFee);
-    const pointsEarned = Math.floor(total / LOYALTY_CONFIG.egpPerPointEarned);
+    const phoneKey = normalizePhoneKey(input.phone);
+    const rewardEligible = canApplyLoyaltyRewardForPhone(phoneKey);
+    const totals = calculateOrderTotals(
+      state.cart,
+      state.loyaltySettings,
+      rewardEligible,
+      menuItems,
+      input.deliveryFee
+    );
 
     const now = new Date().toISOString();
     const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -778,7 +889,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } else if (input.paymentMethod === 'online_card') {
       paymentStatus = input.gatewayTransactionRef ? 'awaiting_verification' : 'awaiting_payment';
     } else {
-      // Vodafone Cash / InstaPay — NEVER auto-verified on upload; requires Cashier/Admin manual approval
       paymentStatus = hasConfirmationDetails ? 'awaiting_verification' : 'awaiting_payment';
     }
 
@@ -814,21 +924,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           : undefined,
       branchId: branch.id,
       branchName: branch.name,
+      branchNameEn: branch.nameEn,
       items: state.cart.map((c) => ({
         productId: c.productId,
         name: c.name,
+        nameEn: c.nameEn,
         price: c.price,
         unit: c.unit,
+        unitEn: c.unitEn,
         qty: c.qty,
         note: c.note,
       })),
-      subtotal,
-      deliveryFee: input.deliveryFee,
-      pointsRedeemed,
-      pointsDiscount,
-      total,
-      pointsEarned,
-      pointsAwarded: false,
+      subtotal: totals.subtotal,
+      deliveryFee: totals.deliveryFee,
+      loyaltyDiscount: totals.loyaltyDiscount,
+      loyaltyRewardApplied: totals.reward.applied ? totals.reward.labelAr : undefined,
+      loyaltyRewardAppliedEn: totals.reward.applied ? totals.reward.labelEn : undefined,
+      loyaltyRewardFreeItem: totals.reward.freeItemAr,
+      loyaltyRewardFreeItemEn: totals.reward.freeItemEn,
+      loyaltyRewardUsed: totals.reward.applied,
+      loyaltyStampCounted: false,
+      total: totals.total,
       paymentMethod: input.paymentMethod,
       paymentStatus,
       paymentRefNumber: input.paymentRefNumber?.trim() || undefined,
@@ -855,7 +971,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       id: `alt_${Date.now()}`,
       type: 'new_order',
       title: `طلب جديد ${code}`,
-      detail: `${newOrder.customerName} · ${branch.name} · ${total} ج.م`,
+      detail: `${newOrder.customerName} · ${branch.name} · ${totals.total} ج.م`,
       at: now,
     };
 
@@ -863,23 +979,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const user = prev.users[currentUser.uid];
       const updatedUsers = { ...prev.users };
       if (user) {
-        const nextPoints = Math.max(0, user.loyaltyPoints - pointsRedeemed);
-        const nextHistory =
-          pointsRedeemed > 0
-            ? [
-                {
-                  id: `lp_${Date.now()}`,
-                  orderId,
-                  orderCode: code,
-                  points: -pointsRedeemed,
-                  type: 'redeemed' as const,
-                  description: `استخدام نقاط خصم على طلب ${code}`,
-                  createdAt: now,
-                },
-                ...user.pointsHistory,
-              ]
-            : user.pointsHistory;
-
         updatedUsers[user.uid] = {
           ...user,
           name: input.customerName.trim(),
@@ -887,14 +986,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           additionalPhone: input.additionalPhone?.trim() || user.additionalPhone,
           savedAddress: input.writtenAddress.trim(),
           preferredBranchId: branch.id,
-          loyaltyPoints: nextPoints,
-          pointsHistory: nextHistory,
+        };
+      }
+
+      const updatedCards = { ...prev.loyaltyCards };
+      if (phoneKey && !updatedCards[phoneKey]) {
+        updatedCards[phoneKey] = {
+          phone: phoneKey,
+          stamps_count: 0,
+          is_reward_unlocked: false,
+          updatedAt: now,
         };
       }
 
       return {
         ...prev,
         users: updatedUsers,
+        loyaltyCards: updatedCards,
         cart: [],
         orders: [newOrder, ...prev.orders],
       };
@@ -918,62 +1026,107 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const now = new Date().toISOString();
 
-    persistAndBroadcast((prev) => {
-      const updatedUsers = { ...prev.users };
-      const updatedOrders = prev.orders.map((o) => {
-        if (o.id !== orderId) return o;
-        const shouldAwardPoints = nextStatus === 'delivered' && !o.pointsAwarded && o.pointsEarned > 0;
+    const deliveringPush =
+      nextStatus === 'delivering'
+        ? {
+            title: `${BRAND.name} · ${target.code}`,
+            body: 'الدليفري قرب يوصلك، جهز نفسك',
+            tag: `delivering-${target.id}`,
+          }
+        : undefined;
 
-        if (shouldAwardPoints && updatedUsers[o.customerUid]) {
-          const cust = updatedUsers[o.customerUid];
-          updatedUsers[o.customerUid] = {
-            ...cust,
-            loyaltyPoints: cust.loyaltyPoints + o.pointsEarned,
-            pointsHistory: [
+    persistAndBroadcast(
+      (prev) => {
+        const updatedCards = { ...prev.loyaltyCards };
+        const needed = Math.max(1, prev.loyaltySettings.orders_needed || 5);
+
+        const updatedOrders = prev.orders.map((o) => {
+          if (o.id !== orderId) return o;
+
+          let stampCountedNow = o.loyaltyStampCounted;
+
+          if (nextStatus === 'delivered' && o.status !== 'cancelled') {
+            const phoneKey = normalizePhoneKey(o.phone);
+            if (phoneKey) {
+              const existingCard: LoyaltyCard = updatedCards[phoneKey] ?? {
+                phone: phoneKey,
+                stamps_count: 0,
+                is_reward_unlocked: false,
+                updatedAt: now,
+              };
+
+              if (o.loyaltyRewardUsed) {
+                // Reset card to 0 after the 6th (reward) order is delivered
+                updatedCards[phoneKey] = {
+                  phone: phoneKey,
+                  stamps_count: 0,
+                  is_reward_unlocked: false,
+                  updatedAt: now,
+                };
+                stampCountedNow = true;
+              } else if (prev.loyaltySettings.is_active && !o.loyaltyStampCounted) {
+                const nextStamps = Math.min(needed, existingCard.stamps_count + 1);
+                const unlocked = nextStamps >= needed;
+                updatedCards[phoneKey] = {
+                  phone: phoneKey,
+                  stamps_count: nextStamps,
+                  is_reward_unlocked: unlocked,
+                  updatedAt: now,
+                };
+                stampCountedNow = true;
+              }
+            }
+          }
+
+          const nextPaymentStatus: PaymentStatus =
+            nextStatus === 'delivered' && o.paymentMethod === 'cash'
+              ? 'verified'
+              : o.paymentStatus;
+
+          return {
+            ...o,
+            status: nextStatus,
+            loyaltyStampCounted: stampCountedNow,
+            paymentStatus: nextPaymentStatus,
+            updatedAt: now,
+            statusHistory: [
+              ...o.statusHistory,
               {
-                id: `lp_earn_${Date.now()}`,
-                orderId: o.id,
-                orderCode: o.code,
-                points: o.pointsEarned,
-                type: 'earned',
-                description: `مكافأة إتمام طلب ${o.code}`,
-                createdAt: now,
+                status: nextStatus,
+                at: now,
+                byUid: currentUser.uid,
+                byName: currentUser.name,
+                byRole: currentUser.role,
               },
-              ...cust.pointsHistory,
             ],
           };
-        }
+        });
 
-        const nextPaymentStatus: PaymentStatus =
-          nextStatus === 'delivered' && o.paymentMethod === 'cash'
-            ? 'verified'
-            : o.paymentStatus;
+        const nextNotifications =
+          deliveringPush
+            ? [
+                {
+                  id: `notif_${Date.now()}`,
+                  title: deliveringPush.title,
+                  body: deliveringPush.body,
+                  kind: 'delivering' as const,
+                  createdAt: now,
+                  byName: currentUser.name,
+                },
+                ...prev.notifications,
+              ].slice(0, 40)
+            : prev.notifications;
 
         return {
-          ...o,
-          status: nextStatus,
-          pointsAwarded: o.pointsAwarded || shouldAwardPoints,
-          paymentStatus: nextPaymentStatus,
-          updatedAt: now,
-          statusHistory: [
-            ...o.statusHistory,
-            {
-              status: nextStatus,
-              at: now,
-              byUid: currentUser.uid,
-              byName: currentUser.name,
-              byRole: currentUser.role,
-            },
-          ],
+          ...prev,
+          loyaltyCards: updatedCards,
+          orders: updatedOrders,
+          notifications: nextNotifications,
         };
-      });
-
-      return {
-        ...prev,
-        users: updatedUsers,
-        orders: updatedOrders,
-      };
-    });
+      },
+      undefined,
+      deliveringPush
+    );
 
     return { ok: true };
   };
@@ -982,7 +1135,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser) {
       return { ok: false, error: 'يرجى تسجيل الدخول أولاً.' };
     }
-    // Enforce strict server-equivalent RBAC: Cashiers CANNOT cancel orders!
     if (currentUser.role === 'cashier') {
       return { ok: false, error: 'إلغاء الطلب صلاحية العميل أو الإدارة فقط.' };
     }
@@ -1010,32 +1162,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       at: now,
     };
 
-    persistAndBroadcast((prev) => {
-      const updatedUsers = { ...prev.users };
-      // Refund redeemed loyalty points if the order was cancelled before delivery
-      if (target.pointsRedeemed > 0 && updatedUsers[target.customerUid]) {
-        const cust = updatedUsers[target.customerUid];
-        updatedUsers[target.customerUid] = {
-          ...cust,
-          loyaltyPoints: cust.loyaltyPoints + target.pointsRedeemed,
-          pointsHistory: [
-            {
-              id: `lp_refund_${Date.now()}`,
-              orderId: target.id,
-              orderCode: target.code,
-              points: target.pointsRedeemed,
-              type: 'refunded',
-              description: `استرداد نقاط بعد إلغاء طلب ${target.code}`,
-              createdAt: now,
-            },
-            ...cust.pointsHistory,
-          ],
-        };
-      }
-
-      return {
+    persistAndBroadcast(
+      (prev) => ({
         ...prev,
-        users: updatedUsers,
         orders: prev.orders.map((o) =>
           o.id !== orderId
             ? o
@@ -1061,8 +1190,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 ],
               }
         ),
-      };
-    }, cancelAlert);
+      }),
+      cancelAlert
+    );
 
     return { ok: true };
   };
@@ -1309,6 +1439,215 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
+  const updateLoyaltySettings: StoreContextValue['updateLoyaltySettings'] = (updates) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      loyaltySettings: {
+        ...prev.loyaltySettings,
+        ...updates,
+        orders_needed: Math.max(1, Math.min(20, Math.round(updates.orders_needed ?? prev.loyaltySettings.orders_needed))),
+      },
+    }));
+    return { ok: true };
+  };
+
+  const addBranch: StoreContextValue['addBranch'] = (input) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    if (!input.name.trim() || !input.address.trim()) {
+      return { ok: false, error: 'يرجى إدخال اسم الفرع والعنوان المكتوب.' };
+    }
+    const hasCoords = typeof input.branch_lat === 'number' && typeof input.branch_lng === 'number';
+    const newBranch: Branch = {
+      id: `br_${Date.now()}`,
+      name: input.name.trim(),
+      nameEn: input.nameEn?.trim() || input.name.trim(),
+      area: input.area.trim() || 'القاهرة الكبرى',
+      areaEn: input.areaEn?.trim() || input.area.trim() || 'Greater Cairo',
+      address: input.address.trim(),
+      addressEn: input.addressEn?.trim() || input.address.trim(),
+      hours: input.hours.trim() || 'يومياً ١١:٠٠ صباحاً — ٣:٠٠ فجراً',
+      hoursEn: input.hoursEn?.trim() || 'Daily 11:00 AM — 3:00 AM',
+      branch_lat: hasCoords ? input.branch_lat : undefined,
+      branch_lng: hasCoords ? input.branch_lng : undefined,
+      branch_maps_link: hasCoords
+        ? `https://www.google.com/maps?q=${input.branch_lat},${input.branch_lng}`
+        : undefined,
+    };
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      branches: [...prev.branches, newBranch],
+    }));
+    return { ok: true };
+  };
+
+  const updateBranch: StoreContextValue['updateBranch'] = (id, input) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    if (!input.name.trim() || !input.address.trim()) {
+      return { ok: false, error: 'يرجى إدخال اسم الفرع والعنوان المكتوب.' };
+    }
+    const hasCoords = typeof input.branch_lat === 'number' && typeof input.branch_lng === 'number';
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      branches: prev.branches.map((b) =>
+        b.id !== id
+          ? b
+          : {
+              ...b,
+              name: input.name.trim(),
+              nameEn: input.nameEn?.trim() || b.nameEn || input.name.trim(),
+              area: input.area.trim() || b.area,
+              areaEn: input.areaEn?.trim() || b.areaEn || input.area.trim(),
+              address: input.address.trim(),
+              addressEn: input.addressEn?.trim() || b.addressEn || input.address.trim(),
+              hours: input.hours.trim() || b.hours,
+              hoursEn: input.hoursEn?.trim() || b.hoursEn || input.hours.trim(),
+              branch_lat: hasCoords ? input.branch_lat : undefined,
+              branch_lng: hasCoords ? input.branch_lng : undefined,
+              branch_maps_link: hasCoords
+                ? `https://www.google.com/maps?q=${input.branch_lat},${input.branch_lng}`
+                : undefined,
+            }
+      ),
+    }));
+    return { ok: true };
+  };
+
+  const deleteBranch: StoreContextValue['deleteBranch'] = (id) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    if (state.branches.length <= 1) {
+      return { ok: false, error: 'يجب الإبقاء على فرع واحد على الأقل.' };
+    }
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      branches: prev.branches.filter((b) => b.id !== id),
+    }));
+    return { ok: true };
+  };
+
+  const addMenuItem: StoreContextValue['addMenuItem'] = (input) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    if (!input.name.trim() || input.price <= 0) {
+      return { ok: false, error: 'يرجى إدخال اسم الصنف وسعر صحيح.' };
+    }
+    const now = new Date().toISOString();
+    const newItem: MenuItem = {
+      id: `item_${Date.now()}`,
+      name: input.name.trim(),
+      nameEn: input.nameEn?.trim() || input.name.trim(),
+      desc: input.desc.trim() || 'محضر طازج على الطريقة الدمشقية الأصلية.',
+      descEn: input.descEn?.trim() || 'Freshly prepared with authentic Damascene seasoning.',
+      price: Number(input.price),
+      cost: typeof input.cost === 'number' && input.cost >= 0 ? Number(input.cost) : undefined,
+      category: input.category,
+      unit: input.unit.trim() || 'طلب',
+      unitEn: input.unitEn?.trim() || 'Order',
+      popular: Boolean(input.popular),
+      sort: MENU_ITEMS.length + state.customMenuItems.length + 1,
+    };
+
+    const isOffer = newItem.category === 'offers';
+    const pushBody = isOffer
+      ? `عرض جديد! ${newItem.name}`
+      : `صنف جديد! جرب ${newItem.name} دلوقتي`;
+
+    const pushPayload = {
+      title: BRAND.name,
+      body: pushBody,
+      tag: `menu-${newItem.id}`,
+    };
+
+    persistAndBroadcast(
+      (prev) => ({
+        ...prev,
+        customMenuItems: [...prev.customMenuItems, newItem],
+        notifications: [
+          {
+            id: `notif_${Date.now()}`,
+            title: pushPayload.title,
+            body: pushPayload.body,
+            kind: isOffer ? ('new_offer' as const) : ('new_dish' as const),
+            createdAt: now,
+            byName: currentUser.name,
+          },
+          ...prev.notifications,
+        ].slice(0, 40),
+      }),
+      undefined,
+      pushPayload
+    );
+
+    return { ok: true, item: newItem };
+  };
+
+  const updateRestaurantSettings: StoreContextValue['updateRestaurantSettings'] = (updates) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    const cleanPhone = (updates.whatsappNumber ?? state.restaurantSettings.whatsappNumber).replace(/[^\d]/g, '');
+    if (cleanPhone.length < 8) {
+      return { ok: false, error: 'يرجى إدخال رقم واتساب صحيح بالصيغة الدولية (مثال: 201229222208).' };
+    }
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      restaurantSettings: {
+        ...prev.restaurantSettings,
+        ...updates,
+        whatsappNumber: cleanPhone,
+      },
+    }));
+    return { ok: true };
+  };
+
+  const sendAdminNotification: StoreContextValue['sendAdminNotification'] = (title, body) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    if (!body.trim()) {
+      return { ok: false, error: 'يرجى كتابة نص الإشعار.' };
+    }
+    const cleanTitle = title.trim() || BRAND.name;
+    const cleanBody = body.trim();
+    const now = new Date().toISOString();
+
+    const pushPayload = {
+      title: cleanTitle,
+      body: cleanBody,
+      tag: `admin-${Date.now()}`,
+    };
+
+    persistAndBroadcast(
+      (prev) => ({
+        ...prev,
+        notifications: [
+          {
+            id: `notif_${Date.now()}`,
+            title: cleanTitle,
+            body: cleanBody,
+            kind: 'custom' as const,
+            createdAt: now,
+            byName: currentUser.name,
+          },
+          ...prev.notifications,
+        ].slice(0, 40),
+      }),
+      undefined,
+      pushPayload
+    );
+
+    return { ok: true };
+  };
+
   return (
     <StoreContext.Provider
       value={{
@@ -1318,15 +1657,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         cartCount,
         cartSubtotal,
         menuItems,
+        branches: state.branches,
         orders: state.orders,
         myOrders,
         expenses: state.expenses,
         shifts: state.shifts,
         reviews: state.reviews,
+        loyaltyCards: state.loyaltyCards,
+        loyaltySettings: state.loyaltySettings,
+        restaurantSettings: state.restaurantSettings,
+        notifications: state.notifications,
         liveAlerts,
         preselectedBranchId,
         setPreselectedBranchId,
         dismissAlert,
+        getLoyaltyCardForPhone,
+        canApplyLoyaltyRewardForPhone,
         signInWithEmail,
         signOut,
         updateMyProfile,
@@ -1346,6 +1692,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         closeShift,
         updateItemCost,
         setUserRole,
+        updateLoyaltySettings,
+        addBranch,
+        updateBranch,
+        deleteBranch,
+        addMenuItem,
+        updateRestaurantSettings,
+        sendAdminNotification,
       }}
     >
       {children}

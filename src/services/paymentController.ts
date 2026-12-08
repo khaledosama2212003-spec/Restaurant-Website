@@ -1,5 +1,5 @@
-import { CartItem, PaymentMethod } from '../types';
-import { LOYALTY_CONFIG } from '../data/restaurant';
+import { AppLang } from '../i18n/LanguageContext';
+import { CartItem, LoyaltySettings, MenuItem, PaymentMethod } from '../types';
 
 export interface PaymentGatewayConfig {
   provider: 'paymob' | 'kashier' | 'stripe' | null;
@@ -10,10 +10,9 @@ export interface PaymentGatewayConfig {
 }
 
 export const PAYMENT_GATEWAY_CONFIG: PaymentGatewayConfig = {
-  // Change provider and set isConfigured = true once your server-side session endpoint is connected.
   provider: null,
   isConfigured: false,
-  defaultDeliveryFee: 0, // 0 indicates delivery fee determined by area / free promotional delivery
+  defaultDeliveryFee: 0,
   maxReceiptSizeBytes: 8 * 1024 * 1024, // 8 MB
   allowedReceiptMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
 };
@@ -28,15 +27,26 @@ export interface CheckoutValidationInput {
   paymentSenderPhone: string;
   paymentRefNumber: string;
   items: CartItem[];
+  lang?: AppLang;
+}
+
+export interface LoyaltyRewardEvaluation {
+  applied: boolean;
+  discount: number;
+  labelAr: string;
+  labelEn: string;
+  freeItemAr?: string;
+  freeItemEn?: string;
+  hintAr?: string;
+  hintEn?: string;
 }
 
 export interface CheckoutTotals {
   subtotal: number;
   deliveryFee: number;
-  pointsRedeemed: number;
-  pointsDiscount: number;
+  loyaltyDiscount: number;
   total: number;
-  pointsWillEarn: number;
+  reward: LoyaltyRewardEvaluation;
 }
 
 export interface OnlinePaymentPayload {
@@ -56,59 +66,186 @@ export interface OnlinePaymentResult {
   message: string;
 }
 
-export function calculateOrderTotals(
+export function describeLoyaltyReward(
+  settings: LoyaltySettings,
+  menuItems: MenuItem[]
+): { labelAr: string; labelEn: string } {
+  const targetItem = menuItems.find((m) => m.id === settings.reward_item_id);
+  const itemAr = targetItem?.name || 'صنف مختار';
+  const itemEn = targetItem?.nameEn || targetItem?.name || 'Selected Item';
+
+  switch (settings.reward_type) {
+    case 'free_order':
+      return {
+        labelAr: 'الاوردر مجاني بالكامل',
+        labelEn: '100% Free Order',
+      };
+    case 'free_meal':
+      return {
+        labelAr: `وجبة مجانية مع الاوردر (${itemAr})`,
+        labelEn: `Free Meal with Order (${itemEn})`,
+      };
+    case 'free_extra':
+      return {
+        labelAr: `إضافة مجانية مع الاوردر (${itemAr})`,
+        labelEn: `Free Extra with Order (${itemEn})`,
+      };
+    case 'discount_50_order':
+      return {
+        labelAr: 'خصم 50% على الاوردر بالكامل',
+        labelEn: '50% Off Entire Order',
+      };
+    case 'discount_50_item':
+      return {
+        labelAr: `خصم 50% على ${itemAr}`,
+        labelEn: `50% Off ${itemEn}`,
+      };
+  }
+}
+
+export function evaluateLoyaltyReward(
+  cart: CartItem[],
   subtotal: number,
-  requestedPointsToRedeem: number,
-  availablePoints: number,
+  settings: LoyaltySettings,
+  isRewardUnlocked: boolean,
+  menuItems: MenuItem[]
+): LoyaltyRewardEvaluation {
+  if (!settings.is_active || !isRewardUnlocked) {
+    return {
+      applied: false,
+      discount: 0,
+      labelAr: '',
+      labelEn: '',
+    };
+  }
+
+  const safeSubtotal = Math.max(0, Math.round(subtotal));
+  const targetItem = menuItems.find((m) => m.id === settings.reward_item_id);
+  const { labelAr, labelEn } = describeLoyaltyReward(settings, menuItems);
+
+  if (settings.reward_type === 'free_order') {
+    return {
+      applied: true,
+      discount: safeSubtotal,
+      labelAr,
+      labelEn,
+    };
+  }
+
+  if (settings.reward_type === 'discount_50_order') {
+    return {
+      applied: true,
+      discount: Math.round(safeSubtotal * 0.5),
+      labelAr,
+      labelEn,
+    };
+  }
+
+  if (settings.reward_type === 'free_meal' || settings.reward_type === 'free_extra') {
+    const inCart = targetItem ? cart.find((c) => c.productId === targetItem.id) : undefined;
+    if (inCart && targetItem) {
+      return {
+        applied: true,
+        discount: Math.min(safeSubtotal, targetItem.price),
+        labelAr,
+        labelEn,
+      };
+    }
+    if (targetItem) {
+      return {
+        applied: true,
+        discount: 0,
+        labelAr,
+        labelEn,
+        freeItemAr: targetItem.name,
+        freeItemEn: targetItem.nameEn || targetItem.name,
+      };
+    }
+    return { applied: true, discount: 0, labelAr, labelEn };
+  }
+
+  if (settings.reward_type === 'discount_50_item') {
+    const inCart = targetItem ? cart.find((c) => c.productId === targetItem.id) : undefined;
+    if (inCart && targetItem) {
+      return {
+        applied: true,
+        discount: Math.min(safeSubtotal, Math.round(targetItem.price * 0.5)),
+        labelAr,
+        labelEn,
+      };
+    }
+    return {
+      applied: false,
+      discount: 0,
+      labelAr,
+      labelEn,
+      hintAr: `هدية كارت الولاء جاهزة: ${labelAr} — أضف الصنف للسلة لتطبيق الخصم تلقائياً`,
+      hintEn: `Loyalty reward ready: ${labelEn} — add this item to cart to apply automatically`,
+    };
+  }
+
+  return { applied: false, discount: 0, labelAr: '', labelEn: '' };
+}
+
+export function calculateOrderTotals(
+  cart: CartItem[],
+  loyaltySettings: LoyaltySettings,
+  isRewardUnlocked: boolean,
+  menuItems: MenuItem[],
   deliveryFee = PAYMENT_GATEWAY_CONFIG.defaultDeliveryFee
 ): CheckoutTotals {
-  const safeSubtotal = Math.max(0, Math.round(subtotal));
-  const safeAvailable = Math.max(0, Math.floor(availablePoints));
-  const maxRedeemablePoints = Math.min(
-    safeAvailable,
-    Math.floor(safeSubtotal / LOYALTY_CONFIG.egpPerPointRedeemed)
+  const subtotal = Math.max(
+    0,
+    Math.round(cart.reduce((s, item) => s + item.qty * item.price, 0))
   );
-  const pointsRedeemed = Math.max(0, Math.min(Math.floor(requestedPointsToRedeem), maxRedeemablePoints));
-  const pointsDiscount = pointsRedeemed * LOYALTY_CONFIG.egpPerPointRedeemed;
-  const total = Math.max(0, safeSubtotal - pointsDiscount + deliveryFee);
-  const pointsWillEarn = Math.floor(total / LOYALTY_CONFIG.egpPerPointEarned);
+  const reward = evaluateLoyaltyReward(
+    cart,
+    subtotal,
+    loyaltySettings,
+    isRewardUnlocked,
+    menuItems
+  );
+  const loyaltyDiscount = Math.min(subtotal, Math.max(0, reward.discount));
+  const total = Math.max(0, subtotal - loyaltyDiscount + deliveryFee);
 
   return {
-    subtotal: safeSubtotal,
+    subtotal,
     deliveryFee,
-    pointsRedeemed,
-    pointsDiscount,
+    loyaltyDiscount,
     total,
-    pointsWillEarn,
+    reward,
   };
 }
 
-export function validateReceiptFile(file: File): { valid: boolean; error?: string } {
+export function validateReceiptFile(file: File, lang: AppLang = 'ar'): { valid: boolean; error?: string } {
   if (!PAYMENT_GATEWAY_CONFIG.allowedReceiptMimeTypes.includes(file.type)) {
     return {
       valid: false,
-      error: 'يرجى رفع صورة إيصال صالحة فقط (JPG أو PNG أو WebP).',
+      error:
+        lang === 'en'
+          ? 'Please upload a valid image receipt only (JPG, PNG, or WebP).'
+          : 'يرجى رفع صورة إيصال صالحة فقط (JPG أو PNG أو WebP).',
     };
   }
   if (file.size > PAYMENT_GATEWAY_CONFIG.maxReceiptSizeBytes) {
     return {
       valid: false,
-      error: 'حجم صورة الإيصال يتجاوز الحد الأقصى المسموح به (8 ميجابايت).',
+      error:
+        lang === 'en'
+          ? 'Receipt image size exceeds the 8 MB limit.'
+          : 'حجم صورة الإيصال يتجاوز الحد الأقصى المسموح به (8 ميجابايت).',
     };
   }
   return { valid: true };
 }
 
-/**
- * Compresses an uploaded receipt image in-browser so storage stays fast and compact.
- */
 export async function compressReceiptImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('ملف الصورة غير صالح.'));
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         const maxDim = 1100;
         let { width, height } = img;
@@ -135,54 +272,53 @@ export async function compressReceiptImage(file: File): Promise<string> {
 }
 
 export function validateCheckoutForm(input: CheckoutValidationInput): string | null {
+  const isEn = input.lang === 'en';
   if (!input.items.length) {
-    return 'السلة فارغة، أضف أصنافاً أولاً قبل إتمام الطلب.';
+    return isEn
+      ? 'Your cart is empty. Please add items before checking out.'
+      : 'السلة فارغة، أضف أصنافاً أولاً قبل إتمام الطلب.';
   }
   if (input.customerName.trim().length < 2) {
-    return 'يرجى كتابة الاسم الكامل (حرفين على الأقل).';
+    return isEn
+      ? 'Please enter your full name (at least 2 characters).'
+      : 'يرجى كتابة الاسم الكامل (حرفين على الأقل).';
   }
   const cleanPhone = input.phone.trim().replace(/\s+/g, '');
   if (!/^01[0125][0-9]{8}$/.test(cleanPhone)) {
-    return 'يرجى إدخال رقم موبايل مصري صحيح (11 رقم يبدأ بـ 01).';
+    return isEn
+      ? 'Please enter a valid Egyptian mobile number (11 digits starting with 01).'
+      : 'يرجى إدخال رقم موبايل مصري صحيح (11 رقم يبدأ بـ 01).';
   }
   const cleanExtra = input.additionalPhone.trim().replace(/\s+/g, '');
   if (cleanExtra && !/^01[0125][0-9]{8}$/.test(cleanExtra)) {
-    return 'رقم الموبايل الإضافي غير صحيح (يجب أن يكون 11 رقم يبدأ بـ 01).';
+    return isEn
+      ? 'Invalid secondary phone number (must be 11 digits starting with 01).'
+      : 'رقم الموبايل الإضافي غير صحيح (يجب أن يكون 11 رقم يبدأ بـ 01).';
   }
   if (!input.branchId) {
-    return 'يرجى اختيار الفرع الأقرب للتوصيل.';
+    return isEn
+      ? 'Please select the nearest branch.'
+      : 'يرجى اختيار الفرع الأقرب للتوصيل.';
   }
-  // Mandatory written address — completely independent from GPS map pin
   if (input.writtenAddress.trim().length < 8) {
-    return 'يرجى كتابة العنوان التفصيلي يدوياً (الشارع، رقم العمارة، الدور، الشقة، علامة مميزة).';
+    return isEn
+      ? 'Please enter your full written address (street, building, floor, apartment, landmark).'
+      : 'يرجى كتابة العنوان التفصيلي يدوياً (الشارع، رقم العمارة، الدور، الشقة، علامة مميزة).';
   }
-  // Sender phone on Vodafone Cash / InstaPay is optional, but if entered must be 11 valid digits
   if (input.paymentMethod === 'vodafone_cash' || input.paymentMethod === 'instapay') {
     const sender = input.paymentSenderPhone.trim().replace(/\s+/g, '');
     if (sender && !/^01[0125][0-9]{8}$/.test(sender)) {
-      return 'الرقم المحوّل منه غير صحيح (يجب أن يكون 11 رقم يبدأ بـ 01 أو اتركه فارغاً).';
+      return isEn
+        ? 'Invalid sender mobile number (11 digits starting with 01, or leave empty).'
+        : 'الرقم المحوّل منه غير صحيح (يجب أن يكون 11 رقم يبدأ بـ 01 أو اتركه فارغاً).';
     }
-    // Note: paymentRefNumber is strictly OPTIONAL as requested.
   }
   return null;
 }
 
-/**
- * Dedicated gateway controller seam for future Paymob / Kashier / Stripe integration.
- * Never collects or stores raw PAN/CVV numbers inside this application.
- */
 export async function processOnlinePayment(
   orderData: OnlinePaymentPayload
 ): Promise<OnlinePaymentResult> {
-  // TODO: Replace this mock block with actual Payment Gateway SDK / API request here
-  // Example for Paymob / Kashier / Stripe:
-  // const response = await fetch('/api/payments/create-session', {
-  //   method: 'POST',
-  //   headers: { 'Content-Type': 'application/json' },
-  //   body: JSON.stringify(orderData),
-  // });
-  // return await response.json();
-
   return new Promise((resolve) => {
     setTimeout(() => {
       const ref = `SIM-${orderData.orderCode.replace('#', '')}-${Math.random()

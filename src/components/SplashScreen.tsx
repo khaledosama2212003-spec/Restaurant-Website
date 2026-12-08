@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { BRAND, BRAND_LOGO } from '../data/restaurant';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface SplashScreenProps {
   onComplete: () => void;
 }
 
 export default function SplashScreen({ onComplete }: SplashScreenProps) {
+  const { t } = useLanguage();
   const [fading, setFading] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
@@ -21,9 +23,9 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
   return (
     <div
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0D0C0B] text-[#FAF6EE] transition-opacity duration-400 ${
-        fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        fading ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
-      aria-label="شاشة تحميل مطعم جيت بوئتك"
+      aria-label={t('شاشة تحميل مطعم جيت بوئتك', 'Get Boatk loading screen')}
     >
       <div className="relative flex flex-col items-center justify-center px-6">
         <div className="relative flex h-44 w-44 items-center justify-center sm:h-52 sm:w-52">
@@ -33,15 +35,19 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
             {!logoError ? (
               <img
                 src={BRAND_LOGO}
-                alt={BRAND.name}
+                alt={t(BRAND.name, BRAND.englishName)}
                 referrerPolicy="no-referrer"
                 onError={() => setLogoError(true)}
                 className="h-full w-full object-cover"
               />
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center bg-[#141210] text-center">
-                <span className="font-display text-3xl text-[#D4A43A]">{BRAND.shortName}</span>
-                <span className="text-xs text-[#FAF6EE]/70">منذ {BRAND.since}</span>
+                <span className="font-display text-3xl text-[#D4A43A]">
+                  {t(BRAND.shortName, BRAND.englishName)}
+                </span>
+                <span className="text-xs text-[#FAF6EE]/70">
+                  {t(`منذ ${BRAND.since}`, `Since ${BRAND.since}`)}
+                </span>
               </div>
             )}
           </div>
@@ -49,10 +55,13 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
 
         <div className="mt-7 text-center">
           <h1 className="font-display text-3xl tracking-wide text-[#D4A43A] sm:text-4xl">
-            {BRAND.name}
+            {t(BRAND.name, BRAND.englishName)}
           </h1>
           <p className="mt-1.5 text-xs font-semibold text-[#FAF6EE]/70 sm:text-sm">
-            الطعم الدمشقي الفاخر منذ {BRAND.since}
+            {t(
+              `الطعم الدمشقي الفاخر منذ ${BRAND.since}`,
+              `Authentic Damascene Taste Since ${BRAND.since}`
+            )}
           </p>
         </div>
 

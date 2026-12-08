@@ -2,8 +2,10 @@ import { useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { Check, Copy, Download, Printer } from 'lucide-react';
 import { BRAND, BRAND_LOGO } from '../data/restaurant';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export default function QrPage() {
+  const { t } = useLanguage();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -34,13 +36,18 @@ export default function QrPage() {
       <div className="rounded-3xl border border-[#D4A43A]/40 bg-[#0D0C0B] p-8 text-[#FAF6EE] shadow-2xl">
         <img
           src={BRAND_LOGO}
-          alt={BRAND.name}
+          alt={t(BRAND.name, BRAND.englishName)}
           referrerPolicy="no-referrer"
           className="mx-auto h-16 w-16 rounded-full border border-[#D4A43A]/50 object-cover"
         />
-        <h1 className="font-display mt-3 text-3xl text-[#D4A43A]">{BRAND.name}</h1>
+        <h1 className="font-display mt-3 text-3xl text-[#D4A43A]">
+          {t(BRAND.name, BRAND.englishName)}
+        </h1>
         <p className="mt-1 text-xs font-bold text-[#FAF6EE]/70">
-          امسح الكود بالكاميرا لفتح المنيو والطلب أونلاين فوراً
+          {t(
+            'امسح الكود بالكاميرا لفتح المنيو والطلب أونلاين فوراً',
+            'Scan the QR code to open our menu and order online instantly'
+          )}
         </p>
 
         <div
@@ -67,7 +74,7 @@ export default function QrPage() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A43A] px-4 py-2.5 text-xs font-extrabold text-[#0D0C0B]"
           >
             <Download className="h-4 w-4" />
-            <span>حفظ الصورة PNG</span>
+            <span>{t('حفظ الصورة PNG', 'Download PNG')}</span>
           </button>
 
           <button
@@ -76,7 +83,7 @@ export default function QrPage() {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A43A]/40 bg-[#171513] px-4 py-2.5 text-xs font-extrabold text-[#FAF6EE]"
           >
             {copied ? <Check className="h-4 w-4 text-[#D4A43A]" /> : <Copy className="h-4 w-4" />}
-            <span>{copied ? 'تم نسخ الرابط' : 'نسخ الرابط'}</span>
+            <span>{copied ? t('تم نسخ الرابط', 'Copied!') : t('نسخ الرابط', 'Copy Link')}</span>
           </button>
 
           <button
@@ -85,7 +92,7 @@ export default function QrPage() {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#FAF6EE]/20 bg-[#171513] px-4 py-2.5 text-xs font-extrabold text-[#FAF6EE]"
           >
             <Printer className="h-4 w-4" />
-            <span>طباعة</span>
+            <span>{t('طباعة', 'Print')}</span>
           </button>
         </div>
       </div>

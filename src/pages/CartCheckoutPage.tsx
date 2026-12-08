@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  ExternalLink,
+  Gift,
   Lock,
   MapPin,
   MessageCircle,
@@ -12,21 +14,23 @@ import {
   Phone,
   Plus,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import DeliveryMap from '../components/DeliveryMap';
 import {
-  BRANCHES,
   BRAND,
   formatEgp,
   getWhatsAppUrl,
-  LOYALTY_CONFIG,
   PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_LABELS_EN,
 } from '../data/restaurant';
+import { useLanguage } from '../i18n/LanguageContext';
 import {
   calculateOrderTotals,
   compressReceiptImage,
+  describeLoyaltyReward,
   PAYMENT_GATEWAY_CONFIG,
   processOnlinePayment,
   validateCheckoutForm,
@@ -44,26 +48,27 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const {
     currentUser,
     cart,
-    cartSubtotal,
+    menuItems,
+    branches,
+    loyaltySettings,
+    restaurantSettings,
     preselectedBranchId,
+    getLoyaltyCardForPhone,
+    canApplyLoyaltyRewardForPhone,
     updateCartItem,
     removeCartItem,
     placeOrder,
   } = useStore();
+  const { lang, t } = useLanguage();
 
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [additionalPhone, setAdditionalPhone] = useState('');
-  const [branchId, setBranchId] = useState(preselectedBranchId || 'downtown');
-  // Mandatory written address — NEVER auto-filled by GPS
+  const [branchId, setBranchId] = useState(preselectedBranchId || branches[0]?.id || 'downtown');
   const [writtenAddress, setWrittenAddress] = useState('');
   const [deliveryLat, setDeliveryLat] = useState<number | undefined>(undefined);
   const [deliveryLng, setDeliveryLng] = useState<number | undefined>(undefined);
   const [orderNotes, setOrderNotes] = useState('');
-
-  // Loyalty points redemption
-  const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false);
-  const [pointsToRedeem, setPointsToRedeem] = useState(0);
 
   // Payment fields (Cash, Vodafone Cash, InstaPay, Online Card) — NO Visa on Delivery!
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
@@ -74,7 +79,6 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const [receiptError, setReceiptError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Online Card simulation status
   const [simulatingGateway, setSimulatingGateway] = useState(false);
   const [gatewaySimResult, setGatewaySimResult] = useState<{
     transactionRef: string;
@@ -85,41 +89,37 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const [formError, setFormError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
 
-  // Pre-fill saved profile fields (written address only from saved profile, NEVER from GPS)
   useEffect(() => {
     if (currentUser) {
       setCustomerName((prev) => prev || currentUser.name || '');
       setPhone((prev) => prev || currentUser.phone || '');
       setAdditionalPhone((prev) => prev || currentUser.additionalPhone || '');
       setWrittenAddress((prev) => prev || currentUser.savedAddress || '');
-      if (currentUser.preferredBranchId) {
+      if (currentUser.preferredBranchId && branches.some((b) => b.id === currentUser.preferredBranchId)) {
         setBranchId(currentUser.preferredBranchId);
       }
     }
-  }, [currentUser]);
+  }, [currentUser, branches]);
 
-  const availablePoints = currentUser?.loyaltyPoints ?? 0;
-  const maxRedeemable = Math.min(availablePoints, cartSubtotal);
-
-  useEffect(() => {
-    if (!useLoyaltyPoints) {
-      setPointsToRedeem(0);
-    } else {
-      setPointsToRedeem(maxRedeemable);
-    }
-  }, [useLoyaltyPoints, maxRedeemable]);
+  const activePhone = phone.trim() || currentUser?.phone || '';
+  const loyaltyCard = getLoyaltyCardForPhone(activePhone);
+  const isRewardUnlocked = canApplyLoyaltyRewardForPhone(activePhone);
+  const totalNeeded = Math.max(1, loyaltySettings.orders_needed || 5);
+  const rewardDesc = describeLoyaltyReward(loyaltySettings, menuItems);
 
   const totals = useMemo(
     () =>
       calculateOrderTotals(
-        cartSubtotal,
-        useLoyaltyPoints ? pointsToRedeem : 0,
-        availablePoints,
+        cart,
+        loyaltySettings,
+        isRewardUnlocked,
+        menuItems,
         PAYMENT_GATEWAY_CONFIG.defaultDeliveryFee
       ),
-    [cartSubtotal, useLoyaltyPoints, pointsToRedeem, availablePoints]
+    [cart, loyaltySettings, isRewardUnlocked, menuItems]
   );
 
+  const selectedBranch = branches.find((b) => b.id === branchId) || branches[0];
   const hasMapLocation = typeof deliveryLat === 'number' && typeof deliveryLng === 'number';
   const googleMapsLink = hasMapLocation
     ? `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`
@@ -132,30 +132,78 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     extraPhone?: string;
     branch: string;
     address: string;
-    itemsList: { name: string; qty: number; price: number; note: string }[];
+    itemsList: { name: string; nameEn?: string; qty: number; price: number; note: string }[];
+    subtotalAmount: number;
+    loyaltyDiscountAmount: number;
+    loyaltyRewardLabel?: string;
     totalAmount: number;
     payMethod: PaymentMethod;
     mapLink?: string;
+    notes?: string;
   }) => {
+    const isEn = lang === 'en';
+    const itemLines = opts.itemsList.map((item) => {
+      const iName = isEn ? item.nameEn || item.name : item.name;
+      const lineTotal = formatEgp(item.price * item.qty, lang);
+      return isEn
+        ? `- ${iName} - Qty: ${item.qty} - ${lineTotal}${item.note ? ` (Note: ${item.note})` : ''}`
+        : `- ${iName} - الكمية: ${item.qty} - ${lineTotal}${item.note ? ` (ملاحظة: ${item.note})` : ''}`;
+    });
+
+    if (isEn) {
+      const lines = [
+        opts.code
+          ? `New Order from ${BRAND.englishName} (${opts.code})`
+          : `New Order from ${BRAND.englishName}`,
+        `Customer Name: ${opts.name || 'Not specified'}`,
+        `Phone: ${opts.phoneVal || 'Not specified'}${opts.extraPhone ? ` / ${opts.extraPhone}` : ''}`,
+        `Branch: ${opts.branch}`,
+        `Items:`,
+        ...itemLines,
+        `Subtotal: ${formatEgp(opts.subtotalAmount, 'en')}`,
+      ];
+      if (opts.loyaltyDiscountAmount > 0 || opts.loyaltyRewardLabel) {
+        lines.push(
+          `Loyalty Card Discount: ${
+            opts.loyaltyDiscountAmount > 0 ? `-${formatEgp(opts.loyaltyDiscountAmount, 'en')}` : ''
+          }${opts.loyaltyRewardLabel ? ` (${opts.loyaltyRewardLabel})` : ''}`
+        );
+      }
+      lines.push(`Total: ${formatEgp(opts.totalAmount, 'en')}`);
+      lines.push(`Payment Method: ${PAYMENT_METHOD_LABELS_EN[opts.payMethod]}`);
+      lines.push(`Written Address: ${opts.address || 'Not specified'}`);
+      if (opts.mapLink) {
+        lines.push(`Map Location: ${opts.mapLink}`);
+      }
+      lines.push(`Customer Notes: ${opts.notes?.trim() || 'None'}`);
+      return lines.join('\n');
+    }
+
     const lines = [
-      opts.code ? `طلب جديد من موقع ${BRAND.name} (${opts.code})` : `طلب جديد من موقع ${BRAND.name}`,
-      `الاسم: ${opts.name || 'غير محدد'}`,
-      `الموبايل: ${opts.phoneVal || 'غير محدد'}${opts.extraPhone ? ` / ${opts.extraPhone}` : ''}`,
+      opts.code
+        ? `طلب جديد من ${BRAND.name} (${opts.code})`
+        : `طلب جديد من ${BRAND.name}`,
+      `اسم العميل: ${opts.name || 'غير محدد'}`,
+      `رقم التليفون: ${opts.phoneVal || 'غير محدد'}${opts.extraPhone ? ` / ${opts.extraPhone}` : ''}`,
       `الفرع: ${opts.branch}`,
-      `العنوان المكتوب: ${opts.address || 'غير محدد'}`,
-      `طريقة الدفع: ${PAYMENT_METHOD_LABELS[opts.payMethod]}`,
-      `الأصناف:`,
-      ...opts.itemsList.map(
-        (item) =>
-          `- ${item.qty}× ${item.name} (${formatEgp(item.price * item.qty)})${
-            item.note ? ` — ملاحظة: ${item.note}` : ''
-          }`
-      ),
-      `الإجمالي: ${formatEgp(opts.totalAmount)}`,
+      `الاصناف:`,
+      ...itemLines,
+      `المجموع: ${formatEgp(opts.subtotalAmount, 'ar')}`,
     ];
+    if (opts.loyaltyDiscountAmount > 0 || opts.loyaltyRewardLabel) {
+      lines.push(
+        `الخصم من كارت الولاء: ${
+          opts.loyaltyDiscountAmount > 0 ? `-${formatEgp(opts.loyaltyDiscountAmount, 'ar')}` : ''
+        }${opts.loyaltyRewardLabel ? ` (${opts.loyaltyRewardLabel})` : ''}`
+      );
+    }
+    lines.push(`الإجمالي النهائي: ${formatEgp(opts.totalAmount, 'ar')}`);
+    lines.push(`طريقة الدفع: ${PAYMENT_METHOD_LABELS[opts.payMethod]}`);
+    lines.push(`العنوان المكتوب: ${opts.address || 'غير محدد'}`);
     if (opts.mapLink) {
       lines.push(`الموقع على الخريطة: ${opts.mapLink}`);
     }
+    lines.push(`ملاحظات العميل: ${opts.notes?.trim() || 'لا يوجد'}`);
     return lines.join('\n');
   };
 
@@ -173,9 +221,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     setReceiptError('');
     const file = e.target.files?.[0];
     if (!file) return;
-    const check = validateReceiptFile(file);
+    const check = validateReceiptFile(file, lang);
     if (!check.valid) {
-      setReceiptError(check.error || 'ملف غير صالح.');
+      setReceiptError(check.error || t('ملف غير صالح.', 'Invalid file.'));
       return;
     }
     try {
@@ -183,7 +231,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       setPaymentReceiptDataUrl(compressed);
       setReceiptFileName(file.name);
     } catch (err) {
-      setReceiptError(err instanceof Error ? err.message : 'تعذر معالجة الصورة.');
+      setReceiptError(err instanceof Error ? err.message : t('تعذر معالجة الصورة.', 'Image error.'));
     }
   };
 
@@ -220,7 +268,12 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     }
 
     if (!hasMapLocation) {
-      setFormError('من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة');
+      setFormError(
+        t(
+          'من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة',
+          'Please pin your location on the map so delivery reaches you fast'
+        )
+      );
       return;
     }
 
@@ -234,6 +287,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       paymentSenderPhone,
       paymentRefNumber,
       items: cart,
+      lang,
     });
 
     if (validationError) {
@@ -244,7 +298,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     let gatewayRef = gatewaySimResult?.transactionRef;
 
     if (paymentMethod === 'online_card') {
-      setSubmitPhase('جاري تجهيز جلسة الدفع الإلكتروني...');
+      setSubmitPhase(t('جاري تجهيز جلسة الدفع الإلكتروني...', 'Preparing payment gateway session...'));
       const gwRes = await processOnlinePayment({
         orderCode: `GB-${String(Date.now()).slice(-4)}`,
         amount: totals.total,
@@ -257,7 +311,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       gatewayRef = gwRes.transactionRef;
     }
 
-    setSubmitPhase('جاري حفظ الطلب وإرساله للمطبخ...');
+    setSubmitPhase(t('جاري حفظ الطلب وإرساله للمطبخ...', 'Saving order and sending to kitchen...'));
     const result = placeOrder({
       customerName,
       phone,
@@ -272,75 +326,94 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       paymentReceiptDataUrl,
       gatewayTransactionRef: gatewayRef,
       orderNotes,
-      pointsToRedeem: totals.pointsRedeemed,
       deliveryFee: totals.deliveryFee,
     });
 
     setSubmitPhase(null);
     if (!result.ok) {
-      setFormError('error' in result ? result.error : 'تعذر إرسال الطلب.');
+      setFormError('error' in result ? result.error : t('تعذر إرسال الطلب.', 'Failed to place order.'));
       return;
     }
     setConfirmedOrder(result.order);
   };
 
   if (confirmedOrder) {
+    const confirmedMapLink =
+      confirmedOrder.deliveryMapLink ||
+      (typeof confirmedOrder.deliveryLat === 'number' &&
+      typeof confirmedOrder.deliveryLng === 'number'
+        ? `https://www.google.com/maps?q=${confirmedOrder.deliveryLat},${confirmedOrder.deliveryLng}`
+        : undefined);
+
     return (
       <div className="mx-auto max-w-xl py-6">
         <div className="rounded-3xl border border-[#D4A43A]/35 bg-[#FFFDF9] p-6 text-center shadow-lg sm:p-8">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#0D0C0B] text-[#D4A43A]">
             <CheckCircle2 className="h-9 w-9" />
           </div>
-          <p className="mt-4 text-xs font-bold text-[#9C6F14]">تم استلام طلبك بنجاح</p>
+          <p className="mt-4 text-xs font-bold text-[#9C6F14]">
+            {t('تم استلام طلبك بنجاح', 'Your order has been received')}
+          </p>
           <h1 className="mt-1 text-2xl font-black text-[#12100E]">
-            رقم الطلب <span className="font-mono-num text-[#9C6F14]">{confirmedOrder.code}</span>
+            {t('رقم الطلب', 'Order Code')}{' '}
+            <span className="font-mono-num text-[#9C6F14]">{confirmedOrder.code}</span>
           </h1>
           <p className="mt-2 text-sm text-[#12100E]/70">
-            تم توجيه الطلب إلى <strong>{confirmedOrder.branchName}</strong>. يمكنك متابعة كل مرحلة لحظياً من صفحة «طلباتي».
+            {t('تم توجيه الطلب إلى', 'Order sent to')}{' '}
+            <strong>
+              {lang === 'en'
+                ? confirmedOrder.branchNameEn || confirmedOrder.branchName
+                : confirmedOrder.branchName}
+            </strong>
+            .{' '}
+            {t(
+              'يمكنك متابعة كل مرحلة لحظياً من صفحة «طلباتي».',
+              'Track every stage live from "My Orders".'
+            )}
           </p>
 
-          <div className="mt-6 space-y-2 rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 text-right text-xs">
+          <div
+            className={`mt-6 space-y-2 rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 ${
+              lang === 'en' ? 'text-left' : 'text-right'
+            } text-xs`}
+          >
             <div className="flex justify-between">
-              <span className="text-[#12100E]/65">الإجمالي النهائي</span>
+              <span className="text-[#12100E]/65">{t('الإجمالي النهائي', 'Final Total')}</span>
               <span className="font-mono-num font-black text-[#12100E]">
-                {formatEgp(confirmedOrder.total)}
+                {formatEgp(confirmedOrder.total, lang)}
               </span>
             </div>
-            {confirmedOrder.pointsDiscount > 0 && (
+            {confirmedOrder.loyaltyRewardUsed && (
               <div className="flex justify-between text-[#1B6B3A]">
-                <span>خصم نقاط الولاء ({confirmedOrder.pointsRedeemed} نقطة)</span>
-                <span className="font-mono-num font-bold">
-                  - {formatEgp(confirmedOrder.pointsDiscount)}
+                <span className="font-bold">
+                  {t('هدية كارت الولاء المطبقة', 'Loyalty Card Reward Applied')}
+                </span>
+                <span className="font-bold">
+                  {lang === 'en'
+                    ? confirmedOrder.loyaltyRewardAppliedEn || confirmedOrder.loyaltyRewardApplied
+                    : confirmedOrder.loyaltyRewardApplied}
+                  {confirmedOrder.loyaltyDiscount > 0
+                    ? ` (-${formatEgp(confirmedOrder.loyaltyDiscount, lang)})`
+                    : ''}
                 </span>
               </div>
             )}
             <div className="flex justify-between">
-              <span className="text-[#12100E]/65">النقاط المتوقعة عند التسليم</span>
-              <span className="font-mono-num font-extrabold text-[#9C6F14]">
-                +{confirmedOrder.pointsEarned} نقطة
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#12100E]/65">العنوان المكتوب</span>
+              <span className="text-[#12100E]/65">{t('العنوان المكتوب', 'Written Address')}</span>
               <span className="max-w-[240px] truncate font-bold text-[#12100E]">
                 {confirmedOrder.writtenAddress}
               </span>
             </div>
-            {(confirmedOrder.deliveryMapLink ||
-              (typeof confirmedOrder.deliveryLat === 'number' &&
-                typeof confirmedOrder.deliveryLng === 'number')) && (
+            {confirmedMapLink && (
               <div className="flex justify-between">
-                <span className="text-[#12100E]/65">رابط الموقع</span>
+                <span className="text-[#12100E]/65">{t('رابط الموقع', 'Map Pin Link')}</span>
                 <a
-                  href={
-                    confirmedOrder.deliveryMapLink ||
-                    `https://www.google.com/maps?q=${confirmedOrder.deliveryLat},${confirmedOrder.deliveryLng}`
-                  }
+                  href={confirmedMapLink}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-bold text-[#9C6F14] hover:underline"
                 >
-                  فتح على خرائط جوجل
+                  {t('فتح على خرائط جوجل', 'Open in Google Maps')}
                 </a>
               </div>
             )}
@@ -352,7 +425,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               onClick={() => onNavigate('orders')}
               className="flex-1 rounded-xl bg-[#0D0C0B] py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
             >
-              متابعة الطلب لحظياً
+              {t('متابعة الطلب لحظياً', 'Track Order Live')}
             </button>
             <a
               href={getWhatsAppUrl(
@@ -361,25 +434,31 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   name: confirmedOrder.customerName,
                   phoneVal: confirmedOrder.phone,
                   extraPhone: confirmedOrder.additionalPhone,
-                  branch: confirmedOrder.branchName,
+                  branch:
+                    lang === 'en'
+                      ? confirmedOrder.branchNameEn || confirmedOrder.branchName
+                      : confirmedOrder.branchName,
                   address: confirmedOrder.writtenAddress,
                   itemsList: confirmedOrder.items,
+                  subtotalAmount: confirmedOrder.subtotal,
+                  loyaltyDiscountAmount: confirmedOrder.loyaltyDiscount,
+                  loyaltyRewardLabel:
+                    lang === 'en'
+                      ? confirmedOrder.loyaltyRewardAppliedEn || confirmedOrder.loyaltyRewardApplied
+                      : confirmedOrder.loyaltyRewardApplied,
                   totalAmount: confirmedOrder.total,
                   payMethod: confirmedOrder.paymentMethod,
-                  mapLink:
-                    confirmedOrder.deliveryMapLink ||
-                    (typeof confirmedOrder.deliveryLat === 'number' &&
-                    typeof confirmedOrder.deliveryLng === 'number'
-                      ? `https://www.google.com/maps?q=${confirmedOrder.deliveryLat},${confirmedOrder.deliveryLng}`
-                      : undefined),
-                })
+                  mapLink: confirmedMapLink,
+                  notes: confirmedOrder.orderNotes,
+                }),
+                restaurantSettings.whatsappNumber
               )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] py-3 text-sm font-extrabold text-[#12100E] transition hover:border-[#D4A43A]"
             >
               <MessageCircle className="h-4 w-4 text-[#9C6F14]" />
-              <span>إرسال الطلب واتساب</span>
+              <span>{t('اطلب على واتساب', 'Order on WhatsApp')}</span>
             </a>
           </div>
         </div>
@@ -394,16 +473,21 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FAF6EE] text-[#9C6F14]">
             <ShoppingBag className="h-7 w-7" />
           </div>
-          <h1 className="mt-4 text-xl font-black text-[#12100E]">سلة الطلبات فارغة</h1>
+          <h1 className="mt-4 text-xl font-black text-[#12100E]">
+            {t('سلة الطلبات فارغة', 'Your Cart is Empty')}
+          </h1>
           <p className="mt-1.5 text-sm text-[#12100E]/65">
-            تصفح المنيو الدمشقي وأضف وجباتك المفضلة مع ملاحظاتك الخاصة لكل صنف.
+            {t(
+              'تصفح المنيو الدمشقي وأضف وجباتك المفضلة مع ملاحظاتك الخاصة لكل صنف.',
+              'Browse our Damascene menu and add your favorite dishes with custom notes.'
+            )}
           </p>
           <button
             type="button"
             onClick={() => onNavigate('menu')}
             className="mt-5 rounded-xl bg-[#0D0C0B] px-6 py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
           >
-            استعرض المنيو
+            {t('استعرض المنيو', 'Browse Menu')}
           </button>
         </div>
       </div>
@@ -414,8 +498,12 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     <form onSubmit={handleSubmitOrder} className="space-y-6 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-bold text-[#9C6F14]">مراجعة الطلب وتأكيد التوصيل</p>
-          <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">السلة وإتمام الطلب</h1>
+          <p className="text-xs font-bold text-[#9C6F14]">
+            {t('مراجعة الطلب وتأكيد التوصيل', 'Review Order & Confirm Delivery')}
+          </p>
+          <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">
+            {t('السلة وإتمام الطلب', 'Cart & Checkout')}
+          </h1>
         </div>
         {!currentUser && (
           <button
@@ -423,7 +511,10 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
             onClick={onOpenAuth}
             className="rounded-xl bg-[#D4A43A] px-4 py-2 text-xs font-extrabold text-[#0D0C0B]"
           >
-            سجّل دخولك لحفظ الطلب وكسب نقاط الولاء
+            {t(
+              'سجّل دخولك لحفظ الطلب وأختام كارت الولاء',
+              'Sign in to save orders & Loyalty Card stamps'
+            )}
           </button>
         )}
       </div>
@@ -434,7 +525,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
           {/* 1. Cart Line Items with inline Note & Qty Editing */}
           <section className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
             <h2 className="mb-4 text-base font-black text-[#12100E]">
-              الأصناف المختارة ({cart.length})
+              {t('الأصناف المختارة', 'Selected Items')} ({cart.length})
             </h2>
             <div className="space-y-4">
               {cart.map((line) => (
@@ -444,9 +535,12 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h3 className="text-sm font-extrabold text-[#12100E]">{line.name}</h3>
+                      <h3 className="text-sm font-extrabold text-[#12100E]">
+                        {lang === 'en' ? line.nameEn || line.name : line.name}
+                      </h3>
                       <p className="font-mono-num text-xs font-bold text-[#9C6F14]">
-                        {formatEgp(line.price)} / {line.unit}
+                        {formatEgp(line.price, lang)} /{' '}
+                        {lang === 'en' ? line.unitEn || line.unit : line.unit}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -455,7 +549,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                           type="button"
                           onClick={() => updateCartItem(line.lineId, line.qty - 1, line.note)}
                           className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-[#D4A43A]/25"
-                          aria-label="تقليل الكمية"
+                          aria-label={t('تقليل الكمية', 'Decrease quantity')}
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -466,7 +560,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                           type="button"
                           onClick={() => updateCartItem(line.lineId, line.qty + 1, line.note)}
                           className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-[#D4A43A]/25"
-                          aria-label="زيادة الكمية"
+                          aria-label={t('زيادة الكمية', 'Increase quantity')}
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -475,7 +569,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                         type="button"
                         onClick={() => removeCartItem(line.lineId)}
                         className="rounded-lg p-1.5 text-[#9E1C22]/75 hover:bg-[#9E1C22]/10"
-                        aria-label="حذف الصنف"
+                        aria-label={t('حذف الصنف', 'Remove item')}
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -485,14 +579,17 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   {/* Direct inline note display & editing */}
                   <div className="mt-2.5">
                     <label className="mb-1 block text-[11px] font-bold text-[#12100E]/65">
-                      ملاحظات على هذا الصنف:
+                      {t('ملاحظات على هذا الصنف:', 'Item Notes:')}
                     </label>
                     <input
                       type="text"
                       maxLength={220}
                       value={line.note}
                       onChange={(e) => updateCartItem(line.lineId, line.qty, e.target.value)}
-                      placeholder="أضف أو عدّل ملاحظاتك على هذا الصنف..."
+                      placeholder={t(
+                        'أضف أو عدّل ملاحظاتك على هذا الصنف...',
+                        'Add or edit notes for this item...'
+                      )}
                       className="w-full rounded-lg border border-[#12100E]/12 bg-[#FFFDF9] px-3 py-1.5 text-xs font-semibold text-[#12100E] outline-none focus:border-[#B58420]"
                     />
                   </div>
@@ -503,26 +600,28 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
           {/* 2. Customer Information & Mandatory Written Address */}
           <section className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-            <h2 className="text-base font-black text-[#12100E]">بيانات العميل والعنوان</h2>
+            <h2 className="text-base font-black text-[#12100E]">
+              {t('بيانات العميل والعنوان', 'Customer Details & Address')}
+            </h2>
 
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                  الاسم بالكامل <span className="text-[#9E1C22]">*</span>
+                  {t('الاسم بالكامل', 'Full Name')} <span className="text-[#9E1C22]">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="الاسم الثلاثي أو ثنائي"
+                  placeholder={t('الاسم بالكامل', 'Enter full name')}
                   className="gb-input"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                  رقم الموبايل الأساسي <span className="text-[#9E1C22]">*</span>
+                  {t('رقم الموبايل الأساسي', 'Primary Mobile')} <span className="text-[#9E1C22]">*</span>
                 </label>
                 <input
                   type="tel"
@@ -535,10 +634,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 />
               </div>
 
-              {/* Additional Phone directly after Name and Primary Phone as requested */}
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                  رقم موبايل إضافي للتواصل (اختياري)
+                  {t('رقم موبايل إضافي للتواصل (اختياري)', 'Secondary Mobile (Optional)')}
                 </label>
                 <input
                   type="tel"
@@ -552,13 +650,13 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                  البريد الإلكتروني (من حسابك)
+                  {t('البريد الإلكتروني (من حسابك)', 'Email (from account)')}
                 </label>
                 <input
                   type="email"
                   dir="ltr"
                   readOnly
-                  value={currentUser?.email || 'يرجى تسجيل الدخول'}
+                  value={currentUser?.email || t('يرجى تسجيل الدخول', 'Please sign in')}
                   className="gb-input cursor-not-allowed bg-[#12100E]/5 text-left text-[#12100E]/65"
                 />
               </div>
@@ -566,45 +664,73 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                الفرع الأقرب <span className="text-[#9E1C22]">*</span>
+                {t('الفرع الأقرب', 'Nearest Branch')} <span className="text-[#9E1C22]">*</span>
               </label>
               <select
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value)}
                 className="gb-input"
               >
-                {BRANCHES.map((b) => (
+                {branches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.name} — {b.area}
+                    {lang === 'en' ? `${b.nameEn || b.name} — ${b.areaEn || b.area}` : `${b.name} — ${b.area}`}
                   </option>
                 ))}
               </select>
+
+              {selectedBranch && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#12100E]/8 bg-[#FAF6EE] px-3 py-2 text-xs">
+                  <span className="font-semibold text-[#12100E]/75">
+                    {lang === 'en'
+                      ? selectedBranch.addressEn || selectedBranch.address
+                      : selectedBranch.address}
+                  </span>
+                  {selectedBranch.branch_maps_link && (
+                    <a
+                      href={selectedBranch.branch_maps_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-extrabold text-[#9C6F14] hover:underline"
+                    >
+                      <span>{t('موقع الفرع على الخريطة', 'Branch on Map')}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Mandatory Written Address — completely separate from map */}
             <div>
               <label className="mb-1 block text-xs font-extrabold text-[#12100E]">
-                العنوان التفصيلي مكتوباً <span className="text-[#9E1C22]">*</span> (إلزامي)
+                {t('العنوان التفصيلي مكتوباً', 'Full Written Address')}{' '}
+                <span className="text-[#9E1C22]">*</span>{' '}
+                {t('(إلزامي)', '(Required)')}
               </label>
               <textarea
                 rows={2}
                 required
                 value={writtenAddress}
                 onChange={(e) => setWrittenAddress(e.target.value)}
-                placeholder="اكتب الشارع، رقم العمارة، الدور، الشقة، وأقرب علامة مميزة (لن يتم ملء هذه الخانة تلقائياً بالخريطة)"
+                placeholder={t(
+                  'اكتب الشارع، رقم العمارة، الدور، الشقة، وأقرب علامة مميزة',
+                  'Street, building number, floor, apartment, and nearest landmark'
+                )}
                 className="gb-input resize-none"
               />
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                ملاحظات عامة للطلب أو المندوب (اختياري)
+                {t('ملاحظات عامة للطلب أو المندوب (اختياري)', 'General Order / Courier Notes (Optional)')}
               </label>
               <input
                 type="text"
                 value={orderNotes}
                 onChange={(e) => setOrderNotes(e.target.value)}
-                placeholder="مثال: الجرس لا يعمل، يرجى الاتصال عند الوصول"
+                placeholder={t(
+                  'مثال: الجرس لا يعمل، يرجى الاتصال عند الوصول',
+                  'e.g., Bell broken, please call upon arrival'
+                )}
                 className="gb-input"
               />
             </div>
@@ -616,10 +742,13 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               <div>
                 <h2 className="flex items-center gap-1.5 text-base font-black text-[#12100E]">
                   <MapPin className="h-4.5 w-4.5 text-[#9C6F14]" />
-                  <span>موقع التوصيل على الخريطة</span>
+                  <span>{t('موقع التوصيل على الخريطة', 'Delivery Location on Map')}</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-[#12100E]/65">
-                  اسحب الدبوس بإيدك أو اضغط على بيتك على الخريطة مباشرة (ويمكنك استخدام زر تحديد الموقع اختيارياً).
+                  {t(
+                    'اسحب الدبوس بإيدك أو اضغط على بيتك على الخريطة مباشرة (ويمكنك استخدام زر تحديد الموقع اختيارياً).',
+                    'Click anywhere on the map or drag the pin to your exact location (GPS button is optional).'
+                  )}
                 </p>
               </div>
             </div>
@@ -640,31 +769,33 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
           {/* 4. Payment Method Selection */}
           <section className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-            <h2 className="text-base font-black text-[#12100E]">طريقة الدفع</h2>
+            <h2 className="text-base font-black text-[#12100E]">
+              {t('طريقة الدفع', 'Payment Method')}
+            </h2>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {[
                 {
                   id: 'cash' as PaymentMethod,
-                  title: 'كاش عند الاستلام',
-                  sub: 'ادفع نقداً للمندوب عند استلام طلبك',
+                  title: t('كاش عند الاستلام', 'Cash on Delivery'),
+                  sub: t('ادفع نقداً للمندوب عند استلام طلبك', 'Pay cash to courier upon delivery'),
                 },
                 {
                   id: 'vodafone_cash' as PaymentMethod,
-                  title: 'فودافون كاش',
-                  sub: `محفظة ${BRAND.vodafoneCashNumber}`,
+                  title: t('فودافون كاش', 'Vodafone Cash'),
+                  sub: `${t('محفظة', 'Wallet')} ${BRAND.vodafoneCashNumber}`,
                 },
                 {
                   id: 'instapay' as PaymentMethod,
-                  title: 'إنستا باي (InstaPay)',
-                  sub: `رقم الدفع ${BRAND.instaPayNumber}`,
+                  title: t('إنستا باي (InstaPay)', 'InstaPay'),
+                  sub: `${t('رقم الدفع', 'Account')} ${BRAND.instaPayNumber}`,
                 },
                 {
                   id: 'online_card' as PaymentMethod,
-                  title: 'بطاقة بنكية أونلاين',
+                  title: t('بطاقة بنكية أونلاين', 'Online Card'),
                   sub: PAYMENT_GATEWAY_CONFIG.isConfigured
-                    ? 'دفع آمن عبر البوابة'
-                    : 'بوابة دفع قابلة للربط (معاينة)',
+                    ? t('دفع آمن عبر البوابة', 'Secure gateway checkout')
+                    : t('بوابة دفع قابلة للربط (معاينة)', 'Payment gateway preview'),
                 },
               ].map((opt) => {
                 const selected = paymentMethod === opt.id;
@@ -696,15 +827,14 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               })}
             </div>
 
-            {/* Vodafone Cash / InstaPay Details Panel */}
             {(paymentMethod === 'vodafone_cash' || paymentMethod === 'instapay') && (
               <div className="space-y-4 rounded-2xl border border-[#D4A43A]/45 bg-[#FAF6EE] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#0D0C0B] p-3.5 text-[#FAF6EE]">
                   <div>
                     <p className="text-xs font-bold text-[#D4A43A]">
                       {paymentMethod === 'vodafone_cash'
-                        ? 'رقم محفظة فودافون كاش'
-                        : 'رقم التحويل عبر إنستا باي'}
+                        ? t('رقم محفظة فودافون كاش', 'Vodafone Cash Wallet')
+                        : t('رقم التحويل عبر إنستا باي', 'InstaPay Account Number')}
                     </p>
                     <p className="font-mono-num mt-0.5 text-lg font-black tracking-wider text-[#FAF6EE]">
                       {paymentMethod === 'vodafone_cash'
@@ -712,9 +842,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                         : BRAND.instaPayNumber}
                     </p>
                     <p className="mt-0.5 text-xs text-[#FAF6EE]/70">
-                      المبلغ المطلوب تحويله بالضبط:{' '}
+                      {t('المبلغ المطلوب تحويله:', 'Amount to transfer:')}{' '}
                       <strong className="font-mono-num text-[#D4A43A]">
-                        {formatEgp(totals.total)}
+                        {formatEgp(totals.total, lang)}
                       </strong>
                     </p>
                   </div>
@@ -733,25 +863,28 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                     {copiedKey === paymentMethod ? (
                       <>
                         <Check className="h-4 w-4" />
-                        <span>تم النسخ</span>
+                        <span>{t('تم النسخ', 'Copied')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="h-4 w-4" />
-                        <span>نسخ الرقم</span>
+                        <span>{t('نسخ الرقم', 'Copy Number')}</span>
                       </>
                     )}
                   </button>
                 </div>
 
                 <p className="text-xs font-semibold text-[#12100E]/75">
-                  صورة الإيصال أو رقم العملية أو الرقم المحوّل منه — أي واحد منهم يكفي، وكل حقول التأكيد أدناه اختيارية، ويقوم الكاشير بمراجعة الدفع يدوياً وتأكيده.
+                  {t(
+                    'صورة الإيصال أو رقم العملية أو الرقم المحوّل منه — أي واحد منهم يكفي، وكل حقول التأكيد أدناه اختيارية، ويقوم الكاشير بمراجعة الدفع يدوياً وتأكيده.',
+                    'Screenshot, reference ID, or sender phone — any one is enough; cashier verifies manually.'
+                  )}
                 </p>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                      تأكيد الرقم اللي حوّلت منه (اختياري)
+                      {t('تأكيد الرقم اللي حوّلت منه (اختياري)', 'Sender Mobile (Optional)')}
                     </label>
                     <input
                       type="tel"
@@ -765,30 +898,32 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
                   <div>
                     <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                      رقم عملية التحويل / المرجع (اختياري)
+                      {t('رقم عملية التحويل / المرجع (اختياري)', 'Reference ID (Optional)')}
                     </label>
                     <input
                       type="text"
                       dir="ltr"
                       value={paymentRefNumber}
                       onChange={(e) => setPaymentRefNumber(e.target.value)}
-                      placeholder="تقدر تسيبه فاضي"
+                      placeholder={t('تقدر تسيبه فاضي', 'Optional')}
                       className="gb-input bg-[#FFFDF9] text-left font-mono-num"
                     />
-                    <p className="mt-1 text-[11px] text-[#12100E]/55">
-                      مش إلزامي — لو مفيش رقم عملية كفاية صورة الإيصال.
-                    </p>
                   </div>
                 </div>
 
-                {/* Receipt Upload */}
                 <div>
                   <label className="mb-1.5 block text-xs font-bold text-[#12100E]/80">
-                    صورة إيصال التحويل / لقطة شاشة (اختياري — حد أقصى 8MB)
+                    {t(
+                      'صورة إيصال التحويل / لقطة شاشة (اختياري — حد أقصى 8MB)',
+                      'Transfer Receipt Screenshot (Optional — Max 8MB)'
+                    )}
                   </label>
                   <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#12100E]/25 bg-[#FFFDF9] px-4 py-3 text-xs font-bold text-[#12100E]/80 transition hover:border-[#D4A43A]">
                     <Upload className="h-4 w-4 text-[#9C6F14]" />
-                    <span>{receiptFileName || 'اضغط لرفع صورة الإيصال (JPG / PNG / WebP)'}</span>
+                    <span>
+                      {receiptFileName ||
+                        t('اضغط لرفع صورة الإيصال (JPG / PNG / WebP)', 'Upload Receipt Image')}
+                    </span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp,image/gif"
@@ -803,11 +938,13 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                     <div className="mt-2.5 flex items-center gap-3 rounded-xl border border-[#12100E]/10 bg-[#FFFDF9] p-2">
                       <img
                         src={paymentReceiptDataUrl}
-                        alt="معاينة الإيصال"
+                        alt="Receipt preview"
                         className="h-14 w-14 rounded-lg object-cover"
                       />
                       <div className="flex-1 text-xs">
-                        <p className="font-bold text-[#12100E]">تم إرفاق صورة الإيصال</p>
+                        <p className="font-bold text-[#12100E]">
+                          {t('تم إرفاق صورة الإيصال', 'Receipt image attached')}
+                        </p>
                         <button
                           type="button"
                           onClick={() => {
@@ -816,7 +953,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                           }}
                           className="mt-0.5 font-bold text-[#9E1C22] hover:underline"
                         >
-                          حذف الصورة
+                          {t('حذف الصورة', 'Remove')}
                         </button>
                       </div>
                     </div>
@@ -825,27 +962,31 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               </div>
             )}
 
-            {/* Online Card Gateway Architecture Panel */}
             {paymentMethod === 'online_card' && (
               <div className="space-y-3 rounded-2xl border border-[#D4A43A]/40 bg-[#FAF6EE] p-4">
                 <div className="flex items-start gap-2.5">
                   <Lock className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#9C6F14]" />
                   <div>
                     <p className="text-xs font-extrabold text-[#12100E]">
-                      بوابة الدفع الإلكتروني بالبطاقة (Paymob / Kashier / Stripe)
+                      {t(
+                        'بوابة الدفع الإلكتروني بالبطاقة (Paymob / Kashier / Stripe)',
+                        'Online Card Payment Gateway (Paymob / Kashier / Stripe)'
+                      )}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-[#12100E]/70">
-                      حفاظاً على أمان بياناتك، لا يتم إدخال أو تخزين أرقام البطاقة أو CVV داخل الموقع؛ يتم التحويل إلى صفحة البوابة المشفرة عند الربط الفعلي.
+                      {t(
+                        'حفاظاً على أمان بياناتك، لا يتم إدخال أو تخزين أرقام البطاقة أو CVV داخل الموقع.',
+                        'For security, raw card numbers and CVV are never entered or stored in this app.'
+                      )}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#12100E]/10 pt-3">
                   <span className="text-xs font-bold text-[#12100E]/65">
-                    الحالة:{' '}
                     {PAYMENT_GATEWAY_CONFIG.isConfigured
-                      ? `متصلة (${PAYMENT_GATEWAY_CONFIG.provider})`
-                      : 'جاهزة للربط (وضع محاكاة تجريبي)'}
+                      ? `Connected (${PAYMENT_GATEWAY_CONFIG.provider})`
+                      : t('جاهزة للربط (وضع محاكاة تجريبي)', 'Ready to connect (Test Preview)')}
                   </span>
                   <button
                     type="button"
@@ -855,7 +996,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   >
                     <CreditCard className="h-3.5 w-3.5" />
                     <span>
-                      {simulatingGateway ? 'جاري محاكاة الدفع (2 ث)...' : 'اختبار محاكاة البوابة'}
+                      {simulatingGateway
+                        ? t('جاري محاكاة الدفع...', 'Simulating payment...')
+                        : t('اختبار محاكاة البوابة', 'Test Gateway Simulation')}
                     </span>
                   </button>
                 </div>
@@ -863,7 +1006,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 {gatewaySimResult && (
                   <div className="rounded-xl border border-[#1B6B3A]/25 bg-[#1B6B3A]/10 p-3 text-xs font-bold text-[#1B6B3A]">
                     <p>{gatewaySimResult.message}</p>
-                    <p className="font-mono-num mt-1">المرجع التجريبي: {gatewaySimResult.transactionRef}</p>
+                    <p className="font-mono-num mt-1">{gatewaySimResult.transactionRef}</p>
                   </div>
                 )}
               </div>
@@ -871,107 +1014,134 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
           </section>
         </div>
 
-        {/* Right Column: Sticky Order Summary + Loyalty Points Redemption */}
+        {/* Right Column: Sticky Order Summary + Automatic Loyalty Card Reward */}
         <aside className="space-y-4 lg:sticky lg:top-24 lg:col-span-5">
-          {/* Loyalty Points Redemption Box */}
+          {/* Loyalty Card Box (No coupon code needed — 100% automatic) */}
           <div className="rounded-2xl border border-[#D4A43A]/40 bg-[#0D0C0B] p-5 text-[#FAF6EE]">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Award className="h-5 w-5 text-[#D4A43A]" />
-                <h2 className="text-sm font-extrabold text-[#D4A43A]">نقاط الولاء والخصم</h2>
+                <h2 className="text-sm font-extrabold text-[#D4A43A]">
+                  {t('كارت الولاء — Loyalty Card', 'Loyalty Card')}
+                </h2>
               </div>
-              <span className="font-mono-num text-sm font-black text-[#FAF6EE]">
-                رصيدك: {availablePoints} نقطة
+              <span className="font-mono-num text-xs font-black text-[#D4A43A]">
+                {loyaltyCard.is_reward_unlocked
+                  ? `${totalNeeded}/${totalNeeded} 🎁`
+                  : `${Math.min(totalNeeded, loyaltyCard.stamps_count)}/${totalNeeded}`}
               </span>
             </div>
 
-            {!currentUser ? (
-              <p className="mt-2.5 text-xs text-[#FAF6EE]/70">
-                سجّل دخولك للاستفادة من رصيد نقاطك أو كسب نقاط جديدة على هذا الطلب.
+            {!loyaltySettings.is_active ? (
+              <p className="mt-2.5 text-xs text-[#FAF6EE]/65">
+                {t('برنامج كارت الولاء متوقف مؤقتاً من الإدارة.', 'Loyalty Card is currently paused.')}
               </p>
-            ) : availablePoints <= 0 ? (
-              <p className="mt-2.5 text-xs text-[#FAF6EE]/70">
-                ستحصل على{' '}
-                <strong className="font-mono-num text-[#D4A43A]">
-                  +{totals.pointsWillEarn} نقطة
-                </strong>{' '}
-                فور تسليم هذا الطلب (١ نقطة لكل {LOYALTY_CONFIG.egpPerPointEarned} ج.م).
-              </p>
-            ) : (
-              <div className="mt-3 space-y-3">
-                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#D4A43A]/30 bg-[#171513] px-3.5 py-2.5">
-                  <div>
-                    <span className="text-xs font-extrabold text-[#FAF6EE]">
-                      استخدام نقاطي للخصم على هذا الطلب
+            ) : totals.reward.applied ? (
+              <div className="mt-3 rounded-xl border border-[#D4A43A] bg-[#D4A43A]/18 p-3.5">
+                <div className="flex items-center gap-2 text-[#D4A43A]">
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <p className="text-xs font-black">
+                    {t(
+                      `تم تطبيق هدية كارت الولاء: ${totals.reward.labelAr}`,
+                      `Loyalty Card Reward Applied: ${totals.reward.labelEn}`
+                    )}
+                  </p>
+                </div>
+                {totals.reward.freeItemAr && (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold text-[#FAF6EE]">
+                    <Gift className="h-3.5 w-3.5 text-[#D4A43A]" />
+                    <span>
+                      {t(
+                        `سيتم إرفاق (${totals.reward.freeItemAr}) مجاناً مع الطلب تلقائياً`,
+                        `(${totals.reward.freeItemEn}) will be added for free automatically`
+                      )}
                     </span>
-                    <p className="text-[11px] text-[#FAF6EE]/65">
-                      كل نقطة = {LOYALTY_CONFIG.egpPerPointRedeemed} ج.م خصم فوري
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={useLoyaltyPoints}
-                    onChange={(e) => setUseLoyaltyPoints(e.target.checked)}
-                    className="h-4 w-4 accent-[#D4A43A]"
-                  />
-                </label>
-
-                {useLoyaltyPoints && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span>عدد النقاط المطبّقة:</span>
-                      <span className="font-mono-num font-black text-[#D4A43A]">
-                        {totals.pointsRedeemed} نقطة (-{formatEgp(totals.pointsDiscount)})
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={maxRedeemable}
-                      value={pointsToRedeem}
-                      onChange={(e) => setPointsToRedeem(Number(e.target.value))}
-                      className="w-full accent-[#D4A43A]"
-                    />
-                  </div>
+                  </p>
                 )}
+              </div>
+            ) : totals.reward.hintAr ? (
+              <div className="mt-3 rounded-xl border border-[#D4A43A]/45 bg-[#171513] p-3 text-xs font-bold text-[#D4A43A]">
+                {lang === 'en' ? totals.reward.hintEn : totals.reward.hintAr}
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2">
+                <p className="text-xs font-bold text-[#FAF6EE]/85">
+                  {activePhone
+                    ? t(
+                        `ليك ${Math.min(totalNeeded, loyaltyCard.stamps_count)} من ${totalNeeded}، فاضلك ${Math.max(
+                          0,
+                          totalNeeded - loyaltyCard.stamps_count
+                        )} وتاخد هديتك`,
+                        `You have ${Math.min(totalNeeded, loyaltyCard.stamps_count)} of ${totalNeeded} stamps (${Math.max(
+                          0,
+                          totalNeeded - loyaltyCard.stamps_count
+                        )} left)`
+                      )
+                    : t(
+                        'اكتب رقم موبايلك لحساب أختام كارت الولاء وتطبيق المكافآت تلقائياً.',
+                        'Enter your phone number to track your Loyalty Card stamps automatically.'
+                      )}
+                </p>
+                <p className="text-[11px] text-[#FAF6EE]/60">
+                  {t(
+                    `الهدية بعد ${totalNeeded} طلبات مكتملة: ${rewardDesc.labelAr}`,
+                    `Reward after ${totalNeeded} completed orders: ${rewardDesc.labelEn}`
+                  )}
+                </p>
               </div>
             )}
           </div>
 
           {/* Order Summary */}
           <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-            <h2 className="text-base font-black text-[#12100E]">ملخص الطلب</h2>
+            <h2 className="text-base font-black text-[#12100E]">
+              {t('ملخص الطلب', 'Order Summary')}
+            </h2>
 
             <div className="space-y-2.5 border-b border-[#12100E]/10 pb-4 text-sm">
               <div className="flex items-center justify-between">
-                <span className="text-[#12100E]/70">المجموع الفرعي للأصناف</span>
-                <span className="font-mono-num font-bold">{formatEgp(totals.subtotal)}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[#12100E]/70">رسوم التوصيل</span>
-                <span className="text-xs font-bold text-[#12100E]/75">
-                  {totals.deliveryFee > 0 ? formatEgp(totals.deliveryFee) : 'تُحدد حسب المنطقة'}
+                <span className="text-[#12100E]/70">
+                  {t('المجموع الفرعي للأصناف', 'Items Subtotal')}
+                </span>
+                <span className="font-mono-num font-bold">
+                  {formatEgp(totals.subtotal, lang)}
                 </span>
               </div>
-              {totals.pointsDiscount > 0 && (
+              <div className="flex items-center justify-between">
+                <span className="text-[#12100E]/70">{t('رسوم التوصيل', 'Delivery Fee')}</span>
+                <span className="text-xs font-bold text-[#12100E]/75">
+                  {totals.deliveryFee > 0
+                    ? formatEgp(totals.deliveryFee, lang)
+                    : t('تُحدد حسب المنطقة', 'Based on area')}
+                </span>
+              </div>
+              {totals.loyaltyDiscount > 0 && (
                 <div className="flex items-center justify-between text-[#1B6B3A]">
-                  <span className="font-bold">خصم نقاط الولاء</span>
-                  <span className="font-mono-num font-extrabold">
-                    - {formatEgp(totals.pointsDiscount)}
+                  <span className="font-bold">
+                    {t('خصم كارت الولاء', 'Loyalty Card Discount')}
                   </span>
+                  <span className="font-mono-num font-extrabold">
+                    - {formatEgp(totals.loyaltyDiscount, lang)}
+                  </span>
+                </div>
+              )}
+              {totals.reward.freeItemAr && (
+                <div className="flex items-center justify-between text-[#1B6B3A]">
+                  <span className="font-bold">
+                    {t('هدية مجانية', 'Free Gift')}:{' '}
+                    {lang === 'en' ? totals.reward.freeItemEn : totals.reward.freeItemAr}
+                  </span>
+                  <span className="font-mono-num font-extrabold">{formatEgp(0, lang)}</span>
                 </div>
               )}
             </div>
 
             <div className="flex items-center justify-between text-base font-black">
-              <span>الإجمالي المطلوب</span>
-              <span className="font-mono-num text-xl text-[#9C6F14]">{formatEgp(totals.total)}</span>
+              <span>{t('الإجمالي المطلوب', 'Total Due')}</span>
+              <span className="font-mono-num text-xl text-[#9C6F14]">
+                {formatEgp(totals.total, lang)}
+              </span>
             </div>
-
-            <p className="text-xs font-semibold text-[#12100E]/60">
-              ستكسب عند تسليم الطلب:{' '}
-              <strong className="font-mono-num text-[#9C6F14]">+{totals.pointsWillEarn} نقطة</strong>
-            </p>
 
             {formError && (
               <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-3 text-xs font-bold text-[#9E1C22]">
@@ -987,13 +1157,16 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               {submitPhase
                 ? submitPhase
                 : currentUser
-                ? 'تأكيد الطلب (Confirm Order)'
-                : 'سجّل دخولك لتأكيد الطلب'}
+                ? t('تأكيد الطلب (Confirm Order)', 'Confirm Order')
+                : t('سجّل دخولك لتأكيد الطلب', 'Sign In to Confirm Order')}
             </button>
 
             {!hasMapLocation && (
               <p className="text-center text-xs font-bold text-[#DC2626]">
-                من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة
+                {t(
+                  'من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة',
+                  'Please pin your location on the map so delivery reaches you fast'
+                )}
               </p>
             )}
 
@@ -1004,20 +1177,32 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                     name: customerName || currentUser?.name || '',
                     phoneVal: phone,
                     extraPhone: additionalPhone,
-                    branch: BRANCHES.find((b) => b.id === branchId)?.name || '',
+                    branch:
+                      lang === 'en'
+                        ? selectedBranch?.nameEn || selectedBranch?.name || ''
+                        : selectedBranch?.name || '',
                     address: writtenAddress,
                     itemsList: cart,
+                    subtotalAmount: totals.subtotal,
+                    loyaltyDiscountAmount: totals.loyaltyDiscount,
+                    loyaltyRewardLabel: totals.reward.applied
+                      ? lang === 'en'
+                        ? totals.reward.labelEn
+                        : totals.reward.labelAr
+                      : undefined,
                     totalAmount: totals.total,
                     payMethod: paymentMethod,
                     mapLink: googleMapsLink,
-                  })
+                    notes: orderNotes,
+                  }),
+                  restaurantSettings.whatsappNumber
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#D4A43A]/12 py-2.5 text-xs font-extrabold text-[#12100E] transition hover:bg-[#D4A43A]/25"
               >
                 <MessageCircle className="h-4 w-4 text-[#9C6F14]" />
-                <span>إرسال تفاصيل الطلب والموقع عبر واتساب</span>
+                <span>{t('اطلب على واتساب', 'Order on WhatsApp')}</span>
               </a>
             )}
 
@@ -1026,7 +1211,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] py-2.5 text-xs font-extrabold text-[#12100E] hover:border-[#D4A43A]"
             >
               <Phone className="h-3.5 w-3.5 text-[#9C6F14]" />
-              <span>أو اطلب تليفونياً على {BRAND.hotline}</span>
+              <span>
+                {t(`أو اطلب تليفونياً على ${BRAND.hotline}`, `Or call hotline ${BRAND.hotline}`)}
+              </span>
             </a>
           </div>
         </aside>

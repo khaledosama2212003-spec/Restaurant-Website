@@ -10,14 +10,38 @@ export type PaymentStatus =
   | 'verified'
   | 'rejected';
 
-export interface LoyaltyPointEntry {
+export type LoyaltyRewardType =
+  | 'free_order'
+  | 'free_meal'
+  | 'free_extra'
+  | 'discount_50_order'
+  | 'discount_50_item';
+
+export interface LoyaltyCard {
+  phone: string;
+  stamps_count: number;
+  is_reward_unlocked: boolean;
+  updatedAt: string;
+}
+
+export interface LoyaltySettings {
+  reward_type: LoyaltyRewardType;
+  reward_item_id: string;
+  is_active: boolean;
+  orders_needed: number;
+}
+
+export interface RestaurantSettings {
+  whatsappNumber: string;
+}
+
+export interface PushNotificationRecord {
   id: string;
-  orderId: string;
-  orderCode: string;
-  points: number; // positive = earned/refunded, negative = redeemed
-  type: 'earned' | 'redeemed' | 'refunded';
-  description: string;
+  title: string;
+  body: string;
+  kind: 'custom' | 'new_dish' | 'new_offer' | 'delivering';
   createdAt: string;
+  byName?: string;
 }
 
 export interface UserAccount {
@@ -29,8 +53,6 @@ export interface UserAccount {
   savedAddress: string;
   preferredBranchId: string;
   role: UserRole;
-  loyaltyPoints: number;
-  pointsHistory: LoyaltyPointEntry[];
   createdAt: string;
   lastLoginAt: string;
 }
@@ -40,11 +62,14 @@ export type CategoryId = 'shawarma' | 'western' | 'maria' | 'offers' | 'sides';
 export interface MenuItem {
   id: string;
   name: string;
+  nameEn?: string;
   desc: string;
+  descEn?: string;
   price: number;
   cost?: number;
   category: CategoryId;
   unit: string;
+  unitEn?: string;
   popular?: boolean;
   sort: number;
 }
@@ -53,8 +78,10 @@ export interface CartItem {
   lineId: string;
   productId: string;
   name: string;
+  nameEn?: string;
   price: number;
   unit: string;
+  unitEn?: string;
   qty: number;
   note: string;
 }
@@ -62,8 +89,10 @@ export interface CartItem {
 export interface OrderItem {
   productId: string;
   name: string;
+  nameEn?: string;
   price: number;
   unit: string;
+  unitEn?: string;
   qty: number;
   note: string;
 }
@@ -101,14 +130,18 @@ export interface Order {
   deliveryMapLink?: string;
   branchId: string;
   branchName: string;
+  branchNameEn?: string;
   items: OrderItem[];
   subtotal: number;
   deliveryFee: number;
-  pointsRedeemed: number;
-  pointsDiscount: number;
+  loyaltyDiscount: number;
+  loyaltyRewardApplied?: string;
+  loyaltyRewardAppliedEn?: string;
+  loyaltyRewardFreeItem?: string;
+  loyaltyRewardFreeItemEn?: string;
+  loyaltyRewardUsed: boolean;
+  loyaltyStampCounted: boolean;
   total: number;
-  pointsEarned: number;
-  pointsAwarded: boolean;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentRefNumber?: string;
@@ -135,12 +168,16 @@ export interface Order {
 export interface Branch {
   id: string;
   name: string;
+  nameEn?: string;
   area: string;
+  areaEn?: string;
   address: string;
+  addressEn?: string;
   hours: string;
-  lat: number;
-  lng: number;
-  mapsQuery: string;
+  hoursEn?: string;
+  branch_lat?: number;
+  branch_lng?: number;
+  branch_maps_link?: string;
 }
 
 export interface CustomerReview {

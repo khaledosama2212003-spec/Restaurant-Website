@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MessageSquarePlus, Minus, Plus, ShoppingBag, X } from 'lucide-react';
 import { CATEGORY_IMAGES, formatEgp } from '../data/restaurant';
+import { useLanguage } from '../i18n/LanguageContext';
 import { MenuItem } from '../types';
 
 interface ProductModalProps {
@@ -10,6 +11,7 @@ interface ProductModalProps {
 }
 
 export default function ProductModal({ product, onClose, onAddToCart }: ProductModalProps) {
+  const { lang, t } = useLanguage();
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState('');
 
@@ -21,6 +23,10 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
   }, [product]);
 
   if (!product) return null;
+
+  const displayName = lang === 'en' ? product.nameEn || product.name : product.name;
+  const displayDesc = lang === 'en' ? product.descEn || product.desc : product.desc;
+  const displayUnit = lang === 'en' ? product.unitEn || product.unit : product.unit;
 
   const handleConfirm = () => {
     onAddToCart(product, qty, note);
@@ -34,7 +40,7 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
         <div className="relative h-48 w-full bg-[#171513] sm:h-56">
           <img
             src={CATEGORY_IMAGES[product.category]}
-            alt={product.name}
+            alt={displayName}
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover"
           />
@@ -43,41 +49,49 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
             type="button"
             onClick={onClose}
             className="absolute top-3 left-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#0D0C0B]/75 text-[#FAF6EE] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
-            aria-label="إغلاق"
+            aria-label={t('إغلاق', 'Close')}
           >
             <X className="h-5 w-5" />
           </button>
           <div className="absolute right-4 bottom-3 left-4 flex items-end justify-between gap-3">
             <div>
-              <span className="text-xs font-bold text-[#D4A43A]">{product.unit}</span>
-              <h3 className="text-lg font-extrabold text-[#FAF6EE] sm:text-xl">{product.name}</h3>
+              <span className="text-xs font-bold text-[#D4A43A]">{displayUnit}</span>
+              <h3 className="text-lg font-extrabold text-[#FAF6EE] sm:text-xl">{displayName}</h3>
             </div>
             <span className="font-mono-num shrink-0 rounded-lg bg-[#D4A43A] px-3 py-1 text-sm font-extrabold text-[#0D0C0B]">
-              {formatEgp(product.price)}
+              {formatEgp(product.price, lang)}
             </span>
           </div>
         </div>
 
         {/* Body */}
         <div className="space-y-5 p-5">
-          <p className="text-sm leading-relaxed text-[#12100E]/75">{product.desc}</p>
+          <p className="text-sm leading-relaxed text-[#12100E]/75">{displayDesc}</p>
 
           {/* Special Instructions */}
           <div>
             <label className="mb-1.5 flex items-center gap-1.5 text-xs font-extrabold text-[#12100E]">
               <MessageSquarePlus className="h-4 w-4 text-[#9C6F14]" />
-              <span>ملاحظات على الصنف (اختياري) — Special Instructions</span>
+              <span>
+                {t('ملاحظات على الصنف (اختياري)', 'Special Instructions (Optional)')}
+              </span>
             </label>
             <textarea
               rows={2}
               maxLength={220}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="مثال: بدون ثومية، زيادة مخلل، عيش صاج محمص زيادة..."
+              placeholder={t(
+                'مثال: بدون ثومية، زيادة مخلل، عيش صاج محمص زيادة...',
+                'e.g., No garlic sauce, extra pickles, extra toasted saj...'
+              )}
               className="gb-input resize-none"
             />
             <p className="mt-1 text-[11px] font-medium text-[#12100E]/55">
-              لو أضفت نفس الصنف بملاحظة مختلفة سيُحفظ كسطر مستقل في السلة.
+              {t(
+                'لو أضفت نفس الصنف بملاحظة مختلفة سيُحفظ كسطر مستقل في السلة.',
+                'Adding the same item with a different note saves it as a separate cart line.'
+              )}
             </p>
           </div>
 
@@ -88,7 +102,7 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
                 type="button"
                 onClick={() => setQty((q) => Math.max(1, q - 1))}
                 className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#FFFDF9] text-[#12100E] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
-                aria-label="إنقاص الكمية"
+                aria-label={t('إنقاص الكمية', 'Decrease quantity')}
               >
                 <Minus className="h-4 w-4" />
               </button>
@@ -97,7 +111,7 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
                 type="button"
                 onClick={() => setQty((q) => Math.min(50, q + 1))}
                 className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#FFFDF9] text-[#12100E] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
-                aria-label="زيادة الكمية"
+                aria-label={t('زيادة الكمية', 'Increase quantity')}
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -109,8 +123,8 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#0D0C0B] px-5 py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
             >
               <ShoppingBag className="h-4 w-4" />
-              <span>أضف للسلة</span>
-              <span className="font-mono-num">· {formatEgp(product.price * qty)}</span>
+              <span>{t('أضف للسلة', 'Add to Cart')}</span>
+              <span className="font-mono-num">· {formatEgp(product.price * qty, lang)}</span>
             </button>
           </div>
         </div>

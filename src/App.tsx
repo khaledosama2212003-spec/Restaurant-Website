@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import AuthModal from './components/AuthModal';
 import ProductModal from './components/ProductModal';
+import PushPermissionBanner from './components/PushPermissionBanner';
 import SplashScreen from './components/SplashScreen';
 import TopHeader from './components/TopHeader';
+import { LanguageProvider } from './i18n/LanguageContext';
 import AccountPage from './pages/AccountPage';
 import AdminPage from './pages/AdminPage';
 import BranchesPage from './pages/BranchesPage';
@@ -17,7 +19,6 @@ import { AppPage, CategoryId, MenuItem } from './types';
 
 function AppShell() {
   const { addToCart } = useStore();
-  // Splash screen renders ONLY once on initial website mount, never between route changes
   const [showSplash, setShowSplash] = useState(true);
   const [activePage, setActivePage] = useState<AppPage>(() => {
     const hash = window.location.hash.replace('#', '');
@@ -39,11 +40,6 @@ function AppShell() {
   const [selectedProduct, setSelectedProduct] = useState<MenuItem | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  useEffect(() => {
-    document.documentElement.dir = 'rtl';
-    document.documentElement.lang = 'ar';
-  }, []);
-
   const navigate = (page: AppPage, categoryFilter?: CategoryId | 'all') => {
     if (categoryFilter) {
       setMenuCategory(categoryFilter);
@@ -62,6 +58,8 @@ function AppShell() {
         onNavigate={(p) => navigate(p)}
         onOpenAuth={() => setAuthModalOpen(true)}
       />
+
+      <PushPermissionBanner />
 
       <main className="mx-auto max-w-6xl px-4 pt-6 pb-24 sm:px-6 md:pb-12">
         {activePage === 'home' && (
@@ -115,8 +113,10 @@ function AppShell() {
 
 export default function App() {
   return (
-    <StoreProvider>
-      <AppShell />
-    </StoreProvider>
+    <LanguageProvider>
+      <StoreProvider>
+        <AppShell />
+      </StoreProvider>
+    </LanguageProvider>
   );
 }

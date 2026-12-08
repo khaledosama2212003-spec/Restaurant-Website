@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Award,
   ExternalLink,
   MapPin,
@@ -12,7 +13,6 @@ import {
   Truck,
 } from 'lucide-react';
 import {
-  BRANCHES,
   BRAND,
   CATEGORIES,
   CATEGORY_IMAGES,
@@ -20,6 +20,7 @@ import {
   getWhatsAppUrl,
   HERO_IMAGE,
 } from '../data/restaurant';
+import { useLanguage } from '../i18n/LanguageContext';
 import { useStore } from '../store/useStore';
 import { AppPage, CategoryId, MenuItem } from '../types';
 
@@ -34,13 +35,24 @@ export default function HomePage({
   onSelectProduct,
   onOpenAuth,
 }: HomePageProps) {
-  const { menuItems, reviews, currentUser, addCustomerReview } = useStore();
+  const {
+    menuItems,
+    branches,
+    reviews,
+    currentUser,
+    loyaltySettings,
+    restaurantSettings,
+    addCustomerReview,
+  } = useStore();
+  const { lang, t } = useLanguage();
   const popularItems = menuItems.filter((item) => item.popular).slice(0, 6);
 
   const [revRating, setRevRating] = useState(5);
   const [revComment, setRevComment] = useState('');
   const [revError, setRevError] = useState('');
   const [revSuccess, setRevSuccess] = useState('');
+
+  const ArrowIcon = lang === 'en' ? ArrowRight : ArrowLeft;
 
   const handleReviewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,12 +64,14 @@ export default function HomePage({
     }
     const res = addCustomerReview(revRating, revComment);
     if (!res.ok) {
-      setRevError(res.error || 'تعذر إرسال التقييم.');
+      setRevError(res.error || t('تعذر إرسال التقييم.', 'Failed to submit review.'));
       return;
     }
     setRevComment('');
     setRevRating(5);
-    setRevSuccess('شكراً لك! تم نشر تقييمك على الموقع بنجاح.');
+    setRevSuccess(
+      t('شكراً لك! تم نشر تقييمك على الموقع بنجاح.', 'Thank you! Your review has been published.')
+    );
   };
 
   return (
@@ -68,13 +82,19 @@ export default function HomePage({
           <div className="relative z-10 flex flex-col justify-between p-6 sm:p-10 lg:col-span-6">
             <div>
               <p className="text-xs font-bold tracking-wide text-[#D4A43A]">
-                منذ {BRAND.since} · ملوك الشاورما السورية
+                {t(
+                  `منذ ${BRAND.since} · ملوك الشاورما السورية`,
+                  `Since ${BRAND.since} · Kings of Syrian Shawarma`
+                )}
               </p>
               <h1 className="font-display mt-3 text-4xl leading-tight text-[#FAF6EE] sm:text-5xl lg:text-6xl">
-                {BRAND.name}
+                {t(BRAND.name, BRAND.englishName)}
               </h1>
               <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#FAF6EE]/80 sm:text-base">
-                {BRAND.tagline}. شاورما دمشقية على السيخ، خبز صاج محمص، وثومية أصلية تصلك ساخنة أينما كنت.
+                {t(
+                  `${BRAND.tagline}. شاورما دمشقية على السيخ، خبز صاج محمص، وثومية أصلية تصلك ساخنة أينما كنت.`,
+                  `${BRAND.taglineEn}. Charcoal-spit Damascene shawarma, toasted saj bread, and authentic toum delivered piping hot.`
+                )}
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -83,15 +103,17 @@ export default function HomePage({
                   onClick={() => onNavigate('menu', 'all')}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#D4A43A] px-6 py-3 text-sm font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B]"
                 >
-                  <span>اطلب الآن من المنيو</span>
-                  <ArrowLeft className="h-4 w-4" />
+                  <span>{t('اطلب الآن من المنيو', 'Order Now from Menu')}</span>
+                  <ArrowIcon className="h-4 w-4" />
                 </button>
                 <a
                   href={`tel:${BRAND.hotline}`}
                   className="inline-flex items-center gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#171513] px-5 py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
                 >
                   <Phone className="h-4 w-4" />
-                  <span className="font-mono-num">اتصل {BRAND.hotline}</span>
+                  <span className="font-mono-num">
+                    {t(`اتصل ${BRAND.hotline}`, `Call ${BRAND.hotline}`)}
+                  </span>
                 </a>
               </div>
             </div>
@@ -99,18 +121,28 @@ export default function HomePage({
             {/* Trust Stats Strip */}
             <div className="mt-8 grid grid-cols-3 gap-3 border-t border-[#FAF6EE]/12 pt-5">
               <div>
-                <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">4 فروع</p>
-                <p className="text-xs text-[#FAF6EE]/65">القاهرة والجيزة</p>
+                <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">
+                  {t(`${branches.length} فروع`, `${branches.length} Branches`)}
+                </p>
+                <p className="text-xs text-[#FAF6EE]/65">
+                  {t('القاهرة والجيزة', 'Cairo & Giza')}
+                </p>
               </div>
               <div>
-                <p className="text-lg font-extrabold text-[#D4A43A] sm:text-xl">توصيل سريع</p>
-                <p className="text-xs text-[#FAF6EE]/65">تتبع لحظي للطلب</p>
+                <p className="text-lg font-extrabold text-[#D4A43A] sm:text-xl">
+                  {t('توصيل سريع', 'Fast Delivery')}
+                </p>
+                <p className="text-xs text-[#FAF6EE]/65">
+                  {t('تتبع لحظي للطلب', 'Live order tracking')}
+                </p>
               </div>
               <div>
                 <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">
                   {BRAND.hotline}
                 </p>
-                <p className="text-xs text-[#FAF6EE]/65">خط ساخن مباشر</p>
+                <p className="text-xs text-[#FAF6EE]/65">
+                  {t('خط ساخن مباشر', 'Direct Hotline')}
+                </p>
               </div>
             </div>
           </div>
@@ -118,7 +150,7 @@ export default function HomePage({
           <div className="relative min-h-[240px] lg:col-span-6 lg:min-h-[420px]">
             <img
               src={HERO_IMAGE}
-              alt="شاورما دمشقية فاخرة من مطعم جيت بوئتك"
+              alt={t('شاورما دمشقية فاخرة من مطعم جيت بوئتك', 'Damascene Shawarma Feast from Get Boatk')}
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
@@ -131,16 +163,22 @@ export default function HomePage({
       <section className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-bold text-[#9C6F14]">أقسام المنيو الدمشقي</p>
-            <h2 className="mt-1 text-2xl font-black text-[#12100E]">اختار مزاجك النهاردة</h2>
+            <p className="text-xs font-bold text-[#9C6F14]">
+              {t('أقسام المنيو الدمشقي', 'Damascene Menu Categories')}
+            </p>
+            <h2 className="mt-1 text-2xl font-black text-[#12100E]">
+              {t('اختار مزاجك النهاردة', 'Pick Your Craving Today')}
+            </h2>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('menu', 'all')}
             className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#9C6F14] hover:underline"
           >
-            <span>عرض الـ ٢٠ صنفاً بالكامل</span>
-            <ArrowLeft className="h-4 w-4" />
+            <span>
+              {t(`عرض الـ ${menuItems.length} صنفاً بالكامل`, `View All ${menuItems.length} Menu Items`)}
+            </span>
+            <ArrowIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -150,20 +188,24 @@ export default function HomePage({
               key={cat.id}
               type="button"
               onClick={() => onNavigate('menu', cat.id)}
-              className="group overflow-hidden rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] text-right transition hover:-translate-y-0.5 hover:border-[#D4A43A]"
+              className={`group overflow-hidden rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] ${
+                lang === 'en' ? 'text-left' : 'text-right'
+              } transition hover:-translate-y-0.5 hover:border-[#D4A43A]`}
             >
               <div className="h-28 w-full overflow-hidden bg-[#171513]">
                 <img
                   src={CATEGORY_IMAGES[cat.id]}
-                  alt={cat.name}
+                  alt={lang === 'en' ? cat.nameEn : cat.name}
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                 />
               </div>
               <div className="p-3.5">
-                <h3 className="text-sm font-extrabold text-[#12100E]">{cat.name}</h3>
+                <h3 className="text-sm font-extrabold text-[#12100E]">
+                  {lang === 'en' ? cat.nameEn : cat.name}
+                </h3>
                 <p className="mt-1 line-clamp-1 text-[11px] font-medium text-[#12100E]/60">
-                  {cat.subtitle}
+                  {lang === 'en' ? cat.subtitleEn : cat.subtitle}
                 </p>
               </div>
             </button>
@@ -172,52 +214,67 @@ export default function HomePage({
 
         {/* Popular Picks */}
         <div className="pt-4">
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-lg font-black text-[#12100E]">الأكثر طلباً</h3>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-lg font-black text-[#12100E]">
+              {t('الأكثر طلباً', 'Most Popular')}
+            </h3>
             <span className="text-xs font-bold text-[#12100E]/60">
-              اضغط على الصنف لاختيار الكمية والملاحظات الخاصة
+              {t(
+                'اضغط على الصنف لاختيار الكمية والملاحظات الخاصة',
+                'Tap any item to customize quantity & special notes'
+              )}
             </span>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {popularItems.map((item) => (
-              <div
-                key={item.id}
-                onClick={() => onSelectProduct(item)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') onSelectProduct(item);
-                }}
-                className="flex cursor-pointer flex-col justify-between rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4 transition hover:-translate-y-0.5 hover:border-[#D4A43A]"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-bold text-[#9C6F14]">
-                      الأكثر طلباً · {item.unit}
+            {popularItems.map((item) => {
+              const displayName = lang === 'en' ? item.nameEn || item.name : item.name;
+              const displayDesc = lang === 'en' ? item.descEn || item.desc : item.desc;
+              const displayUnit = lang === 'en' ? item.unitEn || item.unit : item.unit;
+
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => onSelectProduct(item)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') onSelectProduct(item);
+                  }}
+                  className="flex cursor-pointer flex-col justify-between rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4 transition hover:-translate-y-0.5 hover:border-[#D4A43A]"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-bold text-[#9C6F14]">
+                        {t('الأكثر طلباً', 'Popular')} · {displayUnit}
+                      </span>
+                      <span className="font-mono-num text-sm font-black text-[#12100E]">
+                        {formatEgp(item.price, lang)}
+                      </span>
+                    </div>
+                    <h4 className="mt-1.5 text-base font-extrabold text-[#12100E]">
+                      {displayName}
+                    </h4>
+                    <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#12100E]/65">
+                      {displayDesc}
+                    </p>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between border-t border-[#12100E]/8 pt-3">
+                    <span className="text-xs font-bold text-[#12100E]/60">
+                      {t('إمكانية إضافة ملاحظات', 'Add special notes')}
                     </span>
-                    <span className="font-mono-num text-sm font-black text-[#12100E]">
-                      {formatEgp(item.price)}
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#0D0C0B] px-3 py-1.5 text-xs font-extrabold text-[#D4A43A]">
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{t('اطلب', 'Order')}</span>
                     </span>
                   </div>
-                  <h4 className="mt-1.5 text-base font-extrabold text-[#12100E]">{item.name}</h4>
-                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#12100E]/65">
-                    {item.desc}
-                  </p>
                 </div>
-                <div className="mt-4 flex items-center justify-between border-t border-[#12100E]/8 pt-3">
-                  <span className="text-xs font-bold text-[#12100E]/60">إمكانية إضافة ملاحظات</span>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-[#0D0C0B] px-3 py-1.5 text-xs font-extrabold text-[#D4A43A]">
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>اطلب</span>
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* 3. Loyalty & Delivery Value Band */}
+      {/* 3. Loyalty Card & Delivery Value Band */}
       <section className="rounded-3xl bg-[#0D0C0B] p-6 text-[#FAF6EE] sm:p-8">
         <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-3">
           <div className="flex items-start gap-3">
@@ -225,9 +282,14 @@ export default function HomePage({
               <Award className="h-6 w-6" />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-[#D4A43A]">برنامج نقاط الولاء</h3>
+              <h3 className="text-base font-extrabold text-[#D4A43A]">
+                {t('كارت الولاء — Loyalty Card', 'Loyalty Card Rewards')}
+              </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#FAF6EE]/75">
-                اكسب نقطة مقابل كل ١٠ ج.م عند اكتمال طلبك، واستبدل نقاطك بخصم فوري (١ نقطة = ١ ج.م) في طلباتك القادمة.
+                {t(
+                  `اجمع ${loyaltySettings.orders_needed} أختام مع كل طلب مكتمل برقم موبايلك، والطلب التالي هديته تنزل أوتوماتيك بدون كوبون.`,
+                  `Collect ${loyaltySettings.orders_needed} stamps on delivered orders with your phone number and get an automatic reward on your next order.`
+                )}
               </p>
             </div>
           </div>
@@ -237,22 +299,36 @@ export default function HomePage({
               <Truck className="h-6 w-6" />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-[#D4A43A]">تغطية ٤ فروع رئيسية</h3>
+              <h3 className="text-base font-extrabold text-[#D4A43A]">
+                {t(`تغطية ${branches.length} فروع رئيسية`, `${branches.length} Major Branches`)}
+              </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#FAF6EE]/75">
-                وسط البلد · مصر الجديدة · مدينة نصر (عباس العقاد) · إمبابة. متابعة لحظية لكل مرحلة من المطبخ لباب بيتك.
+                {branches
+                  .slice(0, 4)
+                  .map((b) => (lang === 'en' ? b.nameEn || b.name : b.name))
+                  .join(' · ')}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 md:justify-end">
             <a
-              href={getWhatsAppUrl('مرحباً جيت بوئتك، أرغب في طلب دليفري')}
+              href={getWhatsAppUrl(
+                t(
+                  'مرحباً جيت بوئتك، أرغب في طلب دليفري',
+                  'Hello Get Boatk, I would like to place a delivery order'
+                ),
+                restaurantSettings.whatsappNumber
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 rounded-xl bg-[#D4A43A] px-4 py-2.5 text-xs font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B]"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>واتساب {BRAND.whatsappDisplay}</span>
+              <span>
+                {t('واتساب', 'WhatsApp')}{' '}
+                <span dir="ltr">{restaurantSettings.whatsappNumber}</span>
+              </span>
             </a>
             <button
               type="button"
@@ -260,7 +336,7 @@ export default function HomePage({
               className="inline-flex items-center gap-2 rounded-xl border border-[#D4A43A]/40 px-4 py-2.5 text-xs font-extrabold text-[#FAF6EE] transition hover:border-[#D4A43A] hover:text-[#D4A43A]"
             >
               <MapPin className="h-4 w-4 text-[#D4A43A]" />
-              <span>عناوين الفروع</span>
+              <span>{t('عناوين الفروع', 'Branch Locations')}</span>
             </button>
           </div>
         </div>
@@ -278,10 +354,15 @@ export default function HomePage({
               </div>
               <span className="font-mono-num text-sm font-black text-[#12100E]">5.0</span>
               <span className="text-xs font-bold text-[#12100E]/60">
-                على خرائط جوجل · {BRAND.googleMapsPlaceName}
+                {t(
+                  `على خرائط جوجل · ${BRAND.googleMapsPlaceName}`,
+                  `on Google Maps · ${BRAND.googleMapsPlaceNameEn}`
+                )}
               </span>
             </div>
-            <h2 className="mt-1.5 text-2xl font-black text-[#12100E]">تقييمات عملائنا</h2>
+            <h2 className="mt-1.5 text-2xl font-black text-[#12100E]">
+              {t('تقييمات عملائنا', 'Customer Reviews')}
+            </h2>
           </div>
 
           <a
@@ -291,7 +372,7 @@ export default function HomePage({
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D0C0B] px-5 py-3 text-xs font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
           >
             <Star className="h-4 w-4 fill-[#D4A43A]" />
-            <span>قيّمنا على خرائط جوجل</span>
+            <span>{t('قيّمنا على خرائط جوجل', 'Rate Us on Google Maps')}</span>
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>
@@ -310,7 +391,9 @@ export default function HomePage({
                     ))}
                   </div>
                   <span className="text-[11px] font-bold text-[#12100E]/55">
-                    {rev.source === 'google_maps' ? 'خرائط جوجل' : 'عميل الموقع'}
+                    {rev.source === 'google_maps'
+                      ? t('خرائط جوجل', 'Google Maps')
+                      : t('عميل الموقع', 'Website Customer')}
                   </span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed font-semibold text-[#12100E]/80">
@@ -331,9 +414,14 @@ export default function HomePage({
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="text-sm font-extrabold text-[#12100E]">أضف تقييمك على الموقع</h3>
+              <h3 className="text-sm font-extrabold text-[#12100E]">
+                {t('أضف تقييمك على الموقع', 'Leave a Review')}
+              </h3>
               <p className="text-xs text-[#12100E]/60">
-                تقييمك يُنشر هنا للزوار، وللتقييم الرسمي على جوجل استخدم زر «قيّمنا على خرائط جوجل».
+                {t(
+                  'تقييمك يُنشر هنا للزوار، وللتقييم الرسمي على جوجل استخدم زر «قيّمنا على خرائط جوجل».',
+                  'Your review appears here, or use "Rate Us on Google Maps" for Google.'
+                )}
               </p>
             </div>
             <div className="flex items-center gap-1">
@@ -343,7 +431,7 @@ export default function HomePage({
                   type="button"
                   onClick={() => setRevRating(star)}
                   className="p-1"
-                  aria-label={`${star} نجوم`}
+                  aria-label={`${star} stars`}
                 >
                   <Star
                     className={`h-5 w-5 ${
@@ -361,7 +449,9 @@ export default function HomePage({
               value={revComment}
               onChange={(e) => setRevComment(e.target.value)}
               placeholder={
-                currentUser ? 'اكتب رأيك في الأكل والتوصيل...' : 'سجّل دخولك أولاً لإضافة تقييم...'
+                currentUser
+                  ? t('اكتب رأيك في الأكل والتوصيل...', 'Share your thoughts on food & delivery...')
+                  : t('سجّل دخولك أولاً لإضافة تقييم...', 'Sign in first to post a review...')
               }
               className="gb-input flex-1 bg-[#FFFDF9]"
             />
@@ -369,7 +459,7 @@ export default function HomePage({
               type="submit"
               className="shrink-0 rounded-xl bg-[#0D0C0B] px-5 py-2.5 text-xs font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
             >
-              {currentUser ? 'نشر التقييم' : 'سجّل دخولك للتقييم'}
+              {currentUser ? t('نشر التقييم', 'Post Review') : t('سجّل دخولك للتقييم', 'Sign In to Review')}
             </button>
           </div>
           {revError && <p className="mt-2 text-xs font-bold text-[#9E1C22]">{revError}</p>}
@@ -381,23 +471,31 @@ export default function HomePage({
       <footer className="flex flex-col items-start justify-between gap-4 border-t border-[#12100E]/12 pt-6 text-xs text-[#12100E]/70 sm:flex-row sm:items-center">
         <div>
           <p className="font-extrabold text-[#12100E]">
-            {BRAND.name} · منذ {BRAND.since} · {BRANCHES.length} فروع
+            {t(
+              `${BRAND.name} · منذ ${BRAND.since} · ${branches.length} فروع`,
+              `${BRAND.englishName} · Since ${BRAND.since} · ${branches.length} Branches`
+            )}
           </p>
           <p className="mt-0.5">
-            الخط الساخن: {BRAND.hotline} · واتساب: <span dir="ltr">{BRAND.whatsappDisplay}</span>
+            {t('الخط الساخن:', 'Hotline:')} {BRAND.hotline} · {t('واتساب:', 'WhatsApp:')}{' '}
+            <span dir="ltr">{restaurantSettings.whatsappNumber}</span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-4 font-bold">
-          <button type="button" onClick={() => onNavigate('qr')} className="inline-flex items-center gap-1 hover:text-[#9C6F14]">
+          <button
+            type="button"
+            onClick={() => onNavigate('qr')}
+            className="inline-flex items-center gap-1 hover:text-[#9C6F14]"
+          >
             <QrCode className="h-3.5 w-3.5" />
-            <span>كود QR المنيو</span>
+            <span>{t('كود QR المنيو', 'Menu QR Code')}</span>
           </button>
           <button
             type="button"
             onClick={() => (currentUser ? onNavigate('cashier') : onOpenAuth())}
             className="hover:text-[#9C6F14]"
           >
-            بوابة الكاشير والإدارة
+            {t('بوابة الكاشير والإدارة', 'Cashier & Admin Portal')}
           </button>
         </div>
       </footer>

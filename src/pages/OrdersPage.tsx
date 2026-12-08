@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Award,
   ClipboardList,
   ExternalLink,
   MapPin,
@@ -12,9 +13,13 @@ import {
   BRAND,
   formatEgp,
   ORDER_STATUS_LABELS,
+  ORDER_STATUS_LABELS_EN,
   PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_LABELS_EN,
   PAYMENT_STATUS_LABELS,
+  PAYMENT_STATUS_LABELS_EN,
 } from '../data/restaurant';
+import { useLanguage } from '../i18n/LanguageContext';
 import { useStore } from '../store/useStore';
 import { AppPage, Order } from '../types';
 
@@ -25,6 +30,7 @@ interface OrdersPageProps {
 
 export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) {
   const { currentUser, myOrders, cancelOrder } = useStore();
+  const { lang, t } = useLanguage();
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState('');
@@ -34,16 +40,21 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
       <div className="mx-auto max-w-lg py-12 text-center">
         <div className="rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-8">
           <ClipboardList className="mx-auto h-10 w-10 text-[#9C6F14]" />
-          <h1 className="mt-3 text-xl font-black text-[#12100E]">متابعة طلباتي</h1>
+          <h1 className="mt-3 text-xl font-black text-[#12100E]">
+            {t('متابعة طلباتي', 'My Orders')}
+          </h1>
           <p className="mt-1.5 text-sm text-[#12100E]/65">
-            سجّل دخولك لمتابعة حالة طلباتك لحظياً من لحظة الاستلام وحتى التسليم.
+            {t(
+              'سجّل دخولك لمتابعة حالة طلباتك لحظياً من لحظة الاستلام وحتى التسليم.',
+              'Sign in to track your orders live from received to delivered.'
+            )}
           </p>
           <button
             type="button"
             onClick={onOpenAuth}
             className="mt-5 rounded-xl bg-[#0D0C0B] px-6 py-3 text-sm font-extrabold text-[#D4A43A]"
           >
-            تسجيل الدخول
+            {t('تسجيل الدخول', 'Sign In')}
           </button>
         </div>
       </div>
@@ -55,7 +66,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
     setCancelError('');
     const res = cancelOrder(cancellingOrder.id, cancelReason);
     if (!res.ok) {
-      setCancelError(res.error || 'تعذر إلغاء الطلب.');
+      setCancelError(res.error || t('تعذر إلغاء الطلب.', 'Could not cancel order.'));
       return;
     }
     setCancellingOrder(null);
@@ -66,8 +77,12 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
     <div className="space-y-6 pb-12">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-bold text-[#9C6F14]">تحديث لحظي تلقائي</p>
-          <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">طلباتي</h1>
+          <p className="text-xs font-bold text-[#9C6F14]">
+            {t('تحديث لحظي تلقائي', 'Live Automatic Updates')}
+          </p>
+          <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">
+            {t('طلباتي', 'My Orders')}
+          </h1>
         </div>
         <button
           type="button"
@@ -75,22 +90,27 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
           className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-4 py-2.5 text-xs font-extrabold text-[#D4A43A]"
         >
           <ShoppingBag className="h-4 w-4" />
-          <span>طلب جديد</span>
+          <span>{t('طلب جديد', 'New Order')}</span>
         </button>
       </div>
 
       {myOrders.length === 0 ? (
         <div className="rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-10 text-center">
-          <p className="text-base font-extrabold text-[#12100E]">لا توجد طلبات مسجلة على حسابك بعد</p>
+          <p className="text-base font-extrabold text-[#12100E]">
+            {t('لا توجد طلبات مسجلة على حسابك بعد', 'No orders on your account yet')}
+          </p>
           <p className="mt-1 text-xs text-[#12100E]/60">
-            ابدأ بطلبك الأول من المنيو وسيتحدث تتبع الطلب هنا مباشرة.
+            {t(
+              'ابدأ بطلبك الأول من المنيو وسيتحدث تتبع الطلب هنا مباشرة.',
+              'Place your first order from the menu and track it live here.'
+            )}
           </p>
           <button
             type="button"
             onClick={() => onNavigate('menu')}
             className="mt-4 rounded-xl bg-[#D4A43A] px-5 py-2.5 text-xs font-extrabold text-[#0D0C0B]"
           >
-            افتح المنيو
+            {t('افتح المنيو', 'Open Menu')}
           </button>
         </div>
       ) : (
@@ -98,6 +118,19 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
           {myOrders.map((order) => {
             const canCustomerCancel =
               order.status !== 'delivered' && order.status !== 'cancelled';
+
+            const statusLabel =
+              lang === 'en' ? ORDER_STATUS_LABELS_EN[order.status] : ORDER_STATUS_LABELS[order.status];
+            const payMethodLabel =
+              lang === 'en'
+                ? PAYMENT_METHOD_LABELS_EN[order.paymentMethod]
+                : PAYMENT_METHOD_LABELS[order.paymentMethod];
+            const payStatusLabel =
+              lang === 'en'
+                ? PAYMENT_STATUS_LABELS_EN[order.paymentStatus]
+                : PAYMENT_STATUS_LABELS[order.paymentStatus];
+            const branchLabel =
+              lang === 'en' ? order.branchNameEn || order.branchName : order.branchName;
 
             return (
               <article
@@ -112,24 +145,23 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                         {order.code}
                       </span>
                       <span className="text-xs font-bold text-[#12100E]/55">·</span>
-                      <span className="text-xs font-bold text-[#12100E]">{order.branchName}</span>
+                      <span className="text-xs font-bold text-[#12100E]">{branchLabel}</span>
                     </div>
                     <p className="mt-0.5 text-xs text-[#12100E]/60">
-                      {new Date(order.createdAt).toLocaleString('ar-EG', {
+                      {new Date(order.createdAt).toLocaleString(lang === 'en' ? 'en-US' : 'ar-EG', {
                         dateStyle: 'medium',
                         timeStyle: 'short',
                       })}{' '}
-                      · الحالة: <strong>{ORDER_STATUS_LABELS[order.status]}</strong>
+                      · {t('الحالة:', 'Status:')} <strong>{statusLabel}</strong>
                     </p>
                   </div>
 
-                  <div className="text-left">
+                  <div className={lang === 'en' ? 'text-right' : 'text-left'}>
                     <p className="font-mono-num text-lg font-black text-[#12100E]">
-                      {formatEgp(order.total)}
+                      {formatEgp(order.total, lang)}
                     </p>
                     <p className="text-[11px] font-bold text-[#9C6F14]">
-                      {PAYMENT_METHOD_LABELS[order.paymentMethod]} ·{' '}
-                      {PAYMENT_STATUS_LABELS[order.paymentStatus]}
+                      {payMethodLabel} · {payStatusLabel}
                     </p>
                   </div>
                 </div>
@@ -137,17 +169,36 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                 {/* Animated Status Tracker */}
                 <OrderStatusTracker order={order} />
 
+                {/* Loyalty Card Reward Banner if applied */}
+                {order.loyaltyRewardUsed && (
+                  <div className="flex items-center gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#0D0C0B] px-3.5 py-2.5 text-xs font-bold text-[#D4A43A]">
+                    <Award className="h-4 w-4 shrink-0" />
+                    <span>
+                      {t('تم تطبيق هدية كارت الولاء:', 'Loyalty Card Reward Applied:')}{' '}
+                      {lang === 'en'
+                        ? order.loyaltyRewardAppliedEn || order.loyaltyRewardApplied
+                        : order.loyaltyRewardApplied}
+                      {order.loyaltyDiscount > 0
+                        ? ` (-${formatEgp(order.loyaltyDiscount, lang)})`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+
                 {/* Payment Rejection Notice if any */}
                 {order.paymentStatus === 'rejected' && order.paymentRejectionReason && (
                   <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-3 text-xs font-bold text-[#9E1C22]">
-                    تم رفض تأكيد الدفع: {order.paymentRejectionReason} — يرجى التواصل مع الفرع على{' '}
+                    {t('تم رفض تأكيد الدفع:', 'Payment verification rejected:')}{' '}
+                    {order.paymentRejectionReason} — {t('يرجى التواصل على', 'Please call')}{' '}
                     {BRAND.hotline}.
                   </div>
                 )}
 
                 {/* Items with their Special Notes */}
                 <div className="space-y-2 rounded-2xl border border-[#12100E]/8 bg-[#FAF6EE] p-4">
-                  <h3 className="text-xs font-extrabold text-[#12100E]/70">تفاصيل الأصناف</h3>
+                  <h3 className="text-xs font-extrabold text-[#12100E]/70">
+                    {t('تفاصيل الأصناف', 'Order Items')}
+                  </h3>
                   {order.items.map((item, idx) => (
                     <div
                       key={`${item.productId}-${idx}`}
@@ -156,13 +207,15 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                       <div className="flex items-center justify-between text-xs font-extrabold text-[#12100E]">
                         <span>
                           <span className="font-mono-num text-[#9C6F14]">{item.qty}×</span>{' '}
-                          {item.name}
+                          {lang === 'en' ? item.nameEn || item.name : item.name}
                         </span>
-                        <span className="font-mono-num">{formatEgp(item.price * item.qty)}</span>
+                        <span className="font-mono-num">
+                          {formatEgp(item.price * item.qty, lang)}
+                        </span>
                       </div>
                       {item.note && (
                         <p className="mt-1 text-[11px] font-semibold text-[#9C6F14]">
-                          ملاحظة الصنف: {item.note}
+                          {t('ملاحظة الصنف:', 'Note:')} {item.note}
                         </p>
                       )}
                     </div>
@@ -187,7 +240,10 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 font-bold text-[#9C6F14] hover:underline"
                         >
-                          <span>عرض الدبوس على الخريطة ({order.deliveryLat.toFixed(4)}, {order.deliveryLng.toFixed(4)})</span>
+                          <span>
+                            {t('عرض الدبوس على الخريطة', 'View Pin on Map')} (
+                            {order.deliveryLat.toFixed(4)}, {order.deliveryLng.toFixed(4)})
+                          </span>
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       )}
@@ -199,7 +255,9 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold text-[#12100E]"
                     >
                       <Phone className="h-3.5 w-3.5 text-[#9C6F14]" />
-                      <span>اتصال {BRAND.hotline}</span>
+                      <span>
+                        {t(`اتصال ${BRAND.hotline}`, `Call ${BRAND.hotline}`)}
+                      </span>
                     </a>
 
                     {canCustomerCancel && (
@@ -213,7 +271,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                         className="inline-flex items-center gap-1.5 rounded-xl border border-[#9E1C22]/30 bg-[#9E1C22]/8 px-3.5 py-2 text-xs font-extrabold text-[#9E1C22] transition hover:bg-[#9E1C22] hover:text-white"
                       >
                         <XCircle className="h-3.5 w-3.5" />
-                        <span>إلغاء الطلب</span>
+                        <span>{t('إلغاء الطلب', 'Cancel Order')}</span>
                       </button>
                     )}
                   </div>
@@ -229,20 +287,26 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D0C0B]/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-[#D4A43A]/30 bg-[#FFFDF9] p-5 shadow-2xl">
             <h2 className="text-base font-black text-[#12100E]">
-              إلغاء الطلب {cancellingOrder.code}
+              {t(`إلغاء الطلب ${cancellingOrder.code}`, `Cancel Order ${cancellingOrder.code}`)}
             </h2>
             <p className="mt-1 text-xs text-[#12100E]/65">
-              لا يتم حذف الطلب من السجل؛ يتحول إلى «ملغي» مع حفظ السبب، وتُرد أي نقاط ولاء مستخدمة لحسابك تلقائياً.
+              {t(
+                'لا يتم حذف الطلب من السجل؛ يتحول إلى «ملغي» مع حفظ السبب ولا يُحسب في أختام كارت الولاء.',
+                'Cancelled orders remain in history as Cancelled and do not count toward Loyalty Card stamps.'
+              )}
             </p>
             <div className="mt-4">
               <label className="mb-1.5 block text-xs font-bold text-[#12100E]">
-                سبب الإلغاء <span className="text-[#9E1C22]">*</span>
+                {t('سبب الإلغاء', 'Cancellation Reason')} <span className="text-[#9E1C22]">*</span>
               </label>
               <textarea
                 rows={3}
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="اكتب سبب الإلغاء (4 أحرف على الأقل)..."
+                placeholder={t(
+                  'اكتب سبب الإلغاء (4 أحرف على الأقل)...',
+                  'Enter cancellation reason (at least 4 characters)...'
+                )}
                 className="gb-input resize-none"
               />
             </div>
@@ -255,14 +319,14 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                 onClick={handleConfirmCancel}
                 className="flex-1 rounded-xl bg-[#9E1C22] py-2.5 text-xs font-extrabold text-white hover:bg-[#801419]"
               >
-                تأكيد إلغاء الطلب
+                {t('تأكيد إلغاء الطلب', 'Confirm Cancellation')}
               </button>
               <button
                 type="button"
                 onClick={() => setCancellingOrder(null)}
                 className="flex-1 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] py-2.5 text-xs font-extrabold text-[#12100E]"
               >
-                تراجع
+                {t('تراجع', 'Back')}
               </button>
             </div>
           </div>
