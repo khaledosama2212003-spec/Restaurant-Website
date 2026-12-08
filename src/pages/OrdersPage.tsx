@@ -1,0 +1,270 @@
+import { useState } from 'react';
+import {
+  ClipboardList,
+  ExternalLink,
+  MapPin,
+  Phone,
+  ShoppingBag,
+  XCircle,
+} from 'lucide-react';
+import OrderStatusTracker from '../components/OrderStatusTracker';
+import {
+  BRAND,
+  formatEgp,
+  ORDER_STATUS_LABELS,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_STATUS_LABELS,
+} from '../data/restaurant';
+import { useStore } from '../store/useStore';
+import { AppPage, Order } from '../types';
+
+interface OrdersPageProps {
+  onNavigate: (page: AppPage) => void;
+  onOpenAuth: () => void;
+}
+
+export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) {
+  const { currentUser, myOrders, cancelOrder } = useStore();
+  const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState('');
+
+  if (!currentUser) {
+    return (
+      <div className="mx-auto max-w-lg py-12 text-center">
+        <div className="rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-8">
+          <ClipboardList className="mx-auto h-10 w-10 text-[#9C6F14]" />
+          <h1 className="mt-3 text-xl font-black text-[#12100E]">متابعة طلباتي</h1>
+          <p className="mt-1.5 text-sm text-[#12100E]/65">
+            سجّل دخولك لمتابعة حالة طلباتك لحظياً من لحظة الاستلام وحتى التسليم.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="mt-5 rounded-xl bg-[#0D0C0B] px-6 py-3 text-sm font-extrabold text-[#D4A43A]"
+          >
+            تسجيل الدخول
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const handleConfirmCancel = () => {
+    if (!cancellingOrder) return;
+    setCancelError('');
+    const res = cancelOrder(cancellingOrder.id, cancelReason);
+    if (!res.ok) {
+      setCancelError(res.error || 'تعذر إلغاء الطلب.');
+      return;
+    }
+    setCancellingOrder(null);
+    setCancelReason('');
+  };
+
+  return (
+    <div className="space-y-6 pb-12">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold text-[#9C6F14]">تحديث لحظي تلقائي</p>
+          <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">طلباتي</h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('menu')}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-4 py-2.5 text-xs font-extrabold text-[#D4A43A]"
+        >
+          <ShoppingBag className="h-4 w-4" />
+          <span>طلب جديد</span>
+        </button>
+      </div>
+
+      {myOrders.length === 0 ? (
+        <div className="rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-10 text-center">
+          <p className="text-base font-extrabold text-[#12100E]">لا توجد طلبات مسجلة على حسابك بعد</p>
+          <p className="mt-1 text-xs text-[#12100E]/60">
+            ابدأ بطلبك الأول من المنيو وسيتحدث تتبع الطلب هنا مباشرة.
+          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate('menu')}
+            className="mt-4 rounded-xl bg-[#D4A43A] px-5 py-2.5 text-xs font-extrabold text-[#0D0C0B]"
+          >
+            افتح المنيو
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {myOrders.map((order) => {
+            const canCustomerCancel =
+              order.status !== 'delivered' && order.status !== 'cancelled';
+
+            return (
+              <article
+                key={order.id}
+                className="space-y-4 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
+              >
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#12100E]/10 pb-3.5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-num text-base font-black text-[#9C6F14]">
+                        {order.code}
+                      </span>
+                      <span className="text-xs font-bold text-[#12100E]/55">·</span>
+                      <span className="text-xs font-bold text-[#12100E]">{order.branchName}</span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#12100E]/60">
+                      {new Date(order.createdAt).toLocaleString('ar-EG', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })}{' '}
+                      · الحالة: <strong>{ORDER_STATUS_LABELS[order.status]}</strong>
+                    </p>
+                  </div>
+
+                  <div className="text-left">
+                    <p className="font-mono-num text-lg font-black text-[#12100E]">
+                      {formatEgp(order.total)}
+                    </p>
+                    <p className="text-[11px] font-bold text-[#9C6F14]">
+                      {PAYMENT_METHOD_LABELS[order.paymentMethod]} ·{' '}
+                      {PAYMENT_STATUS_LABELS[order.paymentStatus]}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Animated Status Tracker */}
+                <OrderStatusTracker order={order} />
+
+                {/* Payment Rejection Notice if any */}
+                {order.paymentStatus === 'rejected' && order.paymentRejectionReason && (
+                  <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-3 text-xs font-bold text-[#9E1C22]">
+                    تم رفض تأكيد الدفع: {order.paymentRejectionReason} — يرجى التواصل مع الفرع على{' '}
+                    {BRAND.hotline}.
+                  </div>
+                )}
+
+                {/* Items with their Special Notes */}
+                <div className="space-y-2 rounded-2xl border border-[#12100E]/8 bg-[#FAF6EE] p-4">
+                  <h3 className="text-xs font-extrabold text-[#12100E]/70">تفاصيل الأصناف</h3>
+                  {order.items.map((item, idx) => (
+                    <div
+                      key={`${item.productId}-${idx}`}
+                      className="border-b border-[#12100E]/8 pb-2 last:border-b-0 last:pb-0"
+                    >
+                      <div className="flex items-center justify-between text-xs font-extrabold text-[#12100E]">
+                        <span>
+                          <span className="font-mono-num text-[#9C6F14]">{item.qty}×</span>{' '}
+                          {item.name}
+                        </span>
+                        <span className="font-mono-num">{formatEgp(item.price * item.qty)}</span>
+                      </div>
+                      {item.note && (
+                        <p className="mt-1 text-[11px] font-semibold text-[#9C6F14]">
+                          ملاحظة الصنف: {item.note}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Delivery Address & Actions */}
+                <div className="flex flex-col justify-between gap-3 pt-1 text-xs sm:flex-row sm:items-center">
+                  <div className="space-y-1 text-[#12100E]/75">
+                    <p className="flex items-center gap-1.5 font-semibold">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-[#9C6F14]" />
+                      <span>{order.writtenAddress}</span>
+                    </p>
+                    {typeof order.deliveryLat === 'number' &&
+                      typeof order.deliveryLng === 'number' && (
+                        <a
+                          href={`https://www.openstreetmap.org/?mlat=${order.deliveryLat}&mlon=${order.deliveryLng}#map=17/${order.deliveryLat}/${order.deliveryLng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-bold text-[#9C6F14] hover:underline"
+                        >
+                          <span>عرض الدبوس الجغرافي ({order.deliveryLat.toFixed(4)}, {order.deliveryLng.toFixed(4)})</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`tel:${BRAND.hotline}`}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold text-[#12100E]"
+                    >
+                      <Phone className="h-3.5 w-3.5 text-[#9C6F14]" />
+                      <span>اتصال {BRAND.hotline}</span>
+                    </a>
+
+                    {canCustomerCancel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancellingOrder(order);
+                          setCancelReason('');
+                          setCancelError('');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#9E1C22]/30 bg-[#9E1C22]/8 px-3.5 py-2 text-xs font-extrabold text-[#9E1C22] transition hover:bg-[#9E1C22] hover:text-white"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>إلغاء الطلب</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Customer Cancellation Modal */}
+      {cancellingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D0C0B]/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[#D4A43A]/30 bg-[#FFFDF9] p-5 shadow-2xl">
+            <h2 className="text-base font-black text-[#12100E]">
+              إلغاء الطلب {cancellingOrder.code}
+            </h2>
+            <p className="mt-1 text-xs text-[#12100E]/65">
+              لا يتم حذف الطلب من السجل؛ يتحول إلى «ملغي» مع حفظ السبب، وتُرد أي نقاط ولاء مستخدمة لحسابك تلقائياً.
+            </p>
+            <div className="mt-4">
+              <label className="mb-1.5 block text-xs font-bold text-[#12100E]">
+                سبب الإلغاء <span className="text-[#9E1C22]">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="اكتب سبب الإلغاء (4 أحرف على الأقل)..."
+                className="gb-input resize-none"
+              />
+            </div>
+            {cancelError && (
+              <p className="mt-2 text-xs font-bold text-[#9E1C22]">{cancelError}</p>
+            )}
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                onClick={handleConfirmCancel}
+                className="flex-1 rounded-xl bg-[#9E1C22] py-2.5 text-xs font-extrabold text-white hover:bg-[#801419]"
+              >
+                تأكيد إلغاء الطلب
+              </button>
+              <button
+                type="button"
+                onClick={() => setCancellingOrder(null)}
+                className="flex-1 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] py-2.5 text-xs font-extrabold text-[#12100E]"
+              >
+                تراجع
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

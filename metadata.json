@@ -1,0 +1,6 @@
+{
+  "name": "مطعم جيت بوئتك — Get Boatk",
+  "description": "الطعم الدمشقي الفاخر منذ ١٩٨٢ — منيو الشاورما السورية، طلب أونلاين مع خريطة تفاعلية، نقاط الولاء، متابعة لحظية للطلبات، ولوحات الكاشير والإدارة.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

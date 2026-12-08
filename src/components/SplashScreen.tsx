@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react';
+import { BRAND, BRAND_LOGO } from '../data/restaurant';
+
+interface SplashScreenProps {
+  onComplete: () => void;
+}
+
+export default function SplashScreen({ onComplete }: SplashScreenProps) {
+  const [fading, setFading] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    const fadeTimer = window.setTimeout(() => setFading(true), 1250);
+    const doneTimer = window.setTimeout(() => onComplete(), 1650);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(doneTimer);
+    };
+  }, [onComplete]);
+
+  return (
+    <div
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0D0C0B] text-[#FAF6EE] transition-opacity duration-400 ${
+        fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
+      aria-label="شاشة تحميل مطعم جيت بوئتك"
+    >
+      <div className="relative flex flex-col items-center justify-center px-6">
+        <div className="relative flex h-44 w-44 items-center justify-center sm:h-52 sm:w-52">
+          <div className="animate-gold-spin absolute inset-0 rounded-full border-2 border-[#D4A43A]/20 border-t-[#D4A43A] border-r-[#D4A43A]/60" />
+          <div className="animate-gold-pulse absolute inset-3 rounded-full border border-[#D4A43A]/35" />
+          <div className="relative h-36 w-36 overflow-hidden rounded-full border border-[#D4A43A]/40 bg-[#0D0C0B] shadow-2xl sm:h-44 sm:w-44">
+            {!logoError ? (
+              <img
+                src={BRAND_LOGO}
+                alt={BRAND.name}
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center bg-[#141210] text-center">
+                <span className="font-display text-3xl text-[#D4A43A]">{BRAND.shortName}</span>
+                <span className="text-xs text-[#FAF6EE]/70">منذ {BRAND.since}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-7 text-center">
+          <h1 className="font-display text-3xl tracking-wide text-[#D4A43A] sm:text-4xl">
+            {BRAND.name}
+          </h1>
+          <p className="mt-1.5 text-xs font-semibold text-[#FAF6EE]/70 sm:text-sm">
+            الطعم الدمشقي الفاخر منذ {BRAND.since}
+          </p>
+        </div>
+
+        <div className="mt-6 h-1 w-44 overflow-hidden rounded-full bg-[#FAF6EE]/10">
+          <div className="animate-shimmer h-full w-1/2 rounded-full bg-gradient-to-l from-[#D4A43A] via-[#F2CF78] to-[#D4A43A]" />
+        </div>
+      </div>
+    </div>
+  );
+}

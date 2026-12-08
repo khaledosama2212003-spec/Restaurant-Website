@@ -1,0 +1,971 @@
+The user has provided full data. Now build the app. Let me read the database skill and maybe auth/roles for admin. Let's plan.
+
+App: Arabic RTL restaurant app. Pages: Home (hero, hotline bar, reviews, offers), Menu (categories, add to cart), Cart/Checkout, Branches, Order tracking, Admin dashboard.
+
+Data: menu should be in database (shared collection) seeded with data_upsert, so owner can edit. Actually menu is a catalog — one shared collection, seeded via data_upsert with keyField.
+
+Orders: shared collection with visibleTo... orders need to be readable by admin (owner) and the customer who placed it. Use groupId 'team'? Simpler: orders shared with visibleTo 'creator-and-admin' — but the customer isn't signed in... Creator is anonymous device identity? Hmm. For the customer to track their order, they need read access. Let's think: db.insertShared with visibleTo: 'creator-and-admin' means created-by identity (anonymous session per device) can read it. That works for tracking on the same device. Admin (app owner) can read all. That's good and private.
+
+But wait — anonymous creator visibility: does 'creator-and-admin' work for anonymous? Likely yes, creator is the session's user id (anonymous session). Let's use that.
+
+Admin dashboard: gate on auth.isAppOwner(). Owner must sign in inside the app. Provide sign-in entry. Read skill docs: database, auth maybe. Let me read database skill and platform-faq? At minimum database.
+
+Let me read database docs and auth docs.
+
+Then build:
+- src/index.css with fonts (Cairo / Tajawal), theme red/white/black.
+- src/App.jsx with HashRouter, RTL dir set.
+- pages: Home, Menu, Branches, Checkout, OrderSuccess/Track, Admin.
+- components: TopBar (hotline), BottomNav, MenuItemCard, CartSheet maybe.
+- Cart in localStorage (per-device ephemeral cart is fine — it's a cart, not records). Actually cart in localStorage is acceptable as device-level cache? Guidelines say cart... it's not user data needing multi-device. Fine, but risky? Cart is fine in localStorage.
+
+Better: use a context in App with localStorage persistence.
+
+Seed menu via data_upsert into collection 'menu' with keyField 'slug'. Prices: user didn't give prices! They said "مع الأسعار" but the PDF data has no prices. I need prices. I must not invent... but the app needs prices. Hmm. Options: include a price field with placeholder and tell the owner to edit in Operate › Data? But prices in records are editable only via app... Actually the admin could edit via a menu editor? That's scope creep.
+
+Best approach: seed realistic prices as editable data and clearly tell the user these are placeholder prices to be updated, and provide an owner-only menu manager? Hmm, "don't add features not asked". But prices are needed. Simplest: seed prices with a note in my summary that prices are estimated placeholders they can send me to update. Owner can't edit rows... they could via Operate › Data? The instruction says a record is changed inside the app or through you. But data room says "it is for looking, exporting and cleaning up only".
+
+I'll include prices seeded and mention: send me the real prices and I'll update. Also, I could add a small "prices" edit in admin dashboard — that's arguably part of the admin dashboard. Keep it minimal: I'll add a simple price editor in the admin dashboard? That adds complexity. Hmm, given they want a complete system, a lightweight price edit for admin is reasonable but scope. I'll skip and just seed.
+
+Actually seeded rows via data_upsert with keyField means re-seeding replaces rows. I can update prices later by calling data_upsert again with the same keyField. Good — mention that.
+
+Image for hero: use the attached poster image URL as hero? It's the restaurant's own poster — great. Use it as hero banner. Also maybe generate a transparent logo? The poster has logo. I could use the image as-is. Keep it: hero image from attached URL.
+
+Let me now design carefully for quality:
+
+Aesthetic: warm red (#C8102E / #B02222), cream (#FFF8F0), charcoal black. Fonts: "Cairo" for UI + "Lalezar" or "Rakkas" for display? Arabic display fonts: "Lalezar", "Rakkas", "Amiri", "Alfa". Use "Cairo" + "Lalezar" for headings gives a bold Shami feel. Actually "Rakkas" is decorative. Let's use "Cairo" (700/800/900) headings and "Tajawal" for body? Two families: 'Lalezar' for logo/display, 'Cairo' for everything else. Hmm Lalezar is very blocky-retro. Could be nice for the brand. I'll use "Rakkas"? Let's go with 'Lalezar' for brand headings and 'Cairo' for text.
+
+Layout:
+- Home: full-bleed hero with poster image + gradient overlay, brand name, tagline, CTA buttons (اطلب الآن / اتصل 17514). Sticky top bar with hotline clickable tel:17514. Sections: trust strip (سنة 1982, 4 فروع, توصيل سريع), categories horizontally scroll → menu, best reviews, offers, branches quick.
+- Menu page: category tabs (sticky), item cards with add button.
+- Cart: floating bar / page.
+- Checkout: name, phone, address, branch select, notes, payment method (cash/visa on delivery), submit → order record saved shared with visibleTo creator-and-admin, groupId?
+
+groupId for order — use 'key:orders'? Hmm, roles. Since admin needs to read all orders, and admin = app owner who is superadmin, visibility 'creator-and-admin' works: owner reads all (admin superadmin). But does non-owner staff (cashier via Teams) need access? The user mentioned "الكاشير أو مدير الفروع". Teams setup would be extra. I'll gate admin dashboard on auth.isAppOwner() and tell them about adding team later? Actually roles skill could allow cashiers. Keep simple: owner-gated dashboard. Mention staff can be added later.
+
+Actually, to allow cashier via Teams we'd need team.setLoginConfig and TeamLogin — that's substantial. The user asked for "لوحة تحكم خلفية محمية ليتمكن الكاشير أو مدير الفروع". I'll gate with auth: owner sign-in required. That's protected. Fine.
+
+Order tracking: after placing order, show order id, status timeline live via useLive? useLive hooks are for private rows (per-login). Our order is shared with visibleTo creator-and-admin. useLiveShared? That shares a shared query. Let me read database docs to know the right hook for shared collections with visibility and filters.
+
+Let me read the database skill first, plus auth.
+
+Also QR code: page /qr showing QR of menu URL using qrcode.react. Add to admin dashboard or a "QR المنيو" page reachable from admin / home footer. Include download via download.saveImage? QRCodeSVG → need image. Could render QRCodeCanvas and download. download.saveImage(url) needs url. Simpler: use QRCodeCanvas, then canvas.toDataURL and download.saveImage(dataUrl, ...). Might work. Keep a "حفظ صورة QR" button maybe. Let's use QRCodeCanvas with ref, toDataURL, download.saveImage.
+
+Let's read docs.
+
+Now build. Let's plan the file structure:
+
+- src/index.css: fonts, theme vars, utilities
+- src/App.jsx: router, layout, cart context, tab nav
+- src/hooks/useCart.jsx: cart context provider (JSX)
+- src/components/TopBar.jsx — hotline bar
+- src/components/BottomNav.jsx
+- src/pages/Home.jsx
+- src/pages/Menu.jsx
+- src/pages/Cart.jsx (checkout)
+- src/pages/Track.jsx (order tracking)
+- src/pages/Branches.jsx
+- src/pages/Admin.jsx
+- src/pages/Qr.jsx
+- src/data/menu.js — seed constant (fixed? menu is editable data → seed into db via data_upsert build time with keyField; app reads from db shared, fallback to constant if load fails/empty).
+
+I'll seed via data_upsert tool (build time) into collection 'menu' with keyField 'id'. Then app uses useLiveShared('menu'). Plus a fallback constant if empty to avoid blank UI? If db write succeeded, no need. But safer: app reads db; if empty show loading/empty. I'll seed with data_upsert before writing pages.
+
+Menu items with prices (EGP). Let me define items:
+
+شاورما سوري (category: shawarma):
+- شاورما دجاج سوري (ساندوتش فرط) — 75
+- شاورما لحم دمشقي (ساندوتش) — 95
+- وجبة عربي دجاج سنجل — 130
+- وجبة عربي دجاج دبل — 175
+- وجبة عربي لحم سنجل — 165
+- وجبة عربي لحم دبل — 215
+
+غربي (western):
+- ساندوتش كريسبي — 85
+- وجبة كريسبي — 140
+- ساندوتش إسكالوب بانيه — 90
+- وجبة إسكالوب بانيه — 150
+- ساندوتش شيش طاووق — 95
+- وجبة شيش طاووق — 155
+- ميكسيكو دجاج سبايسي — 145
+
+ماريا (maria):
+- ماريا شاورما دجاج — 120
+- ماريا شاورما لحم — 145
+
+صواني وعروض (offers):
+- صينية اللمة السورية — 450
+- صينية ملوك الشام العائلية — 690
+
+مقبلات (sides):
+- بطاطس سوبر سوري — 45
+- ثومية إضافية — 20
+- مخلل شامي مشكل — 25
+
+Fields: id, name, desc, price, category, badge?, popular (bool), image? — no images available per item; use gradient placeholders with emoji? Better: no per-item images, use styled cards with icons. Category icons via lucide.
+
+Branches: 4, seeded as constant (fixed content, 4 items) — code constant is fine. Actually branches might get edited... keep constant per guidance (<5 static rows fine).
+
+Reviews: constant.
+
+Orders collection: shared, visibleTo 'creator-and-admin', groupId 'key:orders'. Hmm groupId must be a key group; for creator-and-admin reads admins of that group see all — app owner is superadmin anyway. Use groupId: 'key:orders'? Simpler: visibleTo 'creator-and-admin' requires groupId. I'll use 'key:main' — created automatically. Let's use groupId: 'key:orders'.
+
+Order fields: orderNo (short code e.g. #G-1042 using timestamp base36), customer name, phone, address, branch, items[], total, payment, notes, status.
+
+Status values: 'new' (قيد المراجعة), 'preparing' (جاري التحضير), 'delivering' (مع المندوب), 'delivered' (تم التسليم), 'cancelled'.
+
+Admin dashboard: auth.isAppOwner() gate. Reads orders via useLiveShared('orders', {order:'-createdAt', limit:100}). Update status via db.updateShared.
+
+Rules file src/rules.json: to allow owner updating status — owner passes every "by". But if rules file says update by: admins... The owner passes anyway. Should I add rules.json? Customer only inserts. Without rules file, default writableBy = creator + group admins → owner is superadmin, can update. Good, no rules file needed. Actually careful: rules.json absent means per-row options apply. Fine.
+
+Customer tracking: after checkout, save order id in localStorage 'gb_orders' array (ids) and query order by id via db.getShared — creator can read own row. Simpler: track page lists orders for this device from localStorage ids, filters to those that exist (creator visibility ensures readability). Use db.getShared for each? Or selectShared('orders') returns only own rows (creator) — since for anonymous creator it works. So Track page: useLiveShared('orders', { order:'-createdAt' }) → returns my own orders.
+
+But wait: an anonymous device's rows — visible to creator. Yes 'creator-and-admin' accepts inserts from anyone. Good.
+
+Timing consideration: real-time tracking updates via useLiveShared works.
+
+Cart: React context with localStorage.
+
+QR page: QRCodeCanvas from qrcode.react pointing to `${appUrl}/#/menu`. Download button using download.saveImage.
+
+Hero image: attached poster URL. Use it as hero background with overlay. It's a marketing poster with text — a bit busy but authentic. Maybe generate a cleaner hero? Budget: use catalog image? The poster is real brand asset. I'll use it in hero as a framed banner, and generate nothing? Design quality: I could generate one hero food image (shawarma). Let's use the poster image as hero (it's the brand's own). Use generate_image for one atmospheric background texture? Keep it minimal — I'll generate one hero: "Syrian shawarma plate, dark moody" for menu hero?
+
+Could burn credits but improves quality. I'll generate one hero image for the home hero background (dark red tones), and use the poster in a "brand" card. Actually simpler & safe: use poster in hero. Let me generate one hero food image for atmosphere — yes, one generate_image call, 16:9.
+
+Let's do that in parallel with data_upsert seeding.
+
+Also generate a transparent logo? The poster has logo; not needed.
+
+Design details:
+
+Colors: --color-primary: 178 34 41 (#B22229 warm red), secondary: 214 178 90 (gold?) The spec says red/white/black. Use gold accent as secondary? They said red, white, black. I'll do primary red #B3222A, secondary = deep charcoal? Hmm secondary used for accent buttons. Let's set primary = red, secondary = gold #D9A84E as an accent — adds warmth typical of Shami brand. Keep bg cream.
+
+Actually the poster uses cream/beige, dark red, yellow accents. Nice: cream #FDF6EC background, red #B3242B, gold #E0A83C, charcoal #1A1512 text.
+
+Typography: 'Lalezar' display? Lalezar is Persian-flavored, bold, rounded — works for Arabic brand headings. Body: 'Cairo'. Let's do @import for Cairo (400,600,700,800,900) + Lalezar.
+
+Layout:
+- App shell: flex column, header top bar (hotline, brand, cart icon), main scroller, bottom nav (mobile) / sidebar (desktop ≥ md).
+
+Header: red bar with clickable hotline 17514 (tel:) + WhatsApp link + brand logo text. Sticky.
+
+Bottom nav: الرئيسية، المنيو، الفروع، السلة، (لوحة الطلبات? hidden maybe). Tabs: home, menu, branches, cart, track? Five tabs on mobile is ok: الرئيسية / المنيو / الفروع / السلة / طلباتي. Admin entry from home footer or header — I'll add a discreet link in the footer of home "لوحة الكاشير" and route /admin.
+
+Home sections:
+1. Hero: full-bleed image with gradient, brand eyebrow "منذ 1982", h1 "جيت بوئتك", tagline "الطعم الدمشقي الفاخر", CTA buttons: اطلب الآن (menu), 17514 (tel). Badges row.
+2. Quick actions strip: 4 tiles (المنيو، الفروع، اطلب واتساب، QR).
+3. "أسرع دليفري في مصر" trust band with poster? Use the poster image in a card: "من قلب القاهرة لبابك".
+4. الأقسام — category grid (5 categories with counts).
+5. عروض اللمة — highlighted offers (2 offer items) big cards.
+6. تقييمات 5 نجوم — review cards with 5 stars, initials avatar, Google-ish label.
+7. الفروع quick list + link.
+8.
+
+Footer: hotline, whatsapp, admin link.
+
+Menu page: search field, category chips sticky, items grid (2 cols on md, 3 on lg), each card: name, desc, price, add button (+). Cart badge.
+
+Cart page: items list with qty steppers, subtotal, delivery note, then checkout form (name, phone, address, branch select, payment method radio, notes) → place order → success screen with order number + track link.
+
+Track page: my orders list live, with status stepper, hotline call button.
+
+Admin page: sign-in gate — if not owner: show sign-in card prompting owner sign-in via auth.signIn() (and a note). If owner: stats row (طلبات اليوم، قيد التحضير، تم التسليم، إجمالي المبيعات), filter tabs by status, orders list with customer info, items, total, status action buttons, call customer link. Also link to QR page.
+
+Let's include Qr page: shows QR, print button maybe, download.
+
+Print: use print.printElement? Not necessary. Skip printing to keep scope.
+
+Order number: generate short: 'GB-' + random 4 digits? Use id slice. I'll store code field = e.g. `#${String(Date.now()).slice(-5)}`.
+
+Now write code.
+
+Let me first run generate_image and data_upsert.
+
+Data seeding menu: collection 'menu', keyField 'id'.
+
+Also seed 'branches'? keep constant.
+
+Let's write the item rows with fields: id, name, desc, price (number), category (key), unit ('ساندوتش'/'وجبة'), badge?, popular (number?), sort.
+
+Categories: constant in code: [{id:'shawarma',name:'الشاورما السوري',icon:'🍢'}...]. Use emoji? Better lucide icons. I'll use emoji-free lucide icons in code.
+
+Now: images for categories/items — no real photos. I'll rely on typography-driven design with gold accents and warm gradients. Cards: cream card with red price pill. Add a decorative arabesque pattern via CSS? Use radial gradients. Could generate a pattern image... Use inline SVG pattern in CSS data-uri — fine, CSS allowed.
+
+Let me generate the hero image now.
+
+Now write files. index.css first.
+
+Note index.css currently has theme vars; I'll rewrite it.
+
+Let me write:
+
+src/index.css:
+```css
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Lalezar&display=swap');
+@tailwind base; ...
+```
+Wait order: @import must come before @tailwind? In CSS, @import must precede other rules. Tailwind directives are at-rules processed by postcss — @import url() at top is fine.
+
+Then :root vars.
+
+Design tokens: --brand-red etc. Use CSS vars in classes via arbitrary values? Tailwind config maps primary/secondary only. I'll use standard tailwind color classes with custom hexes (e.g. bg-[#B3242B]) — allowed ("For one-off color overrides use standard Tailwind color classes"). Better define CSS utility classes in index.css for repeated ones: .btn-primary, .card, etc. Let's keep mostly Tailwind arbitrary + a few component classes.
+
+Let me write a coherent design.
+
+Palette:
+- ink: #1B1310 (near black warm)
+- red: #B3242B, deep red #7E1418
+- gold: #D9A44B, light gold #F0CE8E
+- cream: #FBF4E7 bg
+- card: #FFFFFF / #FFFDF8
+
+--color-primary: 179 36 43
+--color-secondary: 217 164 75
+--color-bg: 251 244 231
+
+Fonts: 'Cairo' body; display 'Lalezar' — for h1 brand. Lalezar is quite quirky; good for a shawarma brand.
+
+Let's write index.css with base styles:
+```css
+:root{
+  --color-bg: 251 244 231;
+  --color-primary: 179 36 43;
+  --color-secondary: 217 164 75;
+}
+```
+Keep existing template expectations? The template's index.css content is unknown but it defines those vars + tailwind directives. I'll rewrite fully with directives and fonts.
+
+Also add:
+- body font-family Cairo
+- .font-display { font-family: 'Lalezar', 'Cairo', sans-serif; }
+- scrollbar hide utility
+- .arabesque pattern background (svg data-uri)
+- no-tap-highlight
+
+Let me write App.jsx.
+
+Structure:
+
+```jsx
+import { HashRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
+import { CartProvider } from './hooks/useCart'
+import TopBar from './components/TopBar'
+import BottomNav from './components/BottomNav'
+...
+```
+Set document dir/lang in useEffect in App (or main). Do in App useEffect: document.documentElement.dir='rtl'; lang='ar'.
+
+Layout: desktop sidebar hidden md:flex, bottom nav md:hidden, main scroll container with reset.
+
+Header: sticky? Since main scrolls separately, header is outside scroller, fixed at top of shell. Good.
+
+Header content: left: brand (logo mark + name), center: hotline button (desktop), right: cart icon w/ badge + whatsapp icon. On mobile: hotline compact.
+
+Actually make TopBar:
+- Row: brand button (navigate home), then hotline `<a href="tel:17514">` with phone icon, RTL layout.
+- cart icon with badge → /cart.
+
+Also a thin gold scroll strip? Keep simple.
+
+Mobile: brand + hotline + cart.
+
+BottomNav: 5 items: الرئيسية (Home), المنيو (UtensilsCrossed), الفروع (MapPin), السلة (ShoppingBag) with badge, طلباتي (Receipt). Fixed with safe area.
+
+Desktop sidebar: same nav vertically + hotline card + admin link.
+
+Cart hook: providers.
+
+```jsx
+// src/hooks/useCart.jsx
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+const KEY = 'getboatk-cart'
+const CartCtx = createContext(null)
+export function CartProvider({ children }) {
+  const [items, setItems] = useState(() => { try { return JSON.parse(localStorage.getItem(KEY)) || [] } catch { return [] } })
+  useEffect(() => { localStorage.setItem(KEY, JSON.stringify(items)) }, [items])
+  const add = (item) => setItems(prev => { const f = prev.find(i=>i.id===item.id); if (f) return prev.map(i=>i.id===item.id?{...i,qty:i.qty+1}:i); return [...prev, {id:item.id,name:item.name,price:item.price,unit:item.
+unit,qty:1}] })
+  const setQty = (id, qty) => setItems(prev => qty<=0 ? prev.filter(i=>i.id!==id) : prev.map(i=>i.id===id?{...i,qty}:i))
+  const remove = (id) => setItems(prev=>prev.filter(i=>i.id!==id))
+  const clear = () => setItems([])
+  const count = items.reduce((s,i)=>s+i.qty,0)
+  const total = items.reduce((s,i)=>s+i.qty*i.price,0)
+  return <CartCtx.Provider value={{items,add,setQty,remove,clear,count,total}}>{children}</CartCtx.Provider>
+}
+export function useCart(){ return useContext(CartCtx) }
+```
+
+Careful: file must be .jsx since JSX.
+
+Data constant file src/data/restaurant.js: BRANCHES, REVIEWS, CATEGORIES, HOTLINE, WHATSAPP, categories.
+
+Menu items from db (collection 'menu').
+
+Now pages.
+
+Home.jsx:
+- hero with generated image (bg) + gradients.
+- Since hero image is a food photo 16:9, use as background with overlay.
+- Also include poster? The poster image URL from chat — use it in a "brand" section card maybe with offer text. Let's include a section "أسرع دليفري في مصر" with the poster image in a rounded card (aspect 4:5). Actually it may look duplicated; but it's brand material they gave. I'll place it in the "عروض" area? I'll use poster as the hero of the Offers/hotline band section — good use.
+
+Home structure:
+1. Hero (image + heading + CTAs + stat chips)
+2. Category quick grid (5)
+3. "الأكثر طلباً" — popular items (from db) horizontal cards with add buttons
+4. Hotline/delivery band with poster image
+5. Reviews
+6. Branches strip
+7. Footer with admin link + QR link
+
+Loading menu in Home: useLiveShared('menu'). Fine.
+
+Menu.jsx: uses useLiveShared('menu'), search, categories, sticky chips, item grid, add buttons, floating cart bar.
+
+Cart.jsx (checkout): if empty → empty state. Form + order submit. Use db.insertShared with options {groupId:'key:orders', visibleTo:'creator-and-admin'}. On success: clear cart, show success panel with code, buttons: تتبع الطلب (navigate /track), واتساب, اتصال.
+
+Also guard: phone validation, branch required.
+
+Track.jsx: useLiveShared('orders', {order:'-createdAt'}) → my orders (creator visibility). If signed out anonymous — works.
+
+Hmm: does the "creator" for anonymous device rows identify by device? The identity ladder: anonymous device id. So rows created on this device remain visible to this device. Good.
+
+Branches.jsx: list 4 branches with address, call + whatsapp + show on map? Use MapView component (maps skill) — optional; would need reading maps skill. Skip maps to keep scope; instead provide Google Maps search links. Actually coordinates unknown; use maps search query links — that's fine: `https://www.google.com/maps/search/?api=1&query=...` opens external. Acceptable.
+
+But careful: external links fine.
+
+Admin.jsx: 
+- state: loading owner check.
+- Not signed in: card with "تسجيل دخول المالك/الكاشير" calling auth.signIn(); explain.
+- Owner: dashboard.
+
+Orders reading: useLiveShared('orders', {order:'-createdAt', limit:200}).
+Filter tabs: الكل / قيد المراجعة / جاري التحضير / مع المندوب / تم التسليم.
+Stats: use computed from rows (owner sees all up to 1000 — fine for now).
+
+Update status: db.updateShared('orders', id, {status}).
+
+Also cancel button.
+
+Qr.jsx: QRCodeCanvas ref, url = `${appUrl}/#/menu`, download button using download.saveImage(canvas.toDataURL('image/png'), 'menu-qr.png'). Include instructions to print.
+
+Where to link QR: admin dashboard + home footer.
+
+Let me now consider RTL numeric formatting: use `price.toLocaleString('ar-EG')`? Arabic-Indic digits may confuse; use plain numbers with "ج.م".
+
+Write files now. Keep code clean.
+
+TopBar: include a marquee-ish strip? Add a slim gold bar above with text "توصيل سريع • 4 فروع في القاهرة والجيزة • اطلب 17514". Nice.
+
+Let me be careful with tailwind arbitrary values with slashes.
+
+Start writing.
+
+index.css:
+
+```css
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Lalezar&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-bg: 251 244 231;
+  --color-primary: 179 36 43;
+  --color-secondary: 217 164 75;
+}
+
+html, body, #root { height: 100%; }
+body {
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+  color: #1b1310;
+  -webkit-tap-highlight-color: transparent;
+}
+.font-display { font-family: 'Lalezar', 'Cairo', system-ui, sans-serif; letter-spacing: 0; }
+```
+
+Also `.no-scrollbar::-webkit-scrollbar{display:none}`.
+
+Add `.pattern-shami` background with SVG? Use:
+```css
+.pattern-shami {
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(217,164,75,.16), transparent 45%),
+    radial-gradient(circle at 80% 0%, rgba(179,36,43,.12), transparent 50%);
+}
+```
+
+Now App.jsx.
+
+For scroll reset, use a scroll container ref + component.
+
+Desktop: sidebar width 260 with brand, nav, hotline card, admin link.
+
+I'll write a shared NAV array in App and pass to BottomNav and sidebar.
+
+Let me write App.jsx:
+
+```jsx
+import { useEffect, useRef } from 'react'
+import { HashRouter, Routes, Route, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Home as HomeIcon, UtensilsCrossed, MapPin, ShoppingBag, Receipt, Phone, ShieldCheck } from 'lucide-react'
+import { CartProvider, useCart } from './hooks/useCart'
+import TopBar from './components/TopBar'
+import Home from './pages/Home'
+...
+```
+Simplify: put shell component inside Router.
+
+```jsx
+export default function App(){
+  useEffect(()=>{ document.documentElement.dir='rtl'; document.documentElement.lang='ar' },[])
+  return <HashRouter><CartProvider><Shell/></CartProvider></HashRouter>
+}
+```
+Shell includes TopBar, aside, main with ScrollReset, bottom nav.
+
+The header should be full width; on desktop, layout: flex row with sidebar; header spans top? Design: on desktop, sidebar contains brand + nav, main has its own top bar? Simpler: TopBar across the whole width; below it a flex row: sidebar (md+) + main. Good.
+
+Now, hover states etc.
+
+Let me write everything.
+
+Cart badge in TopBar and BottomNav: use useCart.
+
+Header height ~64px + gold strip.
+
+Let's write files now. I'll write index.css, App.jsx, hooks/useCart.jsx, data/restaurant.js, components/TopBar.jsx, components/BottomNav.jsx(?), components/ItemCard.jsx, components/Stars.jsx, pages/Home.jsx, Menu.jsx, Cart.jsx, Track.jsx, Branches.jsx, Admin.jsx, Qr.jsx.
+
+I'll inline nav in App and skip BottomNav separate file? Keep separate for clarity: components/Nav.jsx exporting SideNav and BottomNav.
+
+Write now.
+
+Home hero text:
+- eyebrow: "منذ ١٩٨٢ • ملوك الشاورما السورية"
+- h1: "جيت بوئتك"
+- p: "الطعم الدمشقي الفاخر... من قلب الشام لبابك"
+- buttons: اطلب الآن → /menu ; hotline tel.
+
+Stat chips: 4 فروع، 17514 خط ساخن، توصيل سريع.
+
+Popular items: filter menu rows popular — from db.
+
+Reviews with stars and avatar initials.
+
+Branches: names + address.
+
+Hotline band: poster image left, text right: "مهما كانت الزحمة... هنوصلك في أسرع وقت" + buttons call/whatsapp.
+
+WhatsApp link: use share.whatsapp? Per guardrails: use share.whatsapp helper. Read share skill? To be safe, use `share.whatsapp({ phone: '201229222208', text: '...' })` — need correct API. Let me read share skill quickly to use it correctly. Also whatsapp send isn't needed (customer tap).
+
+I'll read the share skill.
+
+Good. share.whatsapp(phone, text) — phone digits no +: '201229222208'.
+
+Now write files.
+
+Now cart hook.
+
+Now App.jsx with shell, nav, routes.
+
+Routes:
+/ Home
+/menu Menu
+/branches Branches
+/cart Cart (checkout)
+/track Track
+/admin Admin
+/qr Qr
+
+Bottom nav items: home, menu, branches, track, cart? Cart is important. Let's do: الرئيسية, المنيو, الفروع, السلة, طلباتي.
+
+Cart badge on the cart tab.
+
+Shell layout with header + content. Header spans full width. Then row: aside (md+), main.
+
+Write it.
+
+TopBar imports NavLink unused — remove later (unused import is fine for build but lint-less). Fine, but clean: remove NavLink. I'll fix in edit later maybe. Keep it tidy: quick edit.
+
+Now Home page. Needs menu from db: useLiveShared('menu').
+
+Let me build Home with sections and staggered rise animations.
+
+Menu item card component shared: components/ItemCard.jsx with props item, onAdd, qty.
+
+Write ItemCard:
+- white card, rounded-2xl, border, flex col, name, desc (line-clamp-2), price row + add button with qty badge.
+
+Home popular items: grid cols 1 sm:2 lg:3.
+
+Also "أضف للسلة" interaction: navigate? Just add + small toast? Add a lightweight toast: keep simple - show a "تمت الإضافة" flash on the button. I'll implement with local state in ItemCard toggling label briefly.
+
+Let me write ItemCard with `qty` from cart and add.
+
+Home page code.
+
+Note: `useLiveShared('menu', { order: 'sort' })` — order param without '-' = ascending. ok.
+
+Now Menu page with search + category query param.
+
+Menu.jsx:
+- read searchParams cat
+- state activeCat
+- search input
+- chips scroll
+- items grouped by category when 'الكل'? Show sections per category.
+- floating cart bar at bottom (above tab bar) when count>0 → navigate('/cart').
+
+Careful with fixed bar overlapping bottom nav: place it fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] on mobile, and bottom-4 on desktop. Simpler: sticky? Use fixed with md:bottom-4.
+
+Let's write.
+
+`h-13` isn't a Tailwind class — remove it (py-3 handles height). I'll fix.
+
+Now Cart page (checkout). Requirements: name, phone, address, nearest branch, payment method cash/visa on delivery, notes. Save order to shared collection 'orders'.
+
+Implementation:
+```js
+const orderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2,7)}`
+await db.insertShared('orders', {...}, orderId, { groupId: 'key:orders', visibleTo: 'creator-and-admin' })
+```
+Wait: 'key:<slug>' auto-creates group. Use 'key:orders'.
+
+Hmm — should the collection be named 'orders' and group 'key:orders'? Fine.
+
+Order fields: code, customerName, phone, address, branchId, branchName, items, subtotal, delivery (0? delivery fee unspecified → say "يحدد حسب المنطقة"), payment ('cash'|'visa'), notes, status:'new'.
+
+Total: subtotal + delivery 0. Show "رسوم التوصيل تُحدد حسب المنطقة" note.
+
+After success: navigate to /track? Show success screen with order code + track button.
+
+Track page reads my orders.
+
+Write Cart.jsx.
+
+Validation with error messages in Arabic.
+
+Also `useNavigate`.
+
+Let's code carefully with visual quality: two-column on desktop (items left, summary+form right).
+
+Order summary sticky on desktop.
+
+Success state: big card with code, status, and buttons.
+
+Let me write.
+
+I used class "input" — must define in index.css with @layer components. Add:
+
+```css
+@layer components {
+  .input { @apply w-full h-11 rounded-xl bg-[#FBF4E7] border border-[#1B1310]/12 px-3 text-[13px] font-bold text-[#1B1310] placeholder:text-[#1B1310]/35 outline-none focus:border-[#B3242B]/50 focus:ring-2 focus:ring-[#B3242B]/10 transition; }
+}
+```
+textarea with .input needs h-auto — adding h-11 to textarea is bad. Use `h-11` only for inputs... Simpler: .input without fixed height, with min-h-11 and py-2.5. For textarea rows=2 py works.
+Let me add to index.css.
+
+Now Track page.
+
+Reads own orders via useLiveShared('orders', { order: '-createdAt', limit: 50 }). Since visibleTo creator-and-admin, anonymous device sees own.
+
+Show each order: code, date, branch, status stepper, items summary, total, call hotline + whatsapp for that order.
+
+Empty state.
+
+Also a "refresh" not needed (live).
+
+Cancelled handling.
+
+Then Branches, Admin, Qr.
+
+Write Track.
+
+Now Branches page, Admin page, Qr page.
+
+Branches: cards with name, address, city, buttons: طلب من الفرع (navigate menu with branch preselect? checkout branch chosen at checkout — could pass via localStorage/query. Simple: button "اطلب من الفرع" → navigate('/menu')). Also "الاتجاهات" → mapsLink, "اتصل" tel hotline.
+
+Admin: gate.
+
+Implementation:
+```jsx
+const [user, setUser] = useState(auth.getCurrentUser())
+useEffect(()=> auth.onAuthChange(setUser), [])
+const isOwner = !!user && auth.isAppOwner()
+```
+Careful: isAppOwner() sync boolean.
+
+Orders live: must call hook unconditionally (hooks order) — call useLiveShared always; before owner sign-in it returns zero rows (creator=anon; but orders visibleTo creator-and-admin → anon sees own orders, which the owner might see as a customer... acceptable). Actually admin dashboard before sign-in shows owner sign-in card anyway.
+
+Status update: db.updateShared('orders', id, { status: next }). Owner allowed.
+
+Stats: total today, new count, preparing, delivered, revenue sum of delivered. Compute from rows (up to 200 loaded). Fine-ish; better use aggregates but ok — I'll compute from loaded rows and note.
+
+Actually use db.countShared for accuracy? Keep simple: compute from rows (limit 300). Fine.
+
+Also add filter tabs and a search by code/phone.
+
+Also link to /qr.
+
+Qr page: QRCodeCanvas from 'qrcode.react'. Menu URL `${appUrl()}/#/menu`. Download via download.saveImage(canvas.toDataURL('image/png'), 'getboatk-menu-qr.png'). Also copy link via share.copy? Use navigator.clipboard? Use share.copy(url).
+
+Let me check download lib API: download.saveImage(url, name) — data URL presumably accepted. Risk: it may fetch. I'll wrap in try/catch and on failure alert message.
+
+Write Branches, Qr, Admin.
+
+Now Admin page. Need auth. Design:
+
+```jsx
+import { useEffect, useMemo, useState } from 'react'
+import { auth } from '../lib/auth'
+import { db } from '../lib/db'
+import { useLiveShared } from '../lib/useLive'
+```
+States: user, loadingOrders, filter, search, busyId.
+
+Non-owner view: card explaining sign-in with button auth.signIn().
+
+Owner view: header w/ signout, stats grid, filter chips, order list cards with actions.
+
+Status transitions: from current, next step button + cancel. Use STATUS_FLOW index.
+
+Also show customer phone as tel link and address.
+
+Let's write.
+
+Issues to check:
+1. TopBar imports NavLink unused — fine but let's remove.
+2. Menu.jsx: `h-13` class — invalid but harmless. Remove.
+3. `useLiveShared('orders', ...)` in Admin called before owner check — fine (hooks unconditional).
+4. Qr page uses download.saveImage with dataUrl — check download lib signature. Let's read src/lib/download.js quickly.
+5. In Cart, `db.insertShared('orders', payload, orderId, { groupId: 'key:orders', visibleTo: 'creator-and-admin' })` — fine.
+6. `useLive` import path '../lib/useLive' exists per platform list?
+
+The docs say `import { useLiveShared, useLive } from '../lib/useLive'`. Yes.
+
+Let me verify lib files exist with list_files.
+
+Also check that stars component's className default.
+
+Also Home: uses `POSTER_IMAGE` the chat attachment URL — fine.
+
+Let me check download lib.
+
+saveFile mints a proxy URL from a storage URL — a data: URL will fail (it posts url to file-token; server would reject a data URL). So my QR download via download.saveImage(dataUrl) will fail.
+
+Alternative for QR PNG download: since canvas.toDataURL gives a data URL, for an image the simplest robust approach on web is a direct anchor with download attribute — allowed? Guardrail says use download helper for cross-origin URLs; data URL is same-origin-ish, anchor works on desktop Chrome/Android; iOS Safari might open the image. Given the platform boundary ("Preview is not the published app: downloads work only on the published app"), acceptable.
+
+Better approach: create the QR as an image and open in a new tab with instruction to long-press save? Simpler: use anchor download with dataURL, and fall back to opening in new tab. I'll implement:
+
+```js
+const link = document.createElement('a');
+link.href = dataUrl; link.download = 'getboatk-menu-qr.png'; link.click();
+```
+with try/catch and messaging. That's hand-rolling, which the guardrail says never hand-roll for saving files. But the helper can't handle data URLs (it needs an app storage URL). Hmm.
+Alternative: upload the PNG to storage then saveFile? storage.upload accepts File/Blob. I could convert canvas to blob, upload with storage.upload, then download.saveImage(publicUrl). That's clean and uses the helper properly. Extra cost: upload. It's fine and reliable.
+
+Let me check storage.upload signature quickly.
+
+storage.upload(file, {filename}) probably. Let me just implement QR download as: canvas.toBlob → File → storage.upload → download.saveImage(url, 'getboatk-menu-qr.png'). Let me check upload signature lines 80-148.
+
+Good. Update Qr.jsx saveImage: canvas.toBlob → storage.upload → download.saveImage.
+
+Also print: window.print() — the template's print lib exists; but window.print may be fine. Keep.
+
+Let me update Qr saveImage.
+
+Also fix TopBar unused NavLink import and Menu `h-13`.
+
+Good. Now verify no other issues:
+
+1. In Home, `useLiveShared('menu', { order: 'sort' })` — order 'sort' ascending. OK.
+2. Admin: uses `auth.getCurrentUser()` and `auth.onAuthChange`. Fine.
+3. Cart success view: uses Row component defined after — fine (function hoisting).
+4. `Row` and `Field` defined below default export function — hoisted function declarations. OK.
+5. Home imports `useLiveShared` and `Flame`, `Truck`, `Clock`, `UtensilsCrossed` — all used. `ArrowLeft` used. `Star` used. ok.
+6. Track imports fine.
+7. Branches: `MessageCircle` used, `Clock` used.
+8. App.jsx: `QrCode`, `ShieldCheck`, `Phone` used.
+
+`HomeIcon` etc used.
+9. Menu: imports `Search, ShoppingBag, Phone, ChevronLeft` used; `useCart` used; `money` used; `BRAND` used.
+10. ItemCard fine.
+11. `Qr.jsx` — after edits, need to check `useState` still imported (yes) and `saving` defined inside component before use — I inserted `const [saving, setSaving] = useState(false)` right before saveImage which is inside component after `menuUrl`. Let me read the file top portion to verify ordering (wrapRef, msg defined above).
+
+Also potential issue: `includeMargin` prop deprecated but fine.
+
+Let me read Qr.jsx first 45 lines.
+
+Also: does the platform require entries.json? no.
+
+One more: `db.insertShared` options object as 4th param — correct.
+
+Also Track for created orders: `useLiveShared('orders', { order: '-createdAt', limit: 50 })`. The hook may require filters param... fine.
+
+Let me read Qr.jsx.
+
+Good. Now, one concern: the menu items live in the db collection 'menu' — seeded. The Menu page groups by CATEGORIES, fine.
+
+Another: the checkout order `items` include price; admin can read.
+
+Potential rule issue: `db.updateShared('orders', ...)` by owner — allowed (app owner superadmin).
+
+Another consideration: customer's order on the same device visible via 'creator-and-admin' — creator identity for anonymous. Trust it.
+
+One risk: an order created in the preview iframe uses anonymous device id; published app different device -> won't see. That's fine.
+
+Now check `hero` image fallback: img onError hide.
+
+Let me also double check index.css @layer components works with tailwind v3 (yes) and @apply of arbitrary values with opacity `text-[#1B1310]` ok.
+
+`min-h-11` valid in tailwind 3.4+? `min-h-11` exists in v3.4. If not, harmless. Replace with min-h-[44px] to be safe. Let's do that.
+
+Also `bg-white/8` etc. — arbitrary opacity /8 works in v3.3+? Opacity values like /8 are allowed only for standard? Tailwind supports arbitrary opacity: /[0.08] or /5,/10,/20. /8 is not in default scale... Actually Tailwind generates any numeric opacity in v3.x? Default opacity scale: 0,5,10,20,25,...,100. /8 isn't standard → class won't apply. Use /10 instead to be safe. Let me grep for non-standard opacity values: /8, /6, /12, /35, /45, /55, /65, /75, /85, /95. Hmm, many of these aren't standard either (Tailwind 3.x actually supports arbitrary value opacity like bg-white/8?
+
+Yes — Tailwind JIT supports arbitrary opacity modifiers with any number: "bg-black/33" works since v3.0 because opacity modifiers accept arbitrary values directly). Indeed in v3 JIT, `text-black/33` works. Yes, arbitrary opacity values are supported (any percentage). Good.
+
+But border-[#1B1310]/12 also works.
+
+Now tailwind.config.js maps primary/secondary — unchanged; fine.
+
+Next: verify the app builds — no syntax errors (write_file checks). App.jsx had `{({ isActive }) => (...)}` function children inside NavLink with className function — that's fine.
+
+One issue: in BottomNav NavLink I use both className fn and children fn — allowed.
+
+Now consider Home: `const { data: menu } = useLiveShared('menu', { order: 'sort' })` — hook signature createLiveHook(collection, opts) fine.
+
+Edge: `data` may be undefined initially → items = [] handles.
+
+Now let's double-check Menu sticky top-0 inside scroller: the scroller is <main> with overflow-y-auto; sticky works relative to it, but the page content inside has padding; sticky at top-0 goes under nothing since header is outside scroller. Good.
+
+One more thing: the bottom nav is fixed and main content has pb for it. Floating cart button in Menu positioned above nav — good.
+
+Now maybe add an "app installs / PWA" — not needed.
+
+I should double check the Cart page input class usage with textarea: `.input` has min-h-11 py-2.5 — fine.
+
+Finally, verify db.js insertShared signature order (collection, data, id, options) — matches docs.
+
+I think we're good. But let me reconsider one important thing: admin dashboard accessible only to app owner signed in. There's also the "cashier" possibility — I'll mention adding a cashier login later as a next step (Teams) rather than build now.
+
+Also, should I create src/rules.json? Without it, the creator (customer) can update their own order row (creator can update by default... writableBy default = creator + group admins). That means a customer could theoretically flip their own status via API — not a real concern here but rules could freeze. Adding rules.json to restrict updates would be nice:
+
+```json
+{
+  "collections": {
+    "orders": {
+      "create": { "by": "anyone", "require": { "status": "new" } },
+      "update": [{ "by": "owner" }, { "by": "admins" }],
+      "delete": []
+    }
+  }
+}
+```
+Hmm "by": "owner" means app owner. That would prevent customers from changing status. Safe and correct. But risky: if rules schema key differs, writes break. The doc shows shapes: "create": { "by": ..., "in": ..., "require": {...} }, "update": [ { "by": "creator", ...} ], "delete": [...]. "by": "anyone" allowed ("who: anyone · signed-in · owner · creator · members/admin ...").
+Let me add rules.json:
+
+{
+  "collections": {
+    "orders": {
+      "create": { "by": "anyone", "require": { "status": "new" } },
+      "update": [{ "by": "owner" }],
+      "delete": []
+    }
+  }
+}
+
+Owner can update. If "update by owner" passes all. The UI's status update runs as owner. Good. And a customer can't tamper.
+
+Risk: does "by": "owner" mean app owner? Docs: "who: anyone · signed-in · owner · creator · members / admins / role:<name>". Yes owner = app owner.
+
+I'll add it — improves integrity. But careful: if the file is wrong the writes throw RULE_DENIED and the dashboard breaks. The schema above matches documented usage. I'll add it.
+
+Wait — "require": { "status": "new" } means create requires status == 'new'. Our inserts set status 'new'. Good.
+
+However the preview "uses it as written" only in published app; fine.
+
+Now let's also double check create with "by": "anyone" — allows signed-out. Good.
+
+Add src/rules.json.
+
+Then done(). Also provide a summary.
+
+Actually wait: one more check — `db.insertShared(..., { groupId: 'key:orders' ...})` and rules create "in" unspecified → fine.
+
+Also the delete rule [] means nobody; we don't delete.
+
+Write rules.json.
+
+One more: orders collection seeded? no.
+
+Let me sanity check that there aren't leftover references to pages that don't exist. list files.
+
+Also double-check App.jsx imports match file names: Home, Menu, Branches, Cart, Track, Admin, Qr — all written.
+
+I'm reasonably confident. Let me do a final grep for obvious problems: uses of `useLive` import path etc.
+
+Let me list src.
+
+All good. One last consideration: the `Track` page's empty state mentions orders appear — fine.
+
+Also order of ops: `Home` bottom CTA buttons.
+
+I'll finish with a summary in Arabic, noting:
+- Built: home, menu (20 items in database, editable), branches, cart/checkout, order tracking live, cashier dashboard (owner sign-in), QR page.
+- Prices are initial estimates — send the real price list and I'll update in one go (this is honest: user didn't give prices).
+- Dashboard requires signing in with the same account used to build the app.
+- Publish to get the live URL / QR functioning.
+- Next steps possible: adding cashier logins for staff.
+
+Call done.
+
+Interesting — @apply with arbitrary color + opacity doesn't support /12 in that build config. The `border-[#1B1310]/12` in @apply fails. Change to border-[#1B1310]/[0.12] maybe also fails. Safer: use border-[#1B1310]/10 in .input (10 is standard) — but the whole class string is `border-[#1B1310]/12`. In @apply it complains. Other spots in JSX use /12 too — but Tailwind JIT handles those in JSX? The error is only about @apply in CSS (line 94 = .input). JSX arbitrary opacity is compiled by JIT fine presumably (it built other classes?). It errors only on @layer apply.
+
+Let's change the .input border to `border-[#1B1310]/10` and ring/focus left as is.
+
+Also check other @apply in css: only .input.
+
+But maybe the JSX /12 classes are also invalid and silently not generated — cosmetic only (border missing → border invisible?). If border class missing entirely, element gets no border-width either... but `border` width also from that class. Missing = no border. Minor visual. To be safe, replace `/12` globally with `/10`? That's easy via replace_across_files for `.jsx` — but pattern `]/12`... Let's just do targeted replacements: search `#1B1310]/12` → `#1B1310]/10`. Also other non-standard opacities: /8, /6, /65, /55, /45, /35, /25, /75, /85, /95 — these might also be non-standard!
+
+Tailwind v3 does support arbitrary opacity modifiers like /65? I believe yes in v3 (e.g. bg-black/75 standard, and arbitrary numbers are allowed in JIT). But the error says the class does not exist for /12 in @apply... hmm that suggests arbitrary opacity values aren't auto-generated in this setup.
+
+Wait — actually in Tailwind v3, opacity modifiers accept arbitrary values using bracket syntax `/[0.12]`, while plain `/12` works only if the value exists in the opacity scale? No — Tailwind v3 docs: "bg-black/50" and arbitrary "bg-black/[0.5]". Non-scale numbers like /12 do work in v3.0+? I recall `text-black/33` works because Tailwind generates modifiers from any number. Hmm, but the error indicates otherwise for @apply context.
+
+Safest: replace all `]/NN` patterns in both CSS and JSX with `]/[0.NN]` bracket syntax. That's many files. Alternative: use standard scale values (5,10,20,25,30,40,50,60,70,75,80,90,95). Let me systematically convert:
+
+/12 → /10
+/8 → /10
+/6 → /5
+/35 → /30 or /40 → use /40
+/45 → /40
+/55 → /50
+/65 → /60
+/85 → /90
+
+Hmm, this alters design slightly but safe. But is /35 fine? Since /12 failed, assume only scale values work. Also `bg-white/8` etc.
+
+Also there's `from-[#1B1310]` no opacity. `text-[#FBF4E7]/85`? etc.
+
+Rather than many edits, use bracket arbitrary opacity: `/[0.12]` — this is definitely supported (arbitrary value). Use replace_across_files on distinct patterns.
+
+List of patterns (with leading `/`): /12, /8, /6, /35, /45, /55, /65, /75, /85, /95, /5, /10, /25, /40, /50, /60, /70, /80, /90.
+
+Replace only non-standard ones: 6, 8, 12, 35, 45, 55, 65, 85. (75, 95, 5,10,25,40,50,60,70 are standard.)
+
+Patterns appear as e.g. `text-[#1B1310]/35`. Replace `]/35` → `]/[0.35]`? But that would hit every occurrence of `]/35` — fine, purely opacity. Do replace_across_files with pathFilter? It applies to all src files including lib? lib files may contain `/35`? unlikely. Restrict pathFilter ".jsx" and separately "index.css".
+
+Let me do:
+- replace `]/12` → `]/[0.12]`
+- `]/8` → `]/[0.08]`
+- `]/6` → `]/[0.06]`
+- `]/35` → `]/[0.35]`
+- `]/45` → `]/[0.45]`
+- `]/55` → `]/[0.55]`
+- `]/65` → `]/[0.65]`
+- `]/85` → `]/[0.85]`
+
+Careful: `]/8` might match `]/85` if run before /85... order matters: run /85 first, then /8. Also `]/5` is fine (standard) but `]/55` before `]/5`.
+
+Also `bg-white/8` → matches `]/8`? No, that's `/8` not `]/8`. Let me grep for such: `bg-white/8`, `hover:bg-white/15`, `bg-white/10`. `bg-white/8` exists in TopBar and maybe `bg-[#FBF4E7]/6` (bracket then /6 → `]/6` ok).
+
+Let me grep for `/8\b` and similar patterns in jsx to catch cases not preceded by ].
+
+Better approach: grep for the specific non-standard numbers in class strings.
+
+Let me just grep files for regex `/(6|8|12|35|45|55|65|85)\b` in jsx.
+
+Simpler: I'll grep for `[/][0-9]+[" ]` too noisy.
+
+Let's grep for "white/8" and "]/8" etc. Do a grep for `[a-z0-9\]\)]/(6|8|12|35|45|55|65|85)([^0-9])`.
+
+I'll run grep with pattern `/(6|8|12|35|45|55|65|85)(?=[^\d])` caseSensitive.
+
+Let me do that and then fix accordingly.
+
+So non-standard opacities are used widely. Since the platform's Tailwind config may restrict opacity scale (probably Tailwind v3 with arbitrary opacity unsupported without brackets), I should convert these to bracket syntax `/[0.55]` which is guaranteed to work. Or standard scale.
+
+Simplest robust: convert `]/NN` → `]/[0.NN]` for the non-standard values: 6,8,12,35,45,55,65,85. And `white/8` → `white/[0.08]`, `#FBF4E7]/6` etc. handled by `]/6`.
+
+Approach: replace_across_files with pathFilter ".jsx" but for precise patterns:
+1. `]/85` → `]/[0.85]`
+2. `]/65` → `]/[0.65]`
+3. `]/55` → `]/[0.55]`
+4. `]/45` → `]/[0.45]`
+5. `]/35` → `]/[0.35]`
+6. `]/12` → `]/[0.12]`
+7. `]/8` → `]/[0.08]`
+8. `]/6` → `]/[0.06]`
+9. `white/8` → `white/[0.08]`
+
+Careful order: /85 before /8; /65 before /6; /55, /45, /35 no prefix conflicts (/3? not used with ]). Order in list as given is fine since replace_across_files applies each call separately.
+
+But wait: `]/12` vs `]/1`... not an issue.
+
+Potential conflict: `#1B1310]/8` vs `#1B1310]/85` — do /85 first. But these are separate tool calls, sequential — fine.
+
+Also is `bg-[#FBF4E7]/5` standard /5 ok. `text-[#1B1310]/70` ok. `/25`,`/40`,`/50`,`/60`,`/75`,`/80`,`/90`,`/10`,`/20` standard.
+
+Also `bg-white/15` — 15 is not in default scale! Default opacity scale: 0,5,10,15,20,25,30,35,40,45,50,... Wait, with Tailwind v3.3 the opacity scale was extended to include 15, 35? Hmm. Tailwind's default opacity scale is: 0, 5, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 95, 100. No 15, no 35, no 45, no 55, no 65, no 85. And /12, /8, /6 aren't there either.
+
+Hmm, but actually in Tailwind v3, `bg-white/15` works because opacity modifiers support arbitrary numeric values? I recall Tailwind docs: "bg-sky-500/50" and "bg-sky-500/[0.5]". Also "You can use any value from your opacity scale" — so only scale values. But I'm fairly sure v3 generates any integer modifier... Given the error message we got, the build clearly rejects /12, so arbitrary integers aren't supported in this setup.
+
+So also `white/15` should be fixed → `white/[0.15]`. And `#B3242B]/40` (40 is standard) fine.
+
+Also `/30` standard yes.
+
+Let me also check for `]/15`, `]/25` — 25 standard, 15 not. grep showed `bg-white/15`. Let me convert white/15 → white/[0.15].
+
+Also `hover:bg-white/10` standard.
+
+Let me check other opacity usages like `/85` in App? covered.
+
+After conversions, also revert .input in CSS: currently `border-[#1B1310]/12` in @apply — change to `border-[#1B1310]/[0.12]`. Does @apply accept arbitrary opacity? Should. Safer in @apply: use `border-[#1B1310]/10` (standard). I'll use /10 in the CSS to be safest.
+
+Let me run the replacements.
+
+Wait, `]/6` also matched `]/65`? No, /65 already converted. But `]/6` matched things like `text-[#1B1310]/60`?? Uh oh — `]/6` is a prefix of `]/60`! That would produce `]/[0.06]0` for /60 classes. Let me check for damage: `]/[0.06]0`.
+
+Same risk for `]/8` + `/80`: `]/80` existed (from-black/80, text-[#1B1310]/70...). `]/8` matched `]/80` too → `]/[0.08]0`. And `]/35` vs `]/3`? no.
+
+Also `]/12` could match `]/12` only (no /120).
+
+Need to fix `]/[0.06]0` → `]/80`, `]/[0.08]0` → `]/80`? careful: `]/[0.06]0` came from `]/60` → should be `]/60`. And `]/[0.08]0` from `]/80` → `]/80`.
+
+Also `]/[0.55]` etc fine.
+
+Also `]/[0.45]` from `]/45` — could `/45` have been part of `/450`? no.
+
+Also `]/[0.35]` fine.
+
+Also `]/[0.12]` from /12 fine.
+
+Let me grep for `]0` patterns.
+
+Broken ones: `/[0.06]0` → should be `/60`, `/[0.08]0` → `/80`. Fix across files.
+
+Wait, Home.jsx:231 `text-[#FBF4E7]/[0.08]0` came from /80? original was `text-[#FBF4E7]/80`. Yes → /80.
+
+Fix: replace `/[0.06]0` → `/60`, `/[0.08]0` → `/80`.
+
+Now check remaining non-standard opacities in jsx, e.g. `white/8`, `white/15`, `]/[0.08]` etc. Grep for `/(6|8|12|15|35|45|55|65|85)(?![0-9])` again but exclude bracket forms — bracket forms now contain `]/[0.xx]` which won't match `]/8`. But `bg-white/8` still.
+
+Let me grep.
+
+/15 is used everywhere including platform components (TeamLogin uses focus:ring-primary/15) — so /15 must be supported (platform components rely on it). That means Tailwind config likely extends opacity scale with 15? Hmm, TeamLogin is platform code shipped and working, so /15 works. That suggests arbitrary numeric opacity IS typically supported... but then why did /12 fail in @apply?
+
+Ah — the difference: @apply of arbitrary-value + opacity modifier with a non-scale number fails in @apply ("cannot apply unknown utility class"), while in JSX JIT it works. Actually Tailwind v3 does generate any integer opacity in class names but @apply validation is stricter for arbitrary variants? Regardless, now everything is bracket form and safe.
+
+/15 remaining is fine (platform components use it).
+
+`bg-white/8` still in TopBar lines 48,56 — `white/8` didn't match `]/8`. Fix those to `bg-white/[0.08]`.
+
+Then CSS .input: change `border-[#1B1310]/12` → `border-[#1B1310]/10` and any other non-standard in @apply.
+
+Check index.css current .input content: `bg-[#FBF4E7] border border-[#1B1310]/12 px-3 py-2.5 ...`. Fix to /10.
+
+Then rebuild by calling done.
+
+Also there may be `placeholder:text-[#1B1310]/35` in JSX — /35 now bracket-converted already for JSX. Fine.
+
+Now try done again.

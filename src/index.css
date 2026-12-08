@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --surface-black: #0d0c0b;
+    --surface-charcoal: #171513;
+    --surface-offwhite: #faf6ee;
+    --surface-card: #fffdf9;
+    --accent-gold: #d4a43a;
+    --accent-gold-dark: #9c6f14;
+    --ink-primary: #12100e;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+    background-color: #faf6ee;
+    color: #12100e;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.font-display {
+  font-family: 'Lalezar', 'Cairo', system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
+.font-mono-num {
+  font-family: 'IBM Plex Mono', 'Cairo', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Damascene subtle gold ambient radial texture */
+.bg-damascene-dark {
+  background-color: #0d0c0b;
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(212, 164, 58, 0.14), transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(212, 164, 58, 0.08), transparent 45%);
+}
+
+/* Form field consistency */
+.gb-input {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 0.75rem;
+  background-color: #faf6ee;
+  border: 1px solid rgba(18, 16, 14, 0.14);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #12100e;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.gb-input::placeholder {
+  color: rgba(18, 16, 14, 0.42);
+  font-weight: 500;
+}
+
+.gb-input:focus {
+  border-color: #b58420;
+  background-color: #fffdf9;
+  box-shadow: 0 0 0 3px rgba(212, 164, 58, 0.18);
+}
+
+/* Leaflet map RTL fixes */
+.leaflet-container {
+  font-family: 'Cairo', system-ui, sans-serif;
+  z-index: 1;
+}
+
+/* Splash & Status tracker animations */
+@keyframes goldSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes goldPulseRing {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.25;
+  }
+}
+
+@keyframes progressShimmer {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-gold-spin {
+  animation: goldSpin 2.2s linear infinite;
+}
+
+.animate-gold-pulse {
+  animation: goldPulseRing 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-shimmer {
+  animation: progressShimmer 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-gold-spin,
+  .animate-gold-pulse,
+  .animate-shimmer {
+    animation: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
