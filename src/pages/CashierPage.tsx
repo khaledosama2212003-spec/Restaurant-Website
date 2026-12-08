@@ -416,7 +416,10 @@ export default function CashierPage({ onOpenAuth }: CashierPageProps) {
                       {typeof order.deliveryLat === 'number' &&
                         typeof order.deliveryLng === 'number' && (
                           <a
-                            href={`https://www.google.com/maps/search/?api=1&query=${order.deliveryLat},${order.deliveryLng}`}
+                            href={
+                              order.deliveryMapLink ||
+                              `https://www.google.com/maps?q=${order.deliveryLat},${order.deliveryLng}`
+                            }
                             target="_blank"
                             rel="noopener noreferrer"
                             className="mt-2 inline-flex items-center gap-1 font-extrabold text-[#9C6F14] hover:underline"

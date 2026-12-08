@@ -7,6 +7,7 @@ import {
   CreditCard,
   Lock,
   MapPin,
+  MessageCircle,
   Minus,
   Phone,
   Plus,
@@ -21,6 +22,7 @@ import {
   formatEgp,
   getWhatsAppUrl,
   LOYALTY_CONFIG,
+  PAYMENT_METHOD_LABELS,
 } from '../data/restaurant';
 import {
   calculateOrderTotals,
@@ -118,6 +120,45 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     [cartSubtotal, useLoyaltyPoints, pointsToRedeem, availablePoints]
   );
 
+  const hasMapLocation = typeof deliveryLat === 'number' && typeof deliveryLng === 'number';
+  const googleMapsLink = hasMapLocation
+    ? `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`
+    : '';
+
+  const buildWhatsAppOrderMessage = (opts: {
+    code?: string;
+    name: string;
+    phoneVal: string;
+    extraPhone?: string;
+    branch: string;
+    address: string;
+    itemsList: { name: string; qty: number; price: number; note: string }[];
+    totalAmount: number;
+    payMethod: PaymentMethod;
+    mapLink?: string;
+  }) => {
+    const lines = [
+      opts.code ? `طلب جديد من موقع ${BRAND.name} (${opts.code})` : `طلب جديد من موقع ${BRAND.name}`,
+      `الاسم: ${opts.name || 'غير محدد'}`,
+      `الموبايل: ${opts.phoneVal || 'غير محدد'}${opts.extraPhone ? ` / ${opts.extraPhone}` : ''}`,
+      `الفرع: ${opts.branch}`,
+      `العنوان المكتوب: ${opts.address || 'غير محدد'}`,
+      `طريقة الدفع: ${PAYMENT_METHOD_LABELS[opts.payMethod]}`,
+      `الأصناف:`,
+      ...opts.itemsList.map(
+        (item) =>
+          `- ${item.qty}× ${item.name} (${formatEgp(item.price * item.qty)})${
+            item.note ? ` — ملاحظة: ${item.note}` : ''
+          }`
+      ),
+      `الإجمالي: ${formatEgp(opts.totalAmount)}`,
+    ];
+    if (opts.mapLink) {
+      lines.push(`الموقع على الخريطة: ${opts.mapLink}`);
+    }
+    return lines.join('\n');
+  };
+
   const handleCopy = async (text: string, key: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -175,6 +216,11 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
     if (!currentUser) {
       onOpenAuth();
+      return;
+    }
+
+    if (!hasMapLocation) {
+      setFormError('من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة');
       return;
     }
 
@@ -280,6 +326,24 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 {confirmedOrder.writtenAddress}
               </span>
             </div>
+            {(confirmedOrder.deliveryMapLink ||
+              (typeof confirmedOrder.deliveryLat === 'number' &&
+                typeof confirmedOrder.deliveryLng === 'number')) && (
+              <div className="flex justify-between">
+                <span className="text-[#12100E]/65">رابط الموقع</span>
+                <a
+                  href={
+                    confirmedOrder.deliveryMapLink ||
+                    `https://www.google.com/maps?q=${confirmedOrder.deliveryLat},${confirmedOrder.deliveryLng}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-[#9C6F14] hover:underline"
+                >
+                  فتح على خرائط جوجل
+                </a>
+              </div>
+            )}
           </div>
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
@@ -291,12 +355,31 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               متابعة الطلب لحظياً
             </button>
             <a
-              href={getWhatsAppUrl(`مرحباً، استفسار بخصوص طلبي رقم ${confirmedOrder.code}`)}
+              href={getWhatsAppUrl(
+                buildWhatsAppOrderMessage({
+                  code: confirmedOrder.code,
+                  name: confirmedOrder.customerName,
+                  phoneVal: confirmedOrder.phone,
+                  extraPhone: confirmedOrder.additionalPhone,
+                  branch: confirmedOrder.branchName,
+                  address: confirmedOrder.writtenAddress,
+                  itemsList: confirmedOrder.items,
+                  totalAmount: confirmedOrder.total,
+                  payMethod: confirmedOrder.paymentMethod,
+                  mapLink:
+                    confirmedOrder.deliveryMapLink ||
+                    (typeof confirmedOrder.deliveryLat === 'number' &&
+                    typeof confirmedOrder.deliveryLng === 'number'
+                      ? `https://www.google.com/maps?q=${confirmedOrder.deliveryLat},${confirmedOrder.deliveryLng}`
+                      : undefined),
+                })
+              )}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex-1 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] py-3 text-sm font-extrabold text-[#12100E] transition hover:border-[#D4A43A]"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] py-3 text-sm font-extrabold text-[#12100E] transition hover:border-[#D4A43A]"
             >
-              تواصل واتساب
+              <MessageCircle className="h-4 w-4 text-[#9C6F14]" />
+              <span>إرسال الطلب واتساب</span>
             </a>
           </div>
         </div>
@@ -527,16 +610,16 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
             </div>
           </section>
 
-          {/* 3. Optional Interactive OpenStreetMap Pin */}
+          {/* 3. Always-Visible Interactive OpenStreetMap Pin */}
           <section className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="flex items-center gap-1.5 text-base font-black text-[#12100E]">
                   <MapPin className="h-4.5 w-4.5 text-[#9C6F14]" />
-                  <span>تأكيد الموقع على الخريطة (اختياري)</span>
+                  <span>موقع التوصيل على الخريطة</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-[#12100E]/65">
-                  اسحب الدبوس أو اضغط على الخريطة لتسهيل وصول المندوب. الإحداثيات تُحفظ بشكل منفصل عن عنوانك المكتوب.
+                  اسحب الدبوس بإيدك أو اضغط على بيتك على الخريطة مباشرة (ويمكنك استخدام زر تحديد الموقع اختيارياً).
                 </p>
               </div>
             </div>
@@ -898,15 +981,45 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
             <button
               type="submit"
-              disabled={Boolean(submitPhase)}
-              className="w-full rounded-xl bg-[#0D0C0B] py-3.5 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16] disabled:opacity-65"
+              disabled={!hasMapLocation || Boolean(submitPhase)}
+              className="w-full rounded-xl bg-[#0D0C0B] py-3.5 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {submitPhase
                 ? submitPhase
                 : currentUser
-                ? 'تأكيد وإرسال الطلب الآن'
-                : 'سجّل دخولك لإرسال الطلب'}
+                ? 'تأكيد الطلب (Confirm Order)'
+                : 'سجّل دخولك لتأكيد الطلب'}
             </button>
+
+            {!hasMapLocation && (
+              <p className="text-center text-xs font-bold text-[#DC2626]">
+                من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة
+              </p>
+            )}
+
+            {hasMapLocation && (
+              <a
+                href={getWhatsAppUrl(
+                  buildWhatsAppOrderMessage({
+                    name: customerName || currentUser?.name || '',
+                    phoneVal: phone,
+                    extraPhone: additionalPhone,
+                    branch: BRANCHES.find((b) => b.id === branchId)?.name || '',
+                    address: writtenAddress,
+                    itemsList: cart,
+                    totalAmount: totals.total,
+                    payMethod: paymentMethod,
+                    mapLink: googleMapsLink,
+                  })
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#D4A43A]/12 py-2.5 text-xs font-extrabold text-[#12100E] transition hover:bg-[#D4A43A]/25"
+              >
+                <MessageCircle className="h-4 w-4 text-[#9C6F14]" />
+                <span>إرسال تفاصيل الطلب والموقع عبر واتساب</span>
+              </a>
+            )}
 
             <a
               href={`tel:${BRAND.hotline}`}

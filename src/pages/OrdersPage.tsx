@@ -179,12 +179,15 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                     {typeof order.deliveryLat === 'number' &&
                       typeof order.deliveryLng === 'number' && (
                         <a
-                          href={`https://www.openstreetmap.org/?mlat=${order.deliveryLat}&mlon=${order.deliveryLng}#map=17/${order.deliveryLat}/${order.deliveryLng}`}
+                          href={
+                            order.deliveryMapLink ||
+                            `https://www.google.com/maps?q=${order.deliveryLat},${order.deliveryLng}`
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 font-bold text-[#9C6F14] hover:underline"
                         >
-                          <span>عرض الدبوس الجغرافي ({order.deliveryLat.toFixed(4)}, {order.deliveryLng.toFixed(4)})</span>
+                          <span>عرض الدبوس على الخريطة ({order.deliveryLat.toFixed(4)}, {order.deliveryLng.toFixed(4)})</span>
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       )}

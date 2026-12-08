@@ -46,10 +46,10 @@ export const MAP_CONFIG = {
   // Change this key (or set localStorage 'gb_map_provider') to switch providers without rebuilding.
   defaultProviderId: 'carto_voyager' as keyof typeof MAP_TILE_PROVIDERS,
   defaultCenter: {
-    lat: 30.0444,
-    lng: 31.2357,
+    lat: 30.7865,
+    lng: 31.0004,
   },
-  defaultZoom: 14,
+  defaultZoom: 13,
   locatedZoom: 16,
   // Privacy policy: never transmit customer name, phone, email, or written address to tile servers.
   sendPersonalDataToMapProvider: false,

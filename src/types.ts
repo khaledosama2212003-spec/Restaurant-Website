@@ -98,6 +98,7 @@ export interface Order {
   writtenAddress: string;
   deliveryLat?: number;
   deliveryLng?: number;
+  deliveryMapLink?: string;
   branchId: string;
   branchName: string;
   items: OrderItem[];

@@ -808,6 +808,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       writtenAddress: input.writtenAddress.trim(),
       deliveryLat: input.deliveryLat,
       deliveryLng: input.deliveryLng,
+      deliveryMapLink:
+        typeof input.deliveryLat === 'number' && typeof input.deliveryLng === 'number'
+          ? `https://www.google.com/maps?q=${input.deliveryLat},${input.deliveryLng}`
+          : undefined,
       branchId: branch.id,
       branchName: branch.name,
       items: state.cart.map((c) => ({
