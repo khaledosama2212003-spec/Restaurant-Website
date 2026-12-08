@@ -65,12 +65,28 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
                   <MapPin className="h-5 w-5 shrink-0 text-[#D4A43A]" />
                 </div>
 
-                <div className="mt-3 space-y-1.5 text-xs font-semibold text-[#12100E]/75">
+                <div className="mt-3 space-y-2 text-xs font-semibold text-[#12100E]/75">
                   <p>{bAddress}</p>
-                  <p className="flex items-center gap-1.5 text-[#12100E]/60">
-                    <Clock className="h-3.5 w-3.5 text-[#9C6F14]" />
-                    <span>{bHours}</span>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    {branch.phone && (
+                      <a
+                        href={`tel:${branch.phone}`}
+                        className="font-mono-num font-bold text-[#12100E] flex items-center gap-1 hover:text-[#D4A43A]"
+                      >
+                        <Phone className="h-3 w-3 text-[#D4A43A]" />
+                        <span>{branch.phone}</span>
+                      </a>
+                    )}
+                    {branch.landline && (
+                      <span className="font-mono-num font-bold text-[#12100E]/65 flex items-center gap-1">
+                        <span>☎️ {branch.landline}</span>
+                      </span>
+                    )}
+                    <span className="flex items-center gap-1 text-[#12100E]/60">
+                      <Clock className="h-3.5 w-3.5 text-[#9C6F14]" />
+                      <span>{bHours}</span>
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -98,10 +114,11 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
                     href={branch.branch_maps_link}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2.5 text-xs font-extrabold text-[#12100E] hover:border-[#D4A43A]"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4A43A]/40 bg-[#FAF6EE] px-3.5 py-2.5 text-xs font-extrabold text-[#9C6F14] hover:bg-[#D4A43A] hover:text-[#0D0C0B] transition"
                   >
-                    <span>{t('على الخريطة', 'On Map')}</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    <MapPin className="h-3.5 w-3.5 text-[#D4A43A]" />
+                    <span>{t('افتح في جوجل مابس', 'Open in Google Maps')}</span>
+                    <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
 

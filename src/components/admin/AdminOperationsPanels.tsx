@@ -383,16 +383,6 @@ export function AdminSettingsOpsPanel() {
   } = useStore();
   const { lang, t } = useLanguage();
 
-  // Hotlines & WhatsApp & Social
-  const [hotline, setHotline] = useState(restaurantSettings.hotline);
-  const [extraHotlinesText, setExtraHotlinesText] = useState(
-    (restaurantSettings.extraHotlines || []).join(', ')
-  );
-  const [whatsappNumber, setWhatsappNumber] = useState(restaurantSettings.whatsappNumber);
-  const [facebook, setFacebook] = useState(restaurantSettings.socialLinks.facebook);
-  const [instagram, setInstagram] = useState(restaurantSettings.socialLinks.instagram);
-  const [tiktok, setTiktok] = useState(restaurantSettings.socialLinks.tiktok);
-
   // Payment methods & numbers
   const [vfNumber, setVfNumber] = useState(restaurantSettings.vodafoneCashNumber);
   const [instaNumber, setInstaNumber] = useState(restaurantSettings.instaPayNumber);
@@ -421,14 +411,7 @@ export function AdminSettingsOpsPanel() {
 
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
-    const extras = extraHotlinesText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
     const res = updateRestaurantSettings({
-      hotline: hotline.trim(),
-      extraHotlines: extras,
-      whatsappNumber,
       vodafoneCashNumber: vfNumber.trim(),
       instaPayNumber: instaNumber.trim(),
       paymentMethods: payToggles,
@@ -438,15 +421,10 @@ export function AdminSettingsOpsPanel() {
         daysOff,
         allowPreOrders: false,
       },
-      socialLinks: {
-        facebook: facebook.trim(),
-        instagram: instagram.trim(),
-        tiktok: tiktok.trim(),
-      },
     });
     setSettingsMsg(
       res.ok
-        ? t('تم حفظ كافة إعدادات المطعم والخط الساخن والدفع ومواعيد العمل!', 'All settings saved!')
+        ? t('تم حفظ إعدادات الدفع ومواعيد العمل بنجاح!', 'Payment & working hours settings saved!')
         : res.error || ''
     );
     window.setTimeout(() => setSettingsMsg(''), 3000);
@@ -498,56 +476,12 @@ export function AdminSettingsOpsPanel() {
   return (
     <div className="space-y-6">
       <form onSubmit={handleSaveGeneral} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Hotlines, WhatsApp & Payments */}
+        {/* Payments & Wallets */}
         <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
           <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
-            <Phone className="h-4.5 w-4.5 text-[#9C6F14]" />
-            <span>{t('الخط الساخن والواتساب والدفع', 'Hotlines, WhatsApp & Payments')}</span>
+            <CreditCard className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('طرق الدفع وأرقام المحافظ الإلكترونية', 'Payment Methods & Electronic Wallets')}</span>
           </h2>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-bold">
-                {t('رقم الخط الساخن الأساسي *', 'Primary Hotline *')}
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                required
-                value={hotline}
-                onChange={(e) => setHotline(e.target.value)}
-                placeholder="12554"
-                className="gb-input font-mono-num text-left"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold">
-                {t('أرقام خط ساخن إضافية (افصل بفاصلة)', 'Extra Hotlines (comma separated)')}
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                value={extraHotlinesText}
-                onChange={(e) => setExtraHotlinesText(e.target.value)}
-                placeholder="19019, 01001234567"
-                className="gb-input font-mono-num text-left"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('رقم الواتساب للطلبات والحجوزات', 'WhatsApp Number for Orders & Bookings')}
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={whatsappNumber}
-              onChange={(e) => setWhatsappNumber(e.target.value)}
-              placeholder="+201012345678"
-              className="gb-input font-mono-num text-left"
-            />
-          </div>
 
           <div className="space-y-2.5 border-t border-[#12100E]/10 pt-3">
             <h3 className="flex items-center gap-1.5 text-sm font-black text-[#12100E]">
@@ -659,40 +593,6 @@ export function AdminSettingsOpsPanel() {
             </div>
           </div>
 
-          {/* Social Links */}
-          <div className="space-y-2.5 border-t border-[#12100E]/10 pt-3">
-            <h3 className="flex items-center gap-1.5 text-sm font-black text-[#12100E]">
-              <Share2 className="h-4 w-4 text-[#9C6F14]" />
-              <span>{t('روابط التواصل الاجتماعي', 'Social Media Links')}</span>
-            </h3>
-            <p className="text-[11px] text-[#12100E]/60">
-              {t('اترك أي حقل فارغاً لإخفاء الأيقونة من الموقع بالكامل.', 'Leave any field empty to hide its icon.')}
-            </p>
-            <input
-              type="url"
-              dir="ltr"
-              value={facebook}
-              onChange={(e) => setFacebook(e.target.value)}
-              placeholder="Facebook URL (https://facebook.com/...)"
-              className="gb-input text-left"
-            />
-            <input
-              type="url"
-              dir="ltr"
-              value={instagram}
-              onChange={(e) => setInstagram(e.target.value)}
-              placeholder="Instagram URL (https://instagram.com/...)"
-              className="gb-input text-left"
-            />
-            <input
-              type="url"
-              dir="ltr"
-              value={tiktok}
-              onChange={(e) => setTiktok(e.target.value)}
-              placeholder="TikTok URL (https://tiktok.com/...)"
-              className="gb-input text-left"
-            />
-          </div>
         </div>
 
         <div className="lg:col-span-12">
@@ -701,7 +601,7 @@ export function AdminSettingsOpsPanel() {
             type="submit"
             className="rounded-xl bg-[#D4A43A] px-8 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
           >
-            {t('حفظ إعدادات الخط الساخن والدفع والمواعيد والسوشيال', 'Save All Settings')}
+            {t('حفظ الإعدادات', 'Save Settings')}
           </button>
         </div>
       </form>
@@ -834,11 +734,6 @@ export function AdminSettingsOpsPanel() {
             <KeyRound className="h-4.5 w-4.5 text-[#9C6F14]" />
             <span>{t('تغيير كلمة مرور الإدارة', 'Change Admin Password')}</span>
           </h2>
-          {isUsingDefaultAdminPassword && (
-            <span className="text-xs font-black text-[#9E1C22]">
-              {t('غير الباسورد الافتراضي الآن', 'Change the default password now')}
-            </span>
-          )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <input

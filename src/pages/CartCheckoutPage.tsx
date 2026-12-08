@@ -971,7 +971,8 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-extrabold text-[#9C6F14] hover:underline"
                 >
-                  <span>{t('موقع الفرع على الخريطة', 'Branch on Map')}</span>
+                  <MapPin className="h-3.5 w-3.5 text-[#D4A43A]" />
+                  <span>{t('عرض على الخريطة', 'View on Map')}</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>

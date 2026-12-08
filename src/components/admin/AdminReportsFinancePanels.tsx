@@ -27,7 +27,11 @@ function localDateKey(isoOrDate: string): string {
   return isoOrDate.slice(0, 10);
 }
 
-export function AdminReportsFinancePanels() {
+interface AdminReportsFinancePanelsProps {
+  initialSubTab?: 'analytics' | 'shifts' | 'expenses' | 'costs';
+}
+
+export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinancePanelsProps) {
   const {
     currentUser,
     branches,
@@ -43,7 +47,7 @@ export function AdminReportsFinancePanels() {
   } = useStore();
   const { lang, t } = useLanguage();
 
-  const [subTab, setSubTab] = useState<'analytics' | 'shifts' | 'expenses' | 'costs'>('analytics');
+  const [subTab, setSubTab] = useState<'analytics' | 'shifts' | 'expenses' | 'costs'>(initialSubTab || 'analytics');
 
   // Reports Filters
   const [reportStart, setReportStart] = useState(() => {

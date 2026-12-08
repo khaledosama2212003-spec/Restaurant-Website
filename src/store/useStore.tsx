@@ -118,10 +118,13 @@ interface BranchInput {
   areaEn?: string;
   address: string;
   addressEn?: string;
+  phone?: string;
+  landline?: string;
   hours: string;
   hoursEn?: string;
   branch_lat?: number;
   branch_lng?: number;
+  branch_maps_link?: string;
 }
 
 export interface MenuItemInput {
@@ -818,10 +821,7 @@ function loadState(): PersistedState {
               ...initial.restaurantSettings.workingHours,
               ...(rawRest.workingHours ?? {}),
             },
-            globalTheme: {
-              ...DEFAULT_THEME,
-              ...(rawRest.globalTheme ?? {}),
-            },
+            globalTheme: DEFAULT_THEME,
           },
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           qrTracking: parsed.qrTracking && typeof parsed.qrTracking === 'object' ? parsed.qrTracking : {},
@@ -2608,11 +2608,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       areaEn: input.areaEn?.trim() || input.area.trim() || 'Greater Cairo',
       address: input.address.trim(),
       addressEn: input.addressEn?.trim() || input.address.trim(),
+      phone: input.phone?.trim() || undefined,
+      landline: input.landline?.trim() || undefined,
       hours: input.hours.trim() || 'يومياً ١١:٠٠ صباحاً — ٣:٠٠ فجراً',
       hoursEn: input.hoursEn?.trim() || 'Daily 11:00 AM — 3:00 AM',
       branch_lat: hasCoords ? input.branch_lat : undefined,
       branch_lng: hasCoords ? input.branch_lng : undefined,
-      branch_maps_link: hasCoords
+      branch_maps_link: input.branch_maps_link?.trim()
+        ? input.branch_maps_link.trim()
+        : hasCoords
         ? `https://www.google.com/maps?q=${input.branch_lat},${input.branch_lng}`
         : undefined,
     };
@@ -2645,13 +2649,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               areaEn: input.areaEn?.trim() || b.areaEn || input.area.trim(),
               address: input.address.trim(),
               addressEn: input.addressEn?.trim() || b.addressEn || input.address.trim(),
+              phone: input.phone !== undefined ? (input.phone.trim() || undefined) : b.phone,
+              landline: input.landline !== undefined ? (input.landline.trim() || undefined) : b.landline,
               hours: input.hours.trim() || b.hours,
               hoursEn: input.hoursEn?.trim() || b.hoursEn || input.hours.trim(),
               branch_lat: hasCoords ? input.branch_lat : undefined,
               branch_lng: hasCoords ? input.branch_lng : undefined,
-              branch_maps_link: hasCoords
+              branch_maps_link: input.branch_maps_link !== undefined
+                ? (input.branch_maps_link.trim() || undefined)
+                : hasCoords
                 ? `https://www.google.com/maps?q=${input.branch_lat},${input.branch_lng}`
-                : undefined,
+                : b.branch_maps_link,
             }
       ),
     }));

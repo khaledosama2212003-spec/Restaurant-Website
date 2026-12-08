@@ -7,6 +7,8 @@ import {
   Bell,
   CalendarClock,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -17,9 +19,14 @@ import {
   KeyRound,
   Lock,
   MapPin,
+  CreditCard,
+  Eye,
+  FileText,
+  Menu,
   MessageCircle,
+  Package,
   Palette,
-  Printer,
+  Phone,
   QrCode,
   Search,
   Send,
@@ -29,8 +36,10 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  User,
   Users,
   UtensilsCrossed,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -48,7 +57,6 @@ import {
 import { AdminReportsFinancePanels } from '../components/admin/AdminReportsFinancePanels';
 import { AdminThemePanel } from '../components/admin/AdminThemePanel';
 import DeliveryMap from '../components/DeliveryMap';
-import ThermalReceipt80mm from '../components/ThermalReceipt80mm';
 import {
   BRAND,
   BRAND_LOGO,
@@ -79,19 +87,21 @@ interface AdminPageProps {
 type AdminTab =
   | 'summary'
   | 'orders'
-  | 'menu'
+  | 'shifts'
+  | 'reports'
+  | 'costs'
+  | 'coupons'
+  | 'permissions'
+  | 'menu_link'
   | 'homepage'
+  | 'theme'
+  | 'whatsapp'
+  | 'menu'
   | 'tables'
   | 'settings'
-  | 'whatsapp'
-  | 'menu_link'
-  | 'theme'
-  | 'coupons'
   | 'loyalty'
   | 'branches'
-  | 'reports'
-  | 'notifications'
-  | 'permissions';
+  | 'notifications';
 
 function localDateKey(isoOrDate: string): string {
   return isoOrDate.slice(0, 10);
@@ -135,22 +145,24 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const canNotifs = isAdmin || hasPermission(currentUser, 'sendNotifications');
   const canReports = isAdmin || hasPermission(currentUser, 'viewReports');
 
-  const tabs: { id: AdminTab; label: string; icon: typeof BarChart3; allowed: boolean }[] = [
-    { id: 'summary', label: t('ملخص اليوم', 'Today Summary'), icon: BarChart3, allowed: isAdmin },
-    { id: 'orders', label: t('الطلبات والتوصيل', 'Orders & Audit'), icon: FileSpreadsheet, allowed: canOrders },
-    { id: 'menu', label: t('المنيو والأقسام', 'Menu & Categories'), icon: UtensilsCrossed, allowed: canMenu },
-    { id: 'homepage', label: t('الصفحة الرئيسية', 'Homepage'), icon: Sparkles, allowed: canMenu },
-    { id: 'tables', label: t('الطاولات والحجز', 'Tables'), icon: CalendarClock, allowed: canBranches },
-    { id: 'settings', label: t('الإعدادات والخط الساخن والمناطق', 'Settings & Zones'), icon: Settings, allowed: isAdmin },
-    { id: 'whatsapp', label: t('إعدادات الواتساب', 'WhatsApp Settings'), icon: MessageCircle, allowed: isAdmin },
-    { id: 'menu_link', label: t('رابط المنيو', 'Menu Link'), icon: QrCode, allowed: isAdmin || canMenu || canBranches },
-    { id: 'theme', label: t('ألوان الموقع', 'Website Colors'), icon: Palette, allowed: isAdmin },
-    { id: 'coupons', label: t('أكواد الخصم', 'Discount Codes'), icon: Tag, allowed: canMenu },
-    { id: 'loyalty', label: t('كارت الولاء', 'Loyalty Card'), icon: Award, allowed: canLoyalty },
-    { id: 'branches', label: t('الفروع والخريطة', 'Branches'), icon: MapPin, allowed: canBranches },
-    { id: 'reports', label: t('التقارير والمالية', 'Reports & Finance'), icon: BarChart3, allowed: canReports },
-    { id: 'notifications', label: t('الإشعارات', 'Notifications'), icon: Bell, allowed: canNotifs },
-    { id: 'permissions', label: t('الصلاحيات', 'Permissions'), icon: Users, allowed: isAdmin },
+  const tabs: { id: AdminTab; label: string; icon: typeof BarChart3; allowed: boolean; keywords: string[] }[] = [
+    { id: 'summary', label: t('ملخص اليوم', 'Today Summary'), icon: BarChart3, allowed: isAdmin, keywords: ['ملخص', 'يوم', 'summary'] },
+    { id: 'orders', label: t('الطلبات', 'Orders'), icon: FileSpreadsheet, allowed: canOrders, keywords: ['طلب', 'طلبات', 'orders'] },
+    { id: 'shifts', label: t('الورديات', 'Shifts'), icon: Clock, allowed: isAdmin || canReports, keywords: ['وردية', 'الورديات', 'shifts', 'closing'] },
+    { id: 'reports', label: t('التقارير', 'Reports'), icon: BarChart3, allowed: canReports, keywords: ['تقرير', 'التقارير', 'reports', 'finance'] },
+    { id: 'costs', label: t('تكلفة الأصناف', 'Item Costs'), icon: Edit3, allowed: canMenu || canReports, keywords: ['تكلفة', 'أصناف', 'costs'] },
+    { id: 'coupons', label: t('الخصومات', 'Discounts'), icon: Tag, allowed: canMenu, keywords: ['خصم', 'خصومات', 'discounts', 'coupons'] },
+    { id: 'permissions', label: t('الفريق والصلاحيات', 'Team & Permissions'), icon: Users, allowed: isAdmin, keywords: ['فريق', 'صلاحيات', 'team', 'permissions'] },
+    { id: 'menu_link', label: t('كود QR للمنيو', 'Menu QR Link'), icon: QrCode, allowed: isAdmin || canMenu || canBranches, keywords: ['qr', 'منيو', 'كود', 'menu link'] },
+    { id: 'homepage', label: t('إعدادات الصفحة الرئيسية', 'Homepage Settings'), icon: Sparkles, allowed: canMenu, keywords: ['رئيسية', 'homepage', 'بانر'] },
+    { id: 'theme', label: t('ألوان الموقع', 'Website Colors'), icon: Palette, allowed: isAdmin, keywords: ['ألوان', 'لون', 'colors', 'theme'] },
+    { id: 'whatsapp', label: t('إعدادات الواتساب', 'WhatsApp Settings'), icon: MessageCircle, allowed: isAdmin, keywords: ['واتساب', 'whatsapp', 'تواصل'] },
+    { id: 'menu', label: t('المنيو والأقسام', 'Menu & Categories'), icon: UtensilsCrossed, allowed: canMenu, keywords: ['منيو', 'أقسام', 'menu'] },
+    { id: 'tables', label: t('الطاولات والحجز', 'Tables'), icon: CalendarClock, allowed: canBranches, keywords: ['طاولة', 'طاولات', 'tables'] },
+    { id: 'settings', label: t('الإعدادات العامة', 'Settings'), icon: Settings, allowed: isAdmin, keywords: ['إعدادات', 'settings'] },
+    { id: 'loyalty', label: t('كارت الولاء', 'Loyalty Card'), icon: Award, allowed: canLoyalty, keywords: ['ولاء', 'loyalty'] },
+    { id: 'branches', label: t('الفروع', 'Branches'), icon: MapPin, allowed: canBranches, keywords: ['فروع', 'branches'] },
+    { id: 'notifications', label: t('الإشعارات', 'Notifications'), icon: Bell, allowed: canNotifs, keywords: ['إشعارات', 'notifications'] },
   ];
 
   const allowedTabs = tabs.filter((tb) => tb.allowed);
@@ -159,6 +171,20 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     ? selectedTab
     : allowedTabs[0]?.id || 'summary';
 
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const filteredTabs = useMemo(() => {
+    const q = sidebarSearch.trim().toLowerCase();
+    if (!q) return allowedTabs;
+    return allowedTabs.filter(
+      (tb) =>
+        tb.label.toLowerCase().includes(q) ||
+        tb.keywords.some((k) => k.toLowerCase().includes(q))
+    );
+  }, [allowedTabs, sidebarSearch]);
+
   // Orders Tab state
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatus | 'all'>('all');
@@ -166,7 +192,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const [adminCancelOrder, setAdminCancelOrder] = useState<Order | null>(null);
   const [adminCancelReason, setAdminCancelReason] = useState('');
   const [adminCancelError, setAdminCancelError] = useState('');
-  const [printOrder, setPrintOrder] = useState<Order | null>(null);
+  const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
 
   // Loyalty Tab state
   const [loyaltySavedMsg, setLoyaltySavedMsg] = useState('');
@@ -177,7 +203,11 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const [brNameEn, setBrNameEn] = useState('');
   const [brArea, setBrArea] = useState('');
   const [brAddress, setBrAddress] = useState('');
+  const [brPhone, setBrPhone] = useState('');
+  const [brLandline, setBrLandline] = useState('');
   const [brHours, setBrHours] = useState('يومياً ١١:٠٠ صباحاً — ٣:٠٠ فجراً');
+  const [brMapsLink, setBrMapsLink] = useState('');
+  const [brMapsLinkError, setBrMapsLinkError] = useState('');
   const [brLat, setBrLat] = useState<number | undefined>(undefined);
   const [brLng, setBrLng] = useState<number | undefined>(undefined);
   const [brMsg, setBrMsg] = useState('');
@@ -308,12 +338,26 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const handleSaveBranch = (e: React.FormEvent) => {
     e.preventDefault();
     setBrMsg('');
+    setBrMapsLinkError('');
+
+    const cleanMapsLink = brMapsLink.trim();
+    if (cleanMapsLink) {
+      const lower = cleanMapsLink.toLowerCase();
+      if (!lower.includes('google.com/maps') && !lower.includes('maps.app.goo.gl')) {
+        setBrMapsLinkError(t('من فضلك الصق لينك جوجل مابس صحيح', 'Please paste a valid Google Maps link'));
+        return;
+      }
+    }
+
     const payload = {
-      name: brName,
-      nameEn: brNameEn,
-      area: brArea,
-      address: brAddress,
-      hours: brHours,
+      name: brName.trim(),
+      nameEn: brNameEn.trim(),
+      area: brArea.trim() || 'القاهرة الكبرى',
+      address: brAddress.trim(),
+      phone: brPhone.trim(),
+      landline: brLandline.trim(),
+      hours: brHours.trim() || 'يومياً ١١:٠٠ صباحاً — ٣:٠٠ فجراً',
+      branch_maps_link: cleanMapsLink || undefined,
       branch_lat: brLat,
       branch_lng: brLng,
     };
@@ -327,7 +371,11 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     setBrNameEn('');
     setBrArea('');
     setBrAddress('');
+    setBrPhone('');
+    setBrLandline('');
     setBrHours('يومياً ١١:٠٠ صباحاً — ٣:٠٠ فجراً');
+    setBrMapsLink('');
+    setBrMapsLinkError('');
     setBrLat(undefined);
     setBrLng(undefined);
     setBrMsg(t('تم حفظ بيانات الفرع وموقعه بنجاح.', 'Branch saved successfully.'));
@@ -378,79 +426,203 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
 
   return (
     <>
-      <div className="no-print space-y-6 pb-14">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
-              <ShieldCheck className="h-4 w-4" />
-              <span>
-                {t('إدارة نظام المطعم', 'Restaurant Management System')} · {currentUser.email}
-              </span>
-            </p>
-            <h1 className="mt-1 text-2xl font-black text-[#12100E]">
-              {t('لوحة الإدارة', 'Admin Dashboard')}
-            </h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => (onNavigate ? onNavigate('home') : (window.location.hash = ''))}
-              className="rounded-xl border border-[#12100E]/15 bg-[#FFFDF9] px-3.5 py-2 text-xs font-extrabold text-[#12100E]"
-            >
-              {t('العودة للموقع', 'Storefront')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                signOut();
-                if (onNavigate) onNavigate('home');
-              }}
-              className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/10 px-3.5 py-2 text-xs font-extrabold text-[#9E1C22]"
-            >
-              {t('خروج', 'Sign Out')}
-            </button>
-          </div>
-        </div>
-
-        {/* Default Admin Password Security Warning */}
-        {isUsingDefaultAdminPassword && isAdmin && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9E1C22]/35 bg-[#9E1C22]/10 px-4 py-3 text-xs">
-            <div className="flex items-center gap-2 font-black text-[#9E1C22]">
-              <KeyRound className="h-4 w-4 shrink-0" />
-              <span>{t('غير الباسورد الافتراضي', 'Change the default password')}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedTab('settings')}
-              className="rounded-lg bg-[#9E1C22] px-3.5 py-1.5 text-[11px] font-extrabold text-white"
-            >
-              {t('تغيير كلمة المرور الآن', 'Change Password Now')}
-            </button>
-          </div>
+      <div className="no-print min-h-screen bg-[#FAF6EE] text-[#12100E] flex flex-row-reverse" dir="rtl">
+        {/* Mobile Backdrop */}
+        {mobileOpen && (
+          <div
+            className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+            onClick={() => setMobileOpen(false)}
+          />
         )}
 
-        {/* Sub-navigation Tabs */}
-        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto border-b border-[#12100E]/10 pb-2">
-          {allowedTabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
+        {/* Fixed Right Sidebar */}
+        <aside
+          className={`fixed right-0 top-0 z-50 h-screen bg-[#FFFDF9] border-l border-[#12100E]/10 transition-all duration-300 flex flex-col ${
+            isCollapsed ? 'w-20' : 'w-72'
+          } ${
+            mobileOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
+          }`}
+        >
+          {/* Sidebar Header */}
+          <div className="flex items-center justify-between p-4 border-b border-[#12100E]/15">
+            {!isCollapsed ? (
+              <div className="flex items-center gap-2.5 overflow-hidden">
+                <img src={BRAND_LOGO} alt={BRAND.name} className="h-9 w-9 rounded-xl object-cover border border-[#D4A43A]" />
+                <div className="truncate">
+                  <p className="text-xs font-black text-[#12100E] truncate">{BRAND.name}</p>
+                  <p className="text-[10px] text-[#9C6F14] font-bold">{t('لوحة الإدارة', 'Admin Panel')}</p>
+                </div>
+              </div>
+            ) : (
+              <img src={BRAND_LOGO} alt={BRAND.name} className="mx-auto h-9 w-9 rounded-xl object-cover border border-[#D4A43A]" />
+            )}
+
+            <div className="flex items-center gap-1">
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setSelectedTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                  active
-                    ? 'bg-[#0D0C0B] text-[#D4A43A]'
-                    : 'border border-[#12100E]/10 bg-[#FFFDF9] text-[#12100E]/75 hover:border-[#D4A43A]'
+                onClick={() => setIsCollapsed(!isCollapsed)}
+                className="hidden lg:flex items-center justify-center h-8 w-8 rounded-lg bg-[#FAF6EE] hover:bg-[#12100E]/10 text-[#12100E]"
+                title={isCollapsed ? t('توسيع القائمة', 'Expand Sidebar') : t('تصغير القائمة', 'Collapse Sidebar')}
+              >
+                {isCollapsed ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                className="lg:hidden flex items-center justify-center h-8 w-8 rounded-lg bg-[#FAF6EE] text-[#12100E]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Search Bar in Sidebar */}
+          {!isCollapsed && (
+            <div className="p-3 border-b border-[#12100E]/10">
+              <div className="relative">
+                <Search className="absolute right-3 top-2.5 h-4 w-4 text-[#12100E]/40" />
+                <input
+                  type="text"
+                  value={sidebarSearch}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSidebarSearch(val);
+                    const match = allowedTabs.find(
+                      (tb) =>
+                        tb.label.toLowerCase().includes(val.toLowerCase()) ||
+                        tb.keywords.some((k) => k.toLowerCase().includes(val.toLowerCase()))
+                    );
+                    if (match && val.trim().length >= 2) {
+                      setSelectedTab(match.id);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && filteredTabs.length > 0) {
+                      setSelectedTab(filteredTabs[0].id);
+                      setSidebarSearch('');
+                      setMobileOpen(false);
+                    }
+                  }}
+                  placeholder={t('ابحث في الإدارة...', 'Search admin...')}
+                  className="w-full rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] pr-9 pl-3 py-2 text-xs font-bold text-[#12100E] placeholder:text-[#12100E]/40 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Navigation Items List */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-1.5 no-scrollbar">
+            {filteredTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedTab(tab.id);
+                    setMobileOpen(false);
+                    setSidebarSearch('');
+                  }}
+                  title={isCollapsed ? tab.label : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black transition ${
+                    active
+                      ? 'bg-[#0D0C0B] text-[#D4A43A] shadow-md'
+                      : 'text-[#12100E]/80 hover:bg-[#FAF6EE] hover:text-[#0D0C0B]'
+                  } ${isCollapsed ? 'justify-center' : ''}`}
+                >
+                  <Icon className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-[#D4A43A]' : 'text-[#9C6F14]'}`} />
+                  {!isCollapsed && <span className="truncate text-right">{tab.label}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Sidebar Footer */}
+          <div className="p-3 border-t border-[#12100E]/10 space-y-2 bg-[#FFFDF9]">
+            {!isCollapsed && (
+              <div className="px-2 py-1 text-[11px] text-[#12100E]/60 truncate">
+                <span className="font-bold text-[#12100E]">{currentUser.name || currentUser.email}</span>
+                <span className="block text-[10px] text-[#9C6F14] uppercase">{currentUser.role}</span>
+              </div>
+            )}
+            <div className={`flex gap-1.5 ${isCollapsed ? 'flex-col items-center' : ''}`}>
+              <button
+                type="button"
+                onClick={() => (onNavigate ? onNavigate('home') : (window.location.hash = ''))}
+                title={t('العودة للموقع', 'Storefront')}
+                className={`flex items-center justify-center gap-1 rounded-xl bg-[#FAF6EE] p-2 text-xs font-extrabold text-[#12100E] hover:bg-[#12100E]/10 ${
+                  isCollapsed ? 'w-full' : 'flex-1'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
+                <span>{t('الموقع', 'Store')}</span>
               </button>
-            );
-          })}
-        </div>
+              <button
+                type="button"
+                onClick={() => {
+                  signOut();
+                  if (onNavigate) onNavigate('home');
+                }}
+                title={t('خروج', 'Sign Out')}
+                className={`flex items-center justify-center gap-1 rounded-xl bg-[#9E1C22]/10 p-2 text-xs font-extrabold text-[#9E1C22] hover:bg-[#9E1C22]/20 ${
+                  isCollapsed ? 'w-full' : 'flex-1'
+                }`}
+              >
+                <span>{t('خروج', 'Logout')}</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Content Area */}
+        <div className={`flex-1 min-w-0 transition-all duration-300 ${isCollapsed ? 'lg:mr-20' : 'lg:mr-72'}`}>
+          {/* Top Mobile Header */}
+          <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#12100E]/10 bg-[#FFFDF9]/90 px-4 py-3 backdrop-blur-md lg:px-8">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileOpen(true)}
+                className="lg:hidden flex items-center justify-center h-9 w-9 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]"
+                aria-label="Open Sidebar"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <div>
+                <h1 className="text-base font-black text-[#12100E] sm:text-lg">
+                  {allowedTabs.find((tb) => tb.id === activeTab)?.label || t('لوحة الإدارة', 'Admin Dashboard')}
+                </h1>
+                <p className="text-[11px] font-bold text-[#9C6F14]">
+                  {t('إدارة فورية وآمنة للمطعم', 'Instant Secure Management')}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="hidden sm:inline text-xs font-bold text-[#12100E]/70">
+                {currentUser.email}
+              </span>
+              <button
+                type="button"
+                onClick={() => (onNavigate ? onNavigate('home') : (window.location.hash = ''))}
+                className="rounded-xl border border-[#12100E]/15 bg-white px-3 py-1.5 text-xs font-extrabold text-[#12100E]"
+              >
+                {t('العودة للموقع', 'Storefront')}
+              </button>
+            </div>
+          </header>
+
+          <main className="p-4 sm:p-6 lg:p-8 space-y-6 pb-20">
+
+            {/* Dedicated Tabs Rendering */}
+            {activeTab === 'shifts' && <AdminReportsFinancePanels initialSubTab="shifts" />}
+            {activeTab === 'reports' && <AdminReportsFinancePanels initialSubTab="analytics" />}
+            {activeTab === 'costs' && <AdminReportsFinancePanels initialSubTab="costs" />}
+            {activeTab === 'coupons' && <AdminCouponsOffersPanel />}
+            {activeTab === 'permissions' && <AdminPermissionsPanel />}
+            {activeTab === 'menu_link' && <AdminMenuLinkQrPanel />}
+            {activeTab === 'homepage' && <AdminHomepagePanel />}
+            {activeTab === 'theme' && <AdminThemePanel />}
+            {activeTab === 'whatsapp' && <AdminWhatsappSettingsPanel />}
 
         {/* 1. DAY SUMMARY + LOW STOCK ALERTS */}
         {activeTab === 'summary' && isAdmin && (
@@ -706,14 +878,11 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => {
-                              setPrintOrder(ord);
-                              window.setTimeout(() => window.print(), 100);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2 text-xs font-extrabold"
+                            onClick={() => setViewingOrder(ord)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A43A]/40 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold text-[#12100E] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
                           >
-                            <Printer className="h-3.5 w-3.5 text-[#9C6F14]" />
-                            <span>{t('طباعة 80mm', 'Print')}</span>
+                            <Eye className="h-4 w-4 text-[#9C6F14]" />
+                            <span>{t('فتح الأوردر / عرض التفاصيل', 'Open Order / View Details')}</span>
                           </button>
 
                           {ord.status !== 'delivered' && (
@@ -750,6 +919,23 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                             </button>
                           )}
                         </div>
+                      </div>
+                    )}
+
+                    {ord.status === 'cancelled' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#12100E]/8 pt-2.5">
+                        <span className="text-xs font-bold text-[#9E1C22]">
+                          {t('طلب ملغي', 'Cancelled Order')}
+                          {ord.cancelReason ? `: ${ord.cancelReason}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setViewingOrder(ord)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A43A]/40 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold text-[#12100E] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
+                        >
+                          <Eye className="h-4 w-4 text-[#9C6F14]" />
+                          <span>{t('فتح الأوردر / عرض التفاصيل', 'Open Order / View Details')}</span>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -941,46 +1127,138 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                   ? t(`تعديل فرع: ${editingBranch.name}`, 'Edit Branch')
                   : t('إضافة فرع جديد', 'Add New Branch')}
               </h2>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                    {t('اسم الفرع *', 'Branch Name *')}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={brName}
+                    onChange={(e) => setBrName(e.target.value)}
+                    placeholder={t('مثال: فرع وسط البلد', 'Example: Downtown Branch')}
+                    className="gb-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                    {t('اسم الفرع بالإنجليزية (اختياري)', 'Branch Name (EN)')}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={brNameEn}
+                    onChange={(e) => setBrNameEn(e.target.value)}
+                    placeholder="Downtown Branch"
+                    className="gb-input text-left"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                  {t('عنوان الفرع *', 'Branch Address *')}
+                </label>
                 <input
                   type="text"
                   required
-                  value={brName}
-                  onChange={(e) => setBrName(e.target.value)}
-                  placeholder={t('اسم الفرع (عربي) *', 'Branch Name (AR) *')}
-                  className="gb-input"
-                />
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={brNameEn}
-                  onChange={(e) => setBrNameEn(e.target.value)}
-                  placeholder="Branch Name (EN)"
-                  className="gb-input text-left"
-                />
-                <input
-                  type="text"
-                  value={brArea}
-                  onChange={(e) => setBrArea(e.target.value)}
-                  placeholder={t('المنطقة', 'Area')}
-                  className="gb-input"
-                />
-                <input
-                  type="text"
-                  value={brHours}
-                  onChange={(e) => setBrHours(e.target.value)}
-                  placeholder={t('ساعات العمل', 'Hours')}
+                  value={brAddress}
+                  onChange={(e) => setBrAddress(e.target.value)}
+                  placeholder={t('مثال: شارع الجمهورية، طنطا', 'Example: El Gomhoria St, Tanta')}
                   className="gb-input"
                 />
               </div>
-              <input
-                type="text"
-                required
-                value={brAddress}
-                onChange={(e) => setBrAddress(e.target.value)}
-                placeholder={t('العنوان التفصيلي *', 'Written Address *')}
-                className="gb-input"
-              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                    {t('رقم موبايل الفرع *', 'Branch Mobile *')}
+                  </label>
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    required
+                    value={brPhone}
+                    onChange={(e) => setBrPhone(e.target.value)}
+                    placeholder="مثال: 01012345678"
+                    className="gb-input font-mono-num text-left"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                    {t('رقم أرضي الفرع (اختياري)', 'Branch Landline (Optional)')}
+                  </label>
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    value={brLandline}
+                    onChange={(e) => setBrLandline(e.target.value)}
+                    placeholder="مثال: 0403312345"
+                    className="gb-input font-mono-num text-left"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                    {t('مواعيد العمل: من / إلى', 'Working Hours: From / To')}
+                  </label>
+                  <input
+                    type="text"
+                    value={brHours}
+                    onChange={(e) => setBrHours(e.target.value)}
+                    placeholder="مثال: ١١:٠٠ صباحاً — ٣:٠٠ فجراً"
+                    className="gb-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#12100E]">
+                    {t('المنطقة أو الحي', 'Area / Neighborhood')}
+                  </label>
+                  <input
+                    type="text"
+                    value={brArea}
+                    onChange={(e) => setBrArea(e.target.value)}
+                    placeholder="مثال: طنطا أو وسط البلد"
+                    className="gb-input"
+                  />
+                </div>
+              </div>
+
+              {/* NEW FIELD - Google Maps Link */}
+              <div className="rounded-xl border border-[#D4A43A]/30 bg-[#FAF6EE] p-3.5 space-y-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-black text-[#12100E]">
+                  <MapPin className="h-4 w-4 text-[#D4A43A]" />
+                  <span>{t('لينك جوجل مابس للفرع', 'Google Maps Link for Branch')}</span>
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-2.5 text-sm">📍</span>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={brMapsLink}
+                    onChange={(e) => {
+                      setBrMapsLink(e.target.value);
+                      if (brMapsLinkError) setBrMapsLinkError('');
+                    }}
+                    placeholder="https://maps.app.goo.gl/...."
+                    className="gb-input text-left font-mono-num pl-9"
+                  />
+                </div>
+                <p className="text-[11px] text-[#12100E]/70">
+                  {t(
+                    'افتح جوجل مابس، دوس مشاركة، انسخ اللينك والصقه هنا',
+                    'Open Google Maps, tap Share, copy link and paste it here'
+                  )}
+                </p>
+                {brMapsLinkError && (
+                  <p className="text-xs font-black text-[#9E1C22]">{brMapsLinkError}</p>
+                )}
+              </div>
+
               <DeliveryMap
                 key={editingBranch ? editingBranch.id : 'new-branch-map'}
                 lat={brLat}
@@ -1000,7 +1278,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                 type="submit"
                 className="w-full rounded-xl bg-[#0D0C0B] py-3 text-xs font-extrabold text-[#D4A43A]"
               >
-                {editingBranch ? t('حفظ تعديلات الفرع', 'Save Branch') : t('إضافة الفرع', 'Add Branch')}
+                {t('حفظ الفرع', 'Save Branch')}
               </button>
             </form>
 
@@ -1022,6 +1300,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                   lang === 'en'
                     ? restaurantSettings.heroTitleEn || BRAND.englishName
                     : restaurantSettings.heroTitleAr || BRAND.name;
+                const hasMapsLink = Boolean(branch.branch_maps_link && branch.branch_maps_link.trim());
 
                 return (
                   <div
@@ -1029,11 +1308,45 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                     className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4 text-xs"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-black text-[#12100E]">{branchDisplayName}</h3>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-black text-[#12100E]">{branchDisplayName}</h3>
+                          {/* 📍 Google Maps Indicator: Green if exists, Grey if not */}
+                          {hasMapsLink ? (
+                            <a
+                              href={branch.branch_maps_link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={t('رابط جوجل مابس نشط - اضغط للتجربة', 'Google Maps link active - Click to test')}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-green-100 text-green-700 hover:bg-green-200 transition"
+                            >
+                              <MapPin className="h-3.5 w-3.5 fill-current text-green-700" />
+                            </a>
+                          ) : (
+                            <span
+                              title={t('لا يوجد رابط جوجل مابس لهذا الفرع', 'No Google Maps link')}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-gray-100 text-gray-400"
+                            >
+                              <MapPin className="h-3.5 w-3.5 text-gray-400" />
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[#12100E]/70">
                           {lang === 'en' ? branch.addressEn || branch.address : branch.address}
                         </p>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#12100E]/80">
+                          {branch.phone && (
+                            <span className="font-mono-num font-bold flex items-center gap-1">
+                              📞 {branch.phone}
+                            </span>
+                          )}
+                          {branch.landline && (
+                            <span className="font-mono-num font-bold text-[#12100E]/60 flex items-center gap-1">
+                              ☎️ {branch.landline}
+                            </span>
+                          )}
+                          <span className="text-[#9C6F14] font-semibold">{branch.hours}</span>
+                        </div>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -1042,13 +1355,18 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                             setEditingBranch(branch);
                             setBrName(branch.name);
                             setBrNameEn(branch.nameEn || '');
-                            setBrArea(branch.area);
+                            setBrArea(branch.area || '');
                             setBrAddress(branch.address);
+                            setBrPhone(branch.phone || '');
+                            setBrLandline(branch.landline || '');
                             setBrHours(branch.hours);
+                            setBrMapsLink(branch.branch_maps_link || '');
+                            setBrMapsLinkError('');
                             setBrLat(branch.branch_lat);
                             setBrLng(branch.branch_lng);
                           }}
                           className="rounded-lg border border-[#12100E]/12 bg-[#FAF6EE] p-1.5"
+                          title={t('تعديل الفرع', 'Edit Branch')}
                         >
                           <Edit3 className="h-4 w-4 text-[#9C6F14]" />
                         </button>
@@ -1057,6 +1375,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                             type="button"
                             onClick={() => deleteBranch(branch.id)}
                             className="rounded-lg border border-[#12100E]/12 bg-[#FAF6EE] p-1.5"
+                            title={t('حذف الفرع', 'Delete Branch')}
                           >
                             <Trash2 className="h-4 w-4 text-[#9E1C22]" />
                           </button>
@@ -1069,10 +1388,11 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                         href={branch.branch_maps_link}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-extrabold text-[#9C6F14]"
+                        className="inline-flex items-center gap-1 font-extrabold text-[#9C6F14] hover:underline"
                       >
-                        <span>{t('عرض على الخريطة', 'View on Map')}</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
+                        <MapPin className="h-3.5 w-3.5 text-[#D4A43A]" />
+                        <span>{t('افتح في جوجل مابس', 'Open in Google Maps')}</span>
+                        <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
 
@@ -1194,8 +1514,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
           </div>
         )}
 
-        {/* 11. REPORTS, SHIFTS, EXPENSES, ITEM COSTS */}
-        {activeTab === 'reports' && canReports && <AdminReportsFinancePanels />}
+
 
         {/* 12. NOTIFICATIONS */}
         {activeTab === 'notifications' && canNotifs && (
@@ -1254,6 +1573,8 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
 
         {/* 13. PERMISSIONS (EMAIL + CHECKBOX RBAC) */}
         {activeTab === 'permissions' && isAdmin && <AdminPermissionsPanel />}
+          </main>
+        </div>
 
         {/* Admin Cancel Order Modal */}
         {adminCancelOrder && (
@@ -1291,13 +1612,296 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
             </div>
           </div>
         )}
-      </div>
+        {/* Order Details Modal (فتح الأوردر / عرض التفاصيل) */}
+        {viewingOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D0C0B]/80 p-4 backdrop-blur-sm overflow-y-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setViewingOrder(null);
+            }}
+          >
+            <div
+              className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-[#D4A43A]/30 bg-[#FFFDF9] p-5 sm:p-7 shadow-2xl text-[#12100E] space-y-5"
+              dir="rtl"
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between border-b border-[#12100E]/10 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-num text-xl font-black text-[#9C6F14]">
+                      {viewingOrder.code}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-black ${
+                        viewingOrder.status === 'delivered'
+                          ? 'bg-green-100 text-green-800'
+                          : viewingOrder.status === 'cancelled'
+                          ? 'bg-red-100 text-red-800'
+                          : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      {lang === 'en'
+                        ? ORDER_STATUS_LABELS_EN[viewingOrder.status]
+                        : ORDER_STATUS_LABELS[viewingOrder.status]}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#12100E]/60 flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-[#9C6F14]" />
+                    <span>
+                      {new Date(viewingOrder.createdAt).toLocaleString(
+                        lang === 'en' ? 'en-US' : 'ar-EG',
+                        {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }
+                      )}
+                    </span>
+                    <span>·</span>
+                    <span>{viewingOrder.branchName}</span>
+                  </p>
+                </div>
 
-      {/* 80mm Printable Thermal Receipt */}
-      <ThermalReceipt80mm
-        order={printOrder}
-        hotline={restaurantSettings.hotline || BRAND.hotline}
-      />
+                <button
+                  type="button"
+                  onClick={() => setViewingOrder(null)}
+                  className="rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] p-2 text-[#12100E] hover:bg-[#12100E]/10 transition"
+                  aria-label="Close"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Customer & Contact Info: اسم العميل، رقم الموبايل */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 space-y-2">
+                  <p className="text-[11px] font-black text-[#9C6F14] flex items-center gap-1.5">
+                    <User className="h-3.5 w-3.5" />
+                    <span>{t('بيانات العميل', 'Customer Info')}</span>
+                  </p>
+                  <div>
+                    <p className="text-sm font-black text-[#12100E]">{viewingOrder.customerName}</p>
+                    {viewingOrder.customerEmail && (
+                      <p className="text-xs text-[#12100E]/60">{viewingOrder.customerEmail}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={`tel:${viewingOrder.phone}`}
+                      className="font-mono-num inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#12100E]/10 px-2.5 py-1 text-xs font-bold text-[#12100E] hover:text-[#D4A43A]"
+                      title={t('اتصال بالعميل', 'Call Customer')}
+                    >
+                      <Phone className="h-3.5 w-3.5 text-[#D4A43A]" />
+                      <span>{viewingOrder.phone}</span>
+                    </a>
+                    {viewingOrder.additionalPhone && (
+                      <a
+                        href={`tel:${viewingOrder.additionalPhone}`}
+                        className="font-mono-num inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#12100E]/10 px-2.5 py-1 text-xs font-bold text-[#12100E]/70 hover:text-[#D4A43A]"
+                      >
+                        <Phone className="h-3 w-3 text-[#12100E]/40" />
+                        <span>{viewingOrder.additionalPhone}</span>
+                      </a>
+                    )}
+                    <a
+                      href={`https://wa.me/${viewingOrder.phone.replace(/[^0-9]/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-green-50 border border-green-300 px-2.5 py-1 text-xs font-bold text-green-800 hover:bg-green-100"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 text-green-600" />
+                      <span>{t('واتساب', 'WhatsApp')}</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* Delivery & Address Card: العنوان */}
+                <div className="rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 space-y-2">
+                  <p className="text-[11px] font-black text-[#9C6F14] flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5" />
+                    <span>{t('عنوان التوصيل والفرع', 'Delivery & Branch')}</span>
+                  </p>
+                  <p className="text-xs font-extrabold leading-relaxed text-[#12100E]">
+                    {viewingOrder.writtenAddress || t('استلام من الفرع', 'Pickup from branch')}
+                  </p>
+                  <div className="text-[11px] text-[#12100E]/70 font-semibold space-y-0.5">
+                    <p>
+                      {t('الفرع:', 'Branch:')} {viewingOrder.branchName}
+                    </p>
+                    {viewingOrder.deliveryZoneName && (
+                      <p>
+                        {t('المنطقة:', 'Zone:')} {viewingOrder.deliveryZoneName}
+                      </p>
+                    )}
+                  </div>
+                  {viewingOrder.deliveryMapLink && (
+                    <a
+                      href={viewingOrder.deliveryMapLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#9C6F14] hover:underline"
+                    >
+                      <span>{t('عرض الموقع على خريطة جوجل', 'View on Google Maps')}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Items Table: الأصناف والكميات */}
+              <div className="rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 space-y-3">
+                <p className="text-xs font-black text-[#12100E] flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Package className="h-4 w-4 text-[#D4A43A]" />
+                    <span>{t('الأصناف والكميات المطلوبة', 'Ordered Items & Quantities')}</span>
+                  </span>
+                  <span className="font-mono-num text-[11px] text-[#12100E]/60">
+                    ({viewingOrder.items.reduce((s, it) => s + it.qty, 0)}{' '}
+                    {t('قطعة / وجبة', 'items')})
+                  </span>
+                </p>
+
+                <div className="divide-y divide-[#12100E]/10 border-t border-[#12100E]/10">
+                  {viewingOrder.items.map((item, idx) => (
+                    <div
+                      key={`${item.productId}-${idx}`}
+                      className="flex items-start justify-between py-2.5 text-xs gap-3"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-black text-[#12100E]">
+                          {lang === 'en' ? item.nameEn || item.name : item.name}
+                        </p>
+                        {item.unit && (
+                          <p className="text-[11px] text-[#12100E]/60">
+                            {lang === 'en' ? item.unitEn || item.unit : item.unit}
+                          </p>
+                        )}
+                        {item.note && (
+                          <p className="text-[11px] font-semibold text-[#9C6F14] bg-[#FFFDF9] px-2 py-0.5 rounded border border-[#D4A43A]/20 inline-block">
+                            📝 {t('ملاحظة الصنف:', 'Item note:')} {item.note}
+                          </p>
+                        )}
+                        {item.bogoFreeQty && item.bogoFreeQty > 0 ? (
+                          <p className="text-[11px] font-extrabold text-[#1B6B3A]">
+                            🎁 {t(`+ ${item.bogoFreeQty} مجاناً مع العرض`, `+ ${item.bogoFreeQty} Free BOGO`)}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="text-left shrink-0">
+                        <p className="font-mono-num font-black text-[#12100E]">
+                          <span className="text-[#9C6F14]">{item.qty} ×</span>{' '}
+                          {formatEgp(item.price, lang)}
+                        </p>
+                        <p className="font-mono-num text-[11px] font-bold text-[#12100E]/60">
+                          = {formatEgp(item.price * item.qty, lang)}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Customer Notes: ملاحظات العميل */}
+              {viewingOrder.orderNotes && (
+                <div className="rounded-2xl border border-amber-300/60 bg-amber-50/80 p-4 space-y-1">
+                  <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                    <FileText className="h-4 w-4 text-amber-700" />
+                    <span>{t('ملاحظات العميل على الطلب:', 'Customer Order Notes:')}</span>
+                  </p>
+                  <p className="text-xs font-bold leading-relaxed text-amber-900 whitespace-pre-wrap">
+                    {viewingOrder.orderNotes}
+                  </p>
+                </div>
+              )}
+
+              {/* Payment Method & Price Summary: طريقة الدفع والسعر */}
+              <div className="rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-[#12100E]/10 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <CreditCard className="h-4 w-4 text-[#D4A43A]" />
+                    <span className="text-xs font-black text-[#12100E]">
+                      {t('طريقة الدفع:', 'Payment Method:')}
+                    </span>
+                  </div>
+                  <div className="text-left">
+                    <span className="text-xs font-black text-[#9C6F14]">
+                      {lang === 'en'
+                        ? PAYMENT_METHOD_LABELS_EN[viewingOrder.paymentMethod]
+                        : PAYMENT_METHOD_LABELS[viewingOrder.paymentMethod]}
+                    </span>
+                    <span className="mx-1 text-xs text-[#12100E]/40">·</span>
+                    <span className="text-xs font-bold text-[#12100E]/70">
+                      {lang === 'en'
+                        ? PAYMENT_STATUS_LABELS_EN[viewingOrder.paymentStatus]
+                        : PAYMENT_STATUS_LABELS[viewingOrder.paymentStatus]}
+                    </span>
+                    {viewingOrder.paymentRefNumber && (
+                      <p className="font-mono-num text-[11px] text-[#12100E]/60">
+                        {t('رقم مرجعي:', 'Ref:')} {viewingOrder.paymentRefNumber}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1 text-xs font-semibold text-[#12100E]/70">
+                  <div className="flex justify-between">
+                    <span>{t('المجموع الفرعي للأصناف:', 'Subtotal:')}</span>
+                    <span className="font-mono-num font-bold text-[#12100E]">
+                      {formatEgp(viewingOrder.subtotal, lang)}
+                    </span>
+                  </div>
+                  {viewingOrder.deliveryFee > 0 && (
+                    <div className="flex justify-between">
+                      <span>{t('رسوم التوصيل:', 'Delivery Fee:')}</span>
+                      <span className="font-mono-num font-bold text-[#12100E]">
+                        {formatEgp(viewingOrder.deliveryFee, lang)}
+                      </span>
+                    </div>
+                  )}
+                  {viewingOrder.couponDiscount && viewingOrder.couponDiscount > 0 ? (
+                    <div className="flex justify-between text-[#1B6B3A]">
+                      <span>
+                        {t('خصم الكوبون', 'Coupon')} ({viewingOrder.couponCode}):
+                      </span>
+                      <span className="font-mono-num font-bold">
+                        -{formatEgp(viewingOrder.couponDiscount, lang)}
+                      </span>
+                    </div>
+                  ) : null}
+                  {viewingOrder.loyaltyDiscount && viewingOrder.loyaltyDiscount > 0 ? (
+                    <div className="flex justify-between text-[#1B6B3A]">
+                      <span>{t('خصم برنامج الولاء:', 'Loyalty Discount:')}</span>
+                      <span className="font-mono-num font-bold">
+                        -{formatEgp(viewingOrder.loyaltyDiscount, lang)}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="flex justify-between border-t border-[#12100E]/10 pt-2 text-sm font-black text-[#12100E]">
+                    <span>{t('الإجمالي النهائي المطلوب:', 'Grand Total:')}</span>
+                    <span className="font-mono-num text-base font-black text-[#9C6F14]">
+                      {formatEgp(viewingOrder.total, lang)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions Footer */}
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#12100E]/10">
+                <button
+                  type="button"
+                  onClick={() => setViewingOrder(null)}
+                  className="rounded-xl border border-[#12100E]/15 bg-white px-5 py-2.5 text-xs font-extrabold text-[#12100E] hover:bg-[#FAF6EE] transition"
+                >
+                  {t('إغلاق النافذة', 'Close')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </>
   );
 }

@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   Flame,
   MapPin,
@@ -52,6 +53,7 @@ export default function HomePage({
     openStatus,
     addCustomerReview,
     getItemAverageRating,
+    setPreselectedBranchId,
   } = useStore();
   const { lang, t } = useLanguage();
 
@@ -209,16 +211,18 @@ export default function HomePage({
                   {t('تتبع لحظي للطلب', 'Live order tracking')}
                 </p>
               </div>
-              <div>
-                <a href={`tel:${hotline}`} className="block hover:underline">
-                  <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">
-                    {hotline}
-                  </p>
-                  <p className="text-xs text-[#FAF6EE]/65">
-                    {t('خط ساخن مباشر', 'Direct Hotline')}
-                  </p>
-                </a>
-              </div>
+              {restaurantSettings.showHotline !== false && (
+                <div>
+                  <a href={`tel:${hotline}`} className="block hover:underline">
+                    <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">
+                      {hotline}
+                    </p>
+                    <p className="text-xs text-[#FAF6EE]/65">
+                      {t('خط ساخن مباشر', 'Direct Hotline')}
+                    </p>
+                  </a>
+                </div>
+              )}
             </div>
           </div>
 
@@ -507,7 +511,99 @@ export default function HomePage({
         </div>
       </section>
 
-      {/* 4. Google Maps Ratings & Customer Reviews */}
+      {/* 4. Our Branches / الفروع */}
+      <section className="space-y-6 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-6 sm:p-8">
+        <div className="flex flex-col justify-between gap-3 border-b border-[#12100E]/10 pb-4 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
+              <MapPin className="h-4 w-4 text-[#D4A43A]" />
+              <span>{t('فروعنا في خدمتك', 'Our Branches at Your Service')}</span>
+            </div>
+            <h2 className="mt-1 text-2xl font-black text-[#12100E]">
+              {t('فروع مطعم النمر', 'Our Branches')}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('branches')}
+            className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-4 py-2 text-xs font-extrabold text-[#12100E] transition hover:border-[#D4A43A]"
+          >
+            <span>{t('عرض جميع الفروع', 'View All Branches')}</span>
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {branches.slice(0, visibleBranchesCount).map((branch) => {
+            const bName = lang === 'en' ? branch.nameEn || branch.name : branch.name;
+            const bAddress = lang === 'en' ? branch.addressEn || branch.address : branch.address;
+            const bHours = lang === 'en' ? branch.hoursEn || branch.hours : branch.hours;
+
+            return (
+              <div
+                key={branch.id}
+                className="flex flex-col justify-between rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-5 transition hover:shadow-md"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-base font-black text-[#12100E]">{bName}</h3>
+                    <MapPin className="h-4 w-4 shrink-0 text-[#D4A43A]" />
+                  </div>
+
+                  <p className="text-xs font-semibold leading-relaxed text-[#12100E]/75">
+                    {bAddress}
+                  </p>
+
+                  <div className="space-y-1.5 text-[11px] font-semibold text-[#12100E]/70">
+                    {branch.phone && (
+                      <div className="flex items-center gap-1.5">
+                        <Phone className="h-3 w-3 text-[#D4A43A]" />
+                        <a
+                          href={`tel:${branch.phone}`}
+                          className="font-mono-num font-bold text-[#12100E] hover:underline"
+                        >
+                          {branch.phone}
+                        </a>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <Clock className="h-3 w-3 text-[#9C6F14]" />
+                      <span>{bHours}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#12100E]/8 pt-3">
+                  {branch.branch_maps_link && (
+                    <a
+                      href={branch.branch_maps_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#D4A43A]/40 bg-white px-3 py-2 text-xs font-extrabold text-[#9C6F14] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
+                    >
+                      <MapPin className="h-3.5 w-3.5 text-[#D4A43A]" />
+                      <span>{t('افتح في جوجل مابس', 'Open in Google Maps')}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreselectedBranchId(branch.id);
+                      onNavigate('menu');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#0D0C0B] px-3 py-2 text-xs font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
+                  >
+                    <span>{t('اطلب الآن', 'Order')}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 5. Google Maps Ratings & Customer Reviews */}
       <section className="space-y-6 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-6 sm:p-8">
         <div className="flex flex-col justify-between gap-4 border-b border-[#12100E]/10 pb-5 sm:flex-row sm:items-center">
           <div>
@@ -711,16 +807,18 @@ export default function HomePage({
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-4 font-bold">
           <div className="flex flex-wrap items-center gap-4">
-            <a href={`tel:${hotline}`} className="inline-flex items-center gap-1.5 hover:text-[#D4A43A]">
-              <Phone className="h-3.5 w-3.5 text-[#D4A43A]" />
-              <span>
-                {t('تواصل معنا — الخط الساخن:', 'Contact Us — Hotline:')}{' '}
-                <span className="font-mono-num">{hotline}</span>
-                {restaurantSettings.extraHotlines?.length
-                  ? ` / ${restaurantSettings.extraHotlines.join(' / ')}`
-                  : ''}
-              </span>
-            </a>
+            {restaurantSettings.showHotline !== false && (
+              <a href={`tel:${hotline}`} className="inline-flex items-center gap-1.5 hover:text-[#D4A43A]">
+                <Phone className="h-3.5 w-3.5 text-[#D4A43A]" />
+                <span>
+                  {t('تواصل معنا — الخط الساخن:', 'Contact Us — Hotline:')}{' '}
+                  <span className="font-mono-num">{hotline}</span>
+                  {restaurantSettings.extraHotlines?.length
+                    ? ` / ${restaurantSettings.extraHotlines.join(' / ')}`
+                    : ''}
+                </span>
+              </a>
+            )}
 
             <a
               href={getWhatsAppUrl(

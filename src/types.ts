@@ -94,6 +94,7 @@ export interface SavedCustomerProfile {
 
 export interface RestaurantSettings {
   hotline: string;
+  showHotline?: boolean;
   extraHotlines: string[];
   whatsappNumber: string;
   vodafoneCashNumber: string;
@@ -281,6 +282,8 @@ export interface Branch {
   areaEn?: string;
   address: string;
   addressEn?: string;
+  phone?: string;
+  landline?: string;
   hours: string;
   hoursEn?: string;
   branch_lat?: number;

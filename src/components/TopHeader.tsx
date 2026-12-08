@@ -47,6 +47,14 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
   const card = activePhone ? getLoyaltyCardForPhone(activePhone) : null;
   const needed = Math.max(1, loyaltySettings.orders_needed || 5);
 
+  const isStaff = Boolean(
+    currentUser &&
+      (currentUser.role === 'admin' ||
+        currentUser.role === 'cashier' ||
+        currentUser.role === 'delivery')
+  );
+  const isCustomer = !isStaff;
+
   const desktopLinks: { id: AppPage; label: string }[] = [
     { id: 'home', label: t('الرئيسية', 'Home') },
     { id: 'menu', label: t('المنيو', 'Menu') },
@@ -62,15 +70,17 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
       <div className="no-print bg-[#D4A43A] text-[#0D0C0B]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs font-bold sm:px-6">
           <div className="flex flex-wrap items-center gap-2 overflow-hidden sm:gap-2.5">
-            <a
-              href={`tel:${hotline}`}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[#0D0C0B] px-2.5 py-1 text-[#D4A43A] transition hover:bg-[#1E1A16]"
-            >
-              <Phone className="h-3.5 w-3.5" />
-              <span className="font-mono-num">
-                {t(`الخط الساخن: ${hotline}`, `Hotline: ${hotline}`)}
-              </span>
-            </a>
+            {restaurantSettings.showHotline !== false && (
+              <a
+                href={`tel:${hotline}`}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[#0D0C0B] px-2.5 py-1 text-[#D4A43A] transition hover:bg-[#1E1A16]"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                <span className="font-mono-num">
+                  {t(`الخط الساخن: ${hotline}`, `Hotline: ${hotline}`)}
+                </span>
+              </a>
+            )}
 
             {extraHotlines.slice(0, 2).map((num) => (
               <a
@@ -217,13 +227,21 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             {currentUser ? (
               <button
                 type="button"
-                onClick={() => onNavigate('account')}
+                onClick={() =>
+                  onNavigate(
+                    currentUser.role === 'admin'
+                      ? 'admin'
+                      : currentUser.role === 'cashier'
+                      ? 'cashier'
+                      : 'account'
+                  )
+                }
                 className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-3 text-xs font-bold text-[#FAF6EE] transition hover:border-[#D4A43A]"
                 title={currentUser.email}
               >
                 <User className="h-4 w-4 text-[#D4A43A]" />
-                <span className="max-w-[90px] truncate">{currentUser.name}</span>
-                {loyaltySettings.is_active && card && (
+                <span className="max-w-[110px] truncate">{currentUser.name}</span>
+                {isCustomer && loyaltySettings.is_active && card && (
                   <span className="font-mono-num text-[#D4A43A]">
                     · {card.is_reward_unlocked ? '🎁' : `${card.stamps_count}/${needed}`}
                   </span>
@@ -238,7 +256,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                 >
                   <User className="h-4 w-4 text-[#D4A43A]" />
                   <span className="max-w-[90px] truncate">{savedCustomerProfile.name}</span>
-                  {loyaltySettings.is_active && card && (
+                  {isCustomer && loyaltySettings.is_active && card && (
                     <span className="font-mono-num text-[#D4A43A]">
                       · {card.is_reward_unlocked ? '🎁' : `${card.stamps_count}/${needed}`}
                     </span>
@@ -264,19 +282,21 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => onNavigate('cart')}
-              className="relative inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-[#D4A43A] px-3.5 text-xs font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B]"
-            >
-              <ShoppingBag className="h-4 w-4" />
-              <span>{t('السلة', 'Cart')}</span>
-              {cartCount > 0 && (
-                <span className="font-mono-num inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#0D0C0B] px-1.5 text-[11px] font-bold text-[#D4A43A]">
-                  {cartCount}
-                </span>
-              )}
-            </button>
+            {isCustomer && (
+              <button
+                type="button"
+                onClick={() => onNavigate('cart')}
+                className="relative inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-[#D4A43A] px-3.5 text-xs font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B]"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span>{t('السلة', 'Cart')}</span>
+                {cartCount > 0 && (
+                  <span className="font-mono-num inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#0D0C0B] px-1.5 text-[11px] font-bold text-[#D4A43A]">
+                    {cartCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -291,7 +311,22 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             { id: 'home' as AppPage, label: t('الرئيسية', 'Home'), icon: Home },
             { id: 'menu' as AppPage, label: t('المنيو', 'Menu'), icon: UtensilsCrossed },
             { id: 'reservations' as AppPage, label: t('حجز طاولة', 'Tables'), icon: CalendarClock },
-            { id: 'cart' as AppPage, label: t('السلة', 'Cart'), icon: ShoppingBag, badge: cartCount },
+            isCustomer
+              ? { id: 'cart' as AppPage, label: t('السلة', 'Cart'), icon: ShoppingBag, badge: cartCount }
+              : {
+                  id: (currentUser?.role === 'admin'
+                    ? 'admin'
+                    : currentUser?.role === 'cashier'
+                    ? 'cashier'
+                    : 'account') as AppPage,
+                  label:
+                    currentUser?.role === 'admin'
+                      ? t('الإدارة', 'Admin')
+                      : currentUser?.role === 'cashier'
+                      ? t('الكاشير', 'Cashier')
+                      : t('حسابي', 'Account'),
+                  icon: User,
+                },
             { id: 'orders' as AppPage, label: t('طلباتي', 'Orders'), icon: ClipboardList },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -319,6 +354,17 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
           })}
         </div>
       </nav>
+
+      {restaurantSettings.showHotline !== false && (
+        <a
+          href={`tel:${hotline}`}
+          className="fixed bottom-20 left-4 z-40 flex items-center gap-2 rounded-full bg-[#0D0C0B] px-4 py-3 text-xs font-black text-[#D4A43A] shadow-2xl border border-[#D4A43A]/40 transition hover:scale-105 sm:hidden"
+          aria-label="Call Hotline"
+        >
+          <Phone className="h-4 w-4 text-[#D4A43A] animate-pulse" />
+          <span className="font-mono-num">{hotline}</span>
+        </a>
+      )}
     </>
   );
 }

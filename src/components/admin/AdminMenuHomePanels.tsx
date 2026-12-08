@@ -6,6 +6,7 @@ import {
   Gift,
   ImagePlus,
   Layers,
+  Phone,
   Pin,
   Plus,
   Sparkles,
@@ -637,6 +638,11 @@ export function AdminHomepagePanel() {
   const [heroTitleEn, setHeroTitleEn] = useState(restaurantSettings.heroTitleEn);
   const [heroSubtitleAr, setHeroSubtitleAr] = useState(restaurantSettings.heroSubtitleAr);
   const [heroSubtitleEn, setHeroSubtitleEn] = useState(restaurantSettings.heroSubtitleEn);
+
+  const [hotlineVal, setHotlineVal] = useState(restaurantSettings.hotline || '12554');
+  const [showHotlineVal, setShowHotlineVal] = useState(restaurantSettings.showHotline !== false);
+  const [hotlineError, setHotlineError] = useState('');
+
   const [slides, setSlides] = useState<HeroSlide[]>(restaurantSettings.heroSlides || []);
   const [newSlideUrl, setNewSlideUrl] = useState('');
   const [newSlideCaption, setNewSlideCaption] = useState('');
@@ -682,12 +688,25 @@ export function AdminHomepagePanel() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanHotline = hotlineVal.trim();
+    if (!cleanHotline) {
+      setHotlineError(t('من فضلك أدخل رقم الخط الساخن', 'Please enter the hotline number'));
+      return;
+    }
+    if (cleanHotline.length < 4) {
+      setHotlineError(t('رقم الخط الساخن غير صحيح', 'Invalid hotline number'));
+      return;
+    }
+    setHotlineError('');
+
     const res = updateRestaurantSettings({
       homeBranchesCount: Math.max(1, Number(branchesCount) || 1),
       heroTitleAr: heroTitleAr.trim(),
       heroTitleEn: heroTitleEn.trim(),
       heroSubtitleAr: heroSubtitleAr.trim(),
       heroSubtitleEn: heroSubtitleEn.trim(),
+      hotline: cleanHotline,
+      showHotline: showHotlineVal,
       heroSlides: slides.slice(0, 10),
     });
     if (res.ok) {
@@ -759,6 +778,60 @@ export function AdminHomepagePanel() {
               onChange={(e) => setHeroSubtitleEn(e.target.value)}
               className="gb-input resize-none text-left"
             />
+          </div>
+        </div>
+
+        {/* Contact Numbers & Hotline Section (Under Hero Text, above Social Links/Slides) */}
+        <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <Phone className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('أرقام التواصل والخط الساخن', 'Contact Numbers & Hotline')}</span>
+          </h2>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold flex items-center gap-1.5">
+              <Phone className="h-3.5 w-3.5 text-[#9C6F14]" />
+              <span>{t('رقم الخط الساخن الخاص بالمطعم', 'Restaurant Hotline Number')}</span>
+            </label>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={hotlineVal}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, '');
+                  setHotlineVal(val);
+                  if (val && val.length >= 4) setHotlineError('');
+                }}
+                placeholder="مثال: 12554"
+                className="gb-input font-mono-num text-left flex-1"
+                dir="ltr"
+              />
+              <label className="flex items-center gap-2 cursor-pointer bg-[#FAF6EE] px-3.5 py-2.5 rounded-xl border border-[#12100E]/10 text-xs font-bold shrink-0">
+                <input
+                  type="checkbox"
+                  checked={showHotlineVal}
+                  onChange={(e) => setShowHotlineVal(e.target.checked)}
+                  className="h-4 w-4 accent-[#0D0C0B]"
+                />
+                <span>{t('إظهار الخط الساخن في الموقع', 'Show Hotline on Website')}</span>
+              </label>
+            </div>
+            {hotlineError && <p className="mt-1 text-xs font-extrabold text-[#9E1C22]">{hotlineError}</p>}
+            <p className="mt-1 text-[11px] text-[#12100E]/60">
+              {t('رقم من 4 إلى 6 أرقام يظهر في الهيدر، الفوتر، وزر الاتصال السريع.', '4-6 digits shown in header, footer, and call button.')}
+            </p>
+          </div>
+
+          {/* Live Preview */}
+          <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3 text-xs">
+            <p className="font-bold text-[#12100E]/70 mb-1.5">{t('المعاينة الحية:', 'Live Preview:')}</p>
+            <div className="inline-flex items-center gap-2 bg-[#0D0C0B] text-[#D4A43A] px-3.5 py-2 rounded-lg font-black font-mono-num">
+              <Phone className="h-4 w-4" />
+              <span>{hotlineVal || '12554'}</span>
+              <span className="text-[10px] opacity-75">({showHotlineVal ? t('ظاهر في الموقع', 'Visible') : t('مخفي', 'Hidden')})</span>
+            </div>
           </div>
         </div>
 
