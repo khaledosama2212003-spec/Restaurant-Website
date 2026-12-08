@@ -18,8 +18,8 @@ export default defineConfig(() => {
         includeAssets: ['pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'apple-touch-icon.png', 'sw-push.js'],
         manifest: {
           id: '/',
-          name: 'مطعم جيت بوئتك — Get Boatk',
-          short_name: 'جيت بوئتك',
+          name: 'مطعم النمر — Al-Nimr Restaurant',
+          short_name: 'مطعم النمر',
           description: 'الطعم الدمشقي الفاخر منذ ١٩٨٢ — شاورما سوري، كريسبي، ماريا، وتوصيل سريع.',
           theme_color: '#0D0C0B',
           background_color: '#0D0C0B',
@@ -47,6 +47,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,svg,woff2}'],
           runtimeCaching: [

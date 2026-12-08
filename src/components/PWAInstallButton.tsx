@@ -41,7 +41,7 @@ export default function PWAInstallButton() {
               <div className="flex items-center gap-2 text-[#9C6F14]">
                 <Smartphone className="h-5 w-5" />
                 <h3 className="text-base font-black text-[#12100E]">
-                  {t('تثبيت تطبيق جيت بوئتك', 'Install Get Boatk App')}
+                  {t('تثبيت تطبيق مطعم النمر', 'Install Al-Nimr App')}
                 </h3>
               </div>
               <button
@@ -79,8 +79,8 @@ export default function PWAInstallButton() {
               <div className="mt-3 space-y-2 text-xs leading-relaxed text-[#12100E]/80">
                 <p>
                   {t(
-                    'افتح قائمة المتصفح (⋮) واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية» لتشغيل جيت بوئتك كتطبيق كامل بدون نت للمنيو.',
-                    'Open your browser menu (⋮) and choose "Install App" or "Add to Home Screen" to use Get Boatk like a native app with offline menu access.'
+                    'افتح قائمة المتصفح (⋮) واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية» لتشغيل مطعم النمر كتطبيق كامل بدون نت للمنيو.',
+                    'Open your browser menu (⋮) and choose "Install App" or "Add to Home Screen" to use Al-Nimr like a native app with offline menu access.'
                   )}
                 </p>
               </div>

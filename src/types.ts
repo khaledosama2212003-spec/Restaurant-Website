@@ -1,4 +1,15 @@
-export type UserRole = 'customer' | 'cashier' | 'admin';
+export type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin';
+
+export interface UserPermissions {
+  viewOrders: boolean;
+  editMenu: boolean;
+  manageBranches: boolean;
+  manageLoyalty: boolean;
+  sendNotifications: boolean;
+  viewReports: boolean;
+}
+
+export type PermissionKey = keyof UserPermissions;
 
 export type OrderStatus = 'new' | 'preparing' | 'delivering' | 'delivered' | 'cancelled';
 
@@ -31,15 +42,81 @@ export interface LoyaltySettings {
   orders_needed: number;
 }
 
+export interface HeroSlide {
+  id: string;
+  imageUrl: string;
+  caption?: string;
+}
+
+export interface SocialLinks {
+  facebook: string;
+  instagram: string;
+  tiktok: string;
+}
+
+export interface PaymentMethodToggles {
+  cash: boolean;
+  vodafone_cash: boolean;
+  instapay: boolean;
+  online_card: boolean;
+}
+
+export interface WorkingHoursConfig {
+  openTime: string; // HH:mm e.g. "12:00"
+  closeTime: string; // HH:mm e.g. "03:00"
+  daysOff: number[]; // 0=Sun ... 5=Fri ... 6=Sat
+  allowPreOrders: boolean;
+}
+
+export type ColorMode = 'light' | 'dark';
+
+export type ThemeFont = 'Cairo' | 'Tajawal' | 'Poppins' | 'Roboto' | 'Amiri' | 'Changa';
+
+export interface ThemeConfig {
+  primaryColor: string;
+  secondaryColor: string;
+  backgroundColor?: string;
+  textColor?: string;
+  fontFamily: ThemeFont;
+}
+
+export interface SavedCustomerProfile {
+  name: string;
+  phone: string;
+  additionalPhone?: string;
+  landline?: string;
+  writtenAddress: string;
+  lat?: number;
+  lng?: number;
+  preferredBranchId: string;
+  updatedAt: string;
+}
+
 export interface RestaurantSettings {
+  hotline: string;
+  extraHotlines: string[];
   whatsappNumber: string;
+  vodafoneCashNumber: string;
+  instaPayNumber: string;
+  paymentMethods: PaymentMethodToggles;
+  homeBranchesCount: number;
+  heroTitleAr: string;
+  heroTitleEn: string;
+  heroSubtitleAr: string;
+  heroSubtitleEn: string;
+  heroSlides: HeroSlide[];
+  socialLinks: SocialLinks;
+  workingHours: WorkingHoursConfig;
+  requireTableDeposit: boolean;
+  tableDepositAmount: number;
+  globalTheme: ThemeConfig;
 }
 
 export interface PushNotificationRecord {
   id: string;
   title: string;
   body: string;
-  kind: 'custom' | 'new_dish' | 'new_offer' | 'delivering';
+  kind: 'custom' | 'new_dish' | 'new_offer' | 'delivering' | 'reservation';
   createdAt: string;
   byName?: string;
 }
@@ -47,17 +124,31 @@ export interface PushNotificationRecord {
 export interface UserAccount {
   uid: string;
   email: string;
+  password?: string;
   name: string;
   phone: string;
   additionalPhone: string;
+  landline?: string;
   savedAddress: string;
   preferredBranchId: string;
   role: UserRole;
+  permissions: UserPermissions;
+  authProvider?: 'email' | 'google';
   createdAt: string;
   lastLoginAt: string;
 }
 
-export type CategoryId = 'shawarma' | 'western' | 'maria' | 'offers' | 'sides';
+export type CategoryId = string;
+
+export interface MenuCategory {
+  id: string;
+  name: string;
+  nameEn: string;
+  subtitle: string;
+  subtitleEn: string;
+  image: string;
+  sort: number;
+}
 
 export interface MenuItem {
   id: string;
@@ -70,7 +161,12 @@ export interface MenuItem {
   category: CategoryId;
   unit: string;
   unitEn?: string;
+  image?: string;
+  isAvailable: boolean;
+  stockQuantity: number; // -1 = unlimited
   popular?: boolean;
+  pinnedBestSeller?: boolean;
+  bogoOffer?: boolean; // Buy 1 Get 1 Free (1+1)
   sort: number;
 }
 
@@ -84,6 +180,7 @@ export interface CartItem {
   unitEn?: string;
   qty: number;
   note: string;
+  bogoOffer?: boolean;
 }
 
 export interface OrderItem {
@@ -95,6 +192,7 @@ export interface OrderItem {
   unitEn?: string;
   qty: number;
   note: string;
+  bogoFreeQty?: number;
 }
 
 export interface StatusStepLog {
@@ -124,16 +222,23 @@ export interface Order {
   customerName: string;
   phone: string;
   additionalPhone?: string;
+  landline?: string;
   writtenAddress: string;
   deliveryLat?: number;
   deliveryLng?: number;
   deliveryMapLink?: string;
+  deliveryZoneId?: string;
+  deliveryZoneName?: string;
   branchId: string;
   branchName: string;
   branchNameEn?: string;
+  assignedDeliveryUid?: string;
+  assignedDeliveryName?: string;
   items: OrderItem[];
   subtotal: number;
   deliveryFee: number;
+  couponCode?: string;
+  couponDiscount?: number;
   loyaltyDiscount: number;
   loyaltyRewardApplied?: string;
   loyaltyRewardAppliedEn?: string;
@@ -155,6 +260,9 @@ export interface Order {
   paymentRejectionReason?: string;
   status: OrderStatus;
   statusHistory: StatusStepLog[];
+  scheduledDeliveryTime?: string;
+  whatsappConfirmed?: boolean;
+  isRated?: boolean;
   cancelReason?: string;
   cancelledByUid?: string;
   cancelledByName?: string;
@@ -180,13 +288,81 @@ export interface Branch {
   branch_maps_link?: string;
 }
 
+export interface DeliveryZone {
+  id: string;
+  name: string;
+  nameEn?: string;
+  branchId?: string; // 'all' or specific branchId
+  deliveryFee: number;
+  minOrder: number;
+  deliveryTime: string;
+  deliveryTimeEn?: string;
+  isActive: boolean;
+}
+
+export interface Coupon {
+  id: string;
+  code: string;
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+  applyTo?: 'whole_order' | 'specific_items';
+  targetItemIds?: string[];
+  minOrder: number;
+  expiryDate: string; // YYYY-MM-DD
+  usageLimit: number;
+  usedCount: number;
+  isActive: boolean;
+}
+
+export interface RestaurantTable {
+  id: string;
+  branchId: string;
+  tableNumber: number;
+  seats: 2 | 4 | 6;
+  status: 'available' | 'reserved';
+}
+
+export type ReservationStatus = 'awaiting_deposit' | 'confirmed' | 'cancelled';
+
+export interface TableReservation {
+  id: string;
+  code: string;
+  customerUid?: string;
+  customerName: string;
+  customerPhone: string;
+  branchId: string;
+  branchName: string;
+  tableId: string;
+  tableNumber: number;
+  seats: number;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:mm
+  partySize: number;
+  requireDeposit: boolean;
+  depositAmount: number;
+  depositPaymentMethod?: 'vodafone_cash' | 'instapay';
+  depositRef?: string;
+  status: ReservationStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CustomerReview {
   id: string;
   authorName: string;
   rating: number;
   comment: string;
-  source: 'google_maps' | 'website';
+  orderId?: string;
+  itemIds?: string[];
+  source: 'google_maps' | 'website' | 'order_popup';
   createdAt: string;
+}
+
+export interface ItemRatingRecord {
+  itemId: string;
+  totalScore: number;
+  count: number;
 }
 
 export interface ExpenseEditLog {
@@ -233,13 +409,23 @@ export interface ShiftClosing {
   closedAt: string;
 }
 
+export interface QrTrackingEntry {
+  scans: number;
+  opens: number;
+  lastScanAt?: string;
+  lastOpenAt?: string;
+}
+
 export type AppPage =
   | 'home'
   | 'menu'
   | 'branches'
+  | 'reservations'
   | 'cart'
   | 'orders'
   | 'account'
   | 'cashier'
   | 'admin'
+  | 'admin-login'
+  | 'cashier-login'
   | 'qr';

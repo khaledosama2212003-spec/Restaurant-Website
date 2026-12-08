@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
-import { MessageSquarePlus, Plus, Search, ShoppingBag } from 'lucide-react';
-import { CATEGORIES, CATEGORY_IMAGES, formatEgp } from '../data/restaurant';
+import { useEffect, useMemo, useState } from 'react';
+import { Clock, MessageSquarePlus, Plus, Search, ShoppingBag, Star } from 'lucide-react';
+import { CATEGORY_IMAGES, formatEgp, HERO_IMAGE } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
+import { getItemDiscountInfo } from '../services/paymentController';
 import { useStore } from '../store/useStore';
 import { AppPage, CategoryId, MenuItem } from '../types';
 
@@ -16,10 +17,36 @@ export default function MenuPage({
   onSelectProduct,
   onNavigate,
 }: MenuPageProps) {
-  const { menuItems, cart, cartCount, cartSubtotal } = useStore();
+  const {
+    categories,
+    menuItems,
+    coupons,
+    cart,
+    cartCount,
+    cartSubtotal,
+    openStatus,
+    restaurantSettings,
+    getItemAverageRating,
+  } = useStore();
   const { lang, t } = useLanguage();
   const [activeCategory, setActiveCategory] = useState<CategoryId | 'all'>(initialCategory);
   const [search, setSearch] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    setActiveCategory(initialCategory);
+  }, [initialCategory]);
+
+  useEffect(() => {
+    setIsLoading(true);
+    const id = window.setTimeout(() => setIsLoading(false), 180);
+    return () => window.clearTimeout(id);
+  }, [activeCategory]);
+
+  const sortedCategories = useMemo(
+    () => [...categories].sort((a, b) => a.sort - b.sort),
+    [categories]
+  );
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -40,16 +67,30 @@ export default function MenuPage({
 
   const categoriesToRender = useMemo(() => {
     if (activeCategory !== 'all') {
-      return CATEGORIES.filter((c) => c.id === activeCategory);
+      return sortedCategories.filter((c) => c.id === activeCategory);
     }
-    return CATEGORIES;
-  }, [activeCategory]);
+    return sortedCategories;
+  }, [activeCategory, sortedCategories]);
 
   const getProductQtyInCart = (productId: string) =>
     cart.filter((c) => c.productId === productId).reduce((s, c) => s + c.qty, 0);
 
+  const orderingLocked = !openStatus.isOpen && !restaurantSettings.workingHours.allowPreOrders;
+
   return (
     <div className="space-y-6 pb-24">
+      {orderingLocked && (
+        <div className="flex items-center gap-2 rounded-2xl border border-[#9E1C22]/30 bg-[#9E1C22]/10 px-4 py-3 text-xs font-extrabold text-[#9E1C22]">
+          <Clock className="h-4 w-4 shrink-0" />
+          <span>
+            {t(
+              `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}. يمكنك تصفح المنيو أو حجز طاولة.`,
+              `Restaurant is closed now, opens at ${openStatus.openTimeFormattedEn}. You can browse the menu or book a table.`
+            )}
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-bold text-[#9C6F14]">
@@ -95,7 +136,7 @@ export default function MenuPage({
           >
             {t('الكل', 'All')} ({menuItems.length})
           </button>
-          {CATEGORIES.map((cat) => {
+          {sortedCategories.map((cat) => {
             const count = menuItems.filter((i) => i.category === cat.id).length;
             const active = activeCategory === cat.id;
             return (
@@ -116,8 +157,24 @@ export default function MenuPage({
         </div>
       </div>
 
-      {/* Items by Category */}
-      {filteredItems.length === 0 ? (
+      {/* Skeleton Loading State */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((sk) => (
+            <div
+              key={sk}
+              className="animate-pulse overflow-hidden rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9]"
+            >
+              <div className="h-36 w-full bg-[#12100E]/10" />
+              <div className="space-y-3 p-4">
+                <div className="h-4 w-2/3 rounded bg-[#12100E]/10" />
+                <div className="h-3 w-full rounded bg-[#12100E]/10" />
+                <div className="h-8 w-1/2 rounded-xl bg-[#12100E]/10" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : filteredItems.length === 0 ? (
         <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-10 text-center">
           <p className="text-base font-extrabold text-[#12100E]">
             {t('لا توجد أصناف مطابقة لبحثك', 'No matching items found')}
@@ -161,35 +218,85 @@ export default function MenuPage({
                     const displayName = lang === 'en' ? item.nameEn || item.name : item.name;
                     const displayDesc = lang === 'en' ? item.descEn || item.desc : item.desc;
                     const displayUnit = lang === 'en' ? item.unitEn || item.unit : item.unit;
+                    const isSoldOut = !item.isAvailable || item.stockQuantity === 0;
+                    const { avg, count } = getItemAverageRating(item.id);
+                    const discountInfo = getItemDiscountInfo(item, coupons);
+                    const imgSrc =
+                      item.image || cat.image || CATEGORY_IMAGES[item.category] || HERO_IMAGE;
 
                     return (
                       <div
                         key={item.id}
-                        onClick={() => onSelectProduct(item)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') onSelectProduct(item);
+                        onClick={() => {
+                          if (!isSoldOut) onSelectProduct(item);
                         }}
-                        className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] transition hover:-translate-y-0.5 hover:border-[#D4A43A]"
+                        role="button"
+                        tabIndex={isSoldOut ? -1 : 0}
+                        onKeyDown={(e) => {
+                          if (!isSoldOut && (e.key === 'Enter' || e.key === ' '))
+                            onSelectProduct(item);
+                        }}
+                        className={`group flex flex-col justify-between overflow-hidden rounded-2xl border transition ${
+                          isSoldOut
+                            ? 'cursor-not-allowed border-[#12100E]/10 bg-[#12100E]/5 opacity-70 grayscale'
+                            : 'cursor-pointer border-[#12100E]/10 bg-[#FFFDF9] hover:-translate-y-0.5 hover:border-[#D4A43A]'
+                        }`}
                       >
                         <div>
                           <div className="relative h-36 w-full overflow-hidden bg-[#171513]">
                             <img
-                              src={CATEGORY_IMAGES[item.category]}
+                              src={imgSrc}
                               alt={displayName}
                               referrerPolicy="no-referrer"
                               className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#0D0C0B]/70 via-transparent to-transparent" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#0D0C0B]/75 via-transparent to-transparent" />
+
+                            {item.bogoOffer && !isSoldOut && (
+                              <span className="absolute top-2.5 right-2.5 rounded-lg bg-[#9E1C22] px-2.5 py-0.5 text-[11px] font-black text-white shadow">
+                                1+1 {t('مجاناً', 'BOGO')}
+                              </span>
+                            )}
+
+                            {discountInfo && !isSoldOut && (
+                              <span className="absolute top-2.5 left-2.5 rounded-lg bg-[#DC2626] px-2.5 py-0.5 text-[11px] font-black text-white shadow">
+                                {lang === 'en' ? discountInfo.badgeTextEn : discountInfo.badgeTextAr}
+                              </span>
+                            )}
+
+                            {isSoldOut && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-[#0D0C0B]/60">
+                                <span className="rounded-xl bg-[#9E1C22] px-4 py-1.5 text-xs font-black text-white">
+                                  {t('نفذت الكمية', 'Sold Out')}
+                                </span>
+                              </div>
+                            )}
+
                             <div className="absolute right-3 bottom-2.5 left-3 flex items-center justify-between">
-                              <span className="text-[11px] font-bold text-[#FAF6EE]">
-                                {item.popular ? t('الأكثر طلباً · ', 'Popular · ') : ''}
-                                {displayUnit}
+                              <span className="flex items-center gap-1 text-[11px] font-bold text-[#FAF6EE]">
+                                {count > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[#D4A43A]">
+                                    <Star className="h-3 w-3 fill-[#D4A43A]" />
+                                    <span className="font-mono-num">{avg}</span>
+                                    <span>·</span>
+                                  </span>
+                                )}
+                                <span>{displayUnit}</span>
                               </span>
-                              <span className="font-mono-num rounded-lg bg-[#D4A43A] px-2.5 py-0.5 text-xs font-black text-[#0D0C0B]">
-                                {formatEgp(item.price, lang)}
-                              </span>
+                              {discountInfo ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#FAF6EE] px-2.5 py-0.5 text-xs font-black">
+                                  <span className="font-mono-num text-[11px] text-[#12100E]/55 line-through">
+                                    {formatEgp(item.price, lang)}
+                                  </span>
+                                  <span className="font-mono-num text-[#DC2626]">
+                                    {formatEgp(discountInfo.discountedPrice, lang)}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="font-mono-num rounded-lg bg-[#D4A43A] px-2.5 py-0.5 text-xs font-black text-[#0D0C0B]">
+                                  {formatEgp(item.price, lang)}
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -200,22 +307,38 @@ export default function MenuPage({
                             <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#12100E]/65">
                               {displayDesc}
                             </p>
+                            {!isSoldOut && item.stockQuantity > 0 && item.stockQuantity <= 3 && (
+                              <p className="mt-1.5 text-[11px] font-extrabold text-[#9E1C22]">
+                                {t(
+                                  `متبقي ${item.stockQuantity} فقط!`,
+                                  `Only ${item.stockQuantity} left!`
+                                )}
+                              </p>
+                            )}
                           </div>
                         </div>
 
                         <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-4">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9C6F14]">
-                            <MessageSquarePlus className="h-3.5 w-3.5" />
-                            <span>{t('كمية وملاحظات', 'Qty & Notes')}</span>
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A] transition group-hover:bg-[#D4A43A] group-hover:text-[#0D0C0B]">
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>
-                              {qtyInCart > 0
-                                ? t(`في السلة (${qtyInCart}) +`, `In Cart (${qtyInCart}) +`)
-                                : t('أضف للسلة', 'Add to Cart')}
+                          {isSoldOut ? (
+                            <span className="w-full rounded-xl bg-[#12100E]/12 py-2 text-center text-xs font-black text-[#9E1C22]">
+                              {t('نفذت الكمية — غير متاح', 'Sold Out — Unavailable')}
                             </span>
-                          </span>
+                          ) : (
+                            <>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9C6F14]">
+                                <MessageSquarePlus className="h-3.5 w-3.5" />
+                                <span>{t('كمية وملاحظات', 'Qty & Notes')}</span>
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A] transition group-hover:bg-[#D4A43A] group-hover:text-[#0D0C0B]">
+                                <Plus className="h-3.5 w-3.5" />
+                                <span>
+                                  {qtyInCart > 0
+                                    ? t(`في السلة (${qtyInCart}) +`, `In Cart (${qtyInCart}) +`)
+                                    : t('أضف للسلة', 'Add to Cart')}
+                                </span>
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -229,7 +352,7 @@ export default function MenuPage({
 
       {/* Floating Cart Bar */}
       {cartCount > 0 && (
-        <div className="fixed inset-x-0 bottom-16 z-30 px-4 md:bottom-5">
+        <div className="fixed inset-x-0 bottom-16 z-30 px-4 lg:bottom-5">
           <div className="mx-auto max-w-2xl">
             <button
               type="button"
@@ -246,8 +369,8 @@ export default function MenuPage({
                   </p>
                   <p className="text-[11px] text-[#FAF6EE]/65">
                     {t(
-                      'إمكانية تعديل الملاحظات ومكافآت كارت الولاء',
-                      'Customize notes & automatic Loyalty Card rewards'
+                      'إمكانية إضافة كوبون خصم ومكافآت كارت الولاء',
+                      'Apply promo coupons & Loyalty Card rewards'
                     )}
                   </p>
                 </div>

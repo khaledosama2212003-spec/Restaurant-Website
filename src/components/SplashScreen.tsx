@@ -25,7 +25,7 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0D0C0B] text-[#FAF6EE] transition-opacity duration-400 ${
         fading ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
-      aria-label={t('شاشة تحميل مطعم جيت بوئتك', 'Get Boatk loading screen')}
+      aria-label={t('شاشة تحميل مطعم النمر', 'Al-Nimr Restaurant loading screen')}
     >
       <div className="relative flex flex-col items-center justify-center px-6">
         <div className="relative flex h-44 w-44 items-center justify-center sm:h-52 sm:w-52">

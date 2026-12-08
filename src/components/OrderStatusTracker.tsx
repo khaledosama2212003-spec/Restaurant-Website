@@ -12,10 +12,10 @@ const STAGES: {
   englishLabel: string;
   icon: typeof Clock;
 }[] = [
-  { key: 'new', label: 'قيد المراجعة', englishLabel: 'Received', icon: Clock },
-  { key: 'preparing', label: 'جاري التحضير', englishLabel: 'Preparing', icon: ChefHat },
-  { key: 'delivering', label: 'مع المندوب', englishLabel: 'With Courier', icon: Truck },
-  { key: 'delivered', label: 'تم التسليم', englishLabel: 'Delivered', icon: PackageCheck },
+  { key: 'new', label: 'تم الاستلام', englishLabel: 'Received', icon: Clock },
+  { key: 'preparing', label: 'قيد التجهيز', englishLabel: 'Preparing', icon: ChefHat },
+  { key: 'delivering', label: 'مع الدليفري', englishLabel: 'With Delivery', icon: Truck },
+  { key: 'delivered', label: 'تم التوصيل', englishLabel: 'Delivered', icon: PackageCheck },
 ];
 
 export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
@@ -49,7 +49,7 @@ export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
 
   return (
     <div className="rounded-xl border border-[#D4A43A]/25 bg-[#FAF6EE] p-4">
-      <div className="mb-3 flex items-center justify-between text-xs font-bold">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
         <span className="text-[#12100E]">
           {t('تتبع حالة الطلب لحظياً', 'Live Order Status Tracker')}
         </span>
@@ -77,7 +77,8 @@ export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
       <div className="grid grid-cols-4 gap-2">
         {STAGES.map((stage, idx) => {
           const Icon = stage.icon;
-          const isCompleted = idx < currentIndex || (idx === currentIndex && order.status === 'delivered');
+          const isCompleted =
+            idx < currentIndex || (idx === currentIndex && order.status === 'delivered');
           const isCurrent = idx === currentIndex && order.status !== 'delivered';
           const logEntry = order.statusHistory.find((h) => h.status === stage.key);
 
@@ -96,7 +97,11 @@ export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
                       : 'border-[#12100E]/15 bg-[#FFFDF9] text-[#12100E]/35'
                   }`}
                 >
-                  {isCompleted ? <CheckCircle2 className="h-5 w-5" /> : <Icon className="h-4.5 w-4.5" />}
+                  {isCompleted ? (
+                    <CheckCircle2 className="h-5 w-5" />
+                  ) : (
+                    <Icon className="h-4.5 w-4.5" />
+                  )}
                 </div>
               </div>
 
@@ -107,7 +112,7 @@ export default function OrderStatusTracker({ order }: OrderStatusTrackerProps) {
               >
                 {lang === 'en' ? stage.englishLabel : stage.label}
               </span>
-              <span className="mt-0.5 text-[10px] font-semibold text-[#12100E]/45">
+              <span className="font-mono-num mt-0.5 text-[10px] font-semibold text-[#12100E]/55">
                 {logEntry
                   ? new Date(logEntry.at).toLocaleTimeString(lang === 'en' ? 'en-US' : 'ar-EG', {
                       hour: '2-digit',

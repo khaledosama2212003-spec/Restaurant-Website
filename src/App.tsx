@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import AuthModal from './components/AuthModal';
+import FoodRatingModal from './components/FoodRatingModal';
 import ProductModal from './components/ProductModal';
 import PushPermissionBanner from './components/PushPermissionBanner';
 import SplashScreen from './components/SplashScreen';
 import TopHeader from './components/TopHeader';
 import { LanguageProvider } from './i18n/LanguageContext';
 import AccountPage from './pages/AccountPage';
+import AdminLoginPage from './pages/AdminLoginPage';
 import AdminPage from './pages/AdminPage';
 import BranchesPage from './pages/BranchesPage';
 import CartCheckoutPage from './pages/CartCheckoutPage';
@@ -14,54 +16,195 @@ import HomePage from './pages/HomePage';
 import MenuPage from './pages/MenuPage';
 import OrdersPage from './pages/OrdersPage';
 import QrPage from './pages/QrPage';
+import TableBookingPage from './pages/TableBookingPage';
 import { StoreProvider, useStore } from './store/useStore';
-import { AppPage, CategoryId, MenuItem } from './types';
+import { AppPage, CategoryId, MenuItem, Order } from './types';
+import { buildMenuTargetKey } from './utils/qrExport';
+
+function resolveInitialPage(): AppPage {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (path === '/admin-login') return 'admin-login';
+  if (path === '/cashier-login') return 'cashier-login';
+  if (path === '/menu') return 'menu';
+
+  const hash = window.location.hash.replace('#', '').split('?')[0];
+  if (
+    hash === 'menu' ||
+    hash === 'branches' ||
+    hash === 'reservations' ||
+    hash === 'cart' ||
+    hash === 'orders' ||
+    hash === 'account' ||
+    hash === 'cashier' ||
+    hash === 'admin' ||
+    hash === 'admin-login' ||
+    hash === 'cashier-login' ||
+    hash === 'qr'
+  ) {
+    return hash;
+  }
+  return 'home';
+}
+
+function getInitialCategoryFromUrl(): CategoryId | 'all' {
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashQuery = window.location.hash.includes('?')
+    ? new URLSearchParams(window.location.hash.split('?')[1])
+    : null;
+  return searchParams.get('category') || hashQuery?.get('category') || 'all';
+}
 
 function AppShell() {
-  const { addToCart } = useStore();
+  const {
+    addToCart,
+    branches,
+    categories,
+    myOrders,
+    submitOrderFoodRating,
+    setPreselectedBranchId,
+    recordQrScan,
+    recordMenuLinkOpen,
+  } = useStore();
   const [showSplash, setShowSplash] = useState(true);
-  const [activePage, setActivePage] = useState<AppPage>(() => {
-    const hash = window.location.hash.replace('#', '');
-    if (
-      hash === 'menu' ||
-      hash === 'branches' ||
-      hash === 'cart' ||
-      hash === 'orders' ||
-      hash === 'account' ||
-      hash === 'cashier' ||
-      hash === 'admin' ||
-      hash === 'qr'
-    ) {
-      return hash;
-    }
-    return 'home';
-  });
-  const [menuCategory, setMenuCategory] = useState<CategoryId | 'all'>('all');
+  const [activePage, setActivePage] = useState<AppPage>(resolveInitialPage);
+  const [menuCategory, setMenuCategory] = useState<CategoryId | 'all'>(getInitialCategoryFromUrl);
   const [selectedProduct, setSelectedProduct] = useState<MenuItem | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [ratingOrder, setRatingOrder] = useState<Order | null>(null);
+  const [dismissedRatingIds, setDismissedRatingIds] = useState<Record<string, boolean>>({});
+
+  const isSecretLoginRoute = activePage === 'admin-login' || activePage === 'cashier-login';
+
+  // Parse deep-linked /menu?branch=...&category=...&qr=... & track real scans/opens once on load
+  useEffect(() => {
+    const path = window.location.pathname.replace(/\/+$/, '');
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashQuery = window.location.hash.includes('?')
+      ? new URLSearchParams(window.location.hash.split('?')[1])
+      : null;
+
+    const branchParam = searchParams.get('branch') || hashQuery?.get('branch') || '';
+    const categoryParam = searchParams.get('category') || hashQuery?.get('category') || '';
+    const qrParam = searchParams.get('qr') || hashQuery?.get('qr') || '';
+
+    let resolvedBranchId = '';
+    if (branchParam) {
+      const normalized = branchParam.toLowerCase();
+      const matched = branches.find(
+        (b) =>
+          b.id.toLowerCase() === normalized ||
+          (b.nameEn && b.nameEn.toLowerCase().includes(normalized)) ||
+          b.name.includes(branchParam)
+      );
+      resolvedBranchId = matched ? matched.id : branchParam;
+      setPreselectedBranchId(resolvedBranchId);
+    }
+
+    if (categoryParam) {
+      const normalizedCat = categoryParam.toLowerCase();
+      const matchedCat = categories.find(
+        (c) =>
+          c.id.toLowerCase() === normalizedCat ||
+          c.nameEn.toLowerCase().includes(normalizedCat) ||
+          c.name.includes(categoryParam)
+      );
+      if (matchedCat) {
+        setMenuCategory(matchedCat.id);
+      } else {
+        setMenuCategory(categoryParam);
+      }
+    }
+
+    const sessionTrackedKey = `gb_tracked_${path}_${window.location.search}_${window.location.hash}`;
+    if (!sessionStorage.getItem(sessionTrackedKey)) {
+      if (qrParam) {
+        recordQrScan(qrParam);
+        sessionStorage.setItem(sessionTrackedKey, '1');
+      } else if (path === '/menu' || branchParam || categoryParam) {
+        const key = resolvedBranchId
+          ? buildMenuTargetKey('branch', resolvedBranchId)
+          : categoryParam
+          ? buildMenuTargetKey('category', categoryParam)
+          : 'all';
+        recordMenuLinkOpen(key);
+        sessionStorage.setItem(sessionTrackedKey, '1');
+      }
+    }
+    // Run only once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Dynamically inject noindex, nofollow on secret staff login pages
+  useEffect(() => {
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (isSecretLoginRoute) {
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'robots';
+        document.head.appendChild(meta);
+      }
+      meta.content = 'noindex, nofollow';
+    } else if (meta) {
+      meta.remove();
+    }
+  }, [isSecretLoginRoute]);
+
+  // Auto-open post-delivery food rating popup when an unrated delivered order exists
+  useEffect(() => {
+    const candidate = myOrders.find(
+      (o) => o.status === 'delivered' && !o.isRated && !dismissedRatingIds[o.id]
+    );
+    if (
+      candidate &&
+      !ratingOrder &&
+      activePage !== 'admin' &&
+      activePage !== 'cashier' &&
+      !isSecretLoginRoute
+    ) {
+      setRatingOrder(candidate);
+    }
+  }, [myOrders, dismissedRatingIds, ratingOrder, activePage, isSecretLoginRoute]);
 
   const navigate = (page: AppPage, categoryFilter?: CategoryId | 'all') => {
     if (categoryFilter) {
       setMenuCategory(categoryFilter);
     }
     setActivePage(page);
+    const path = window.location.pathname.replace(/\/+$/, '');
+    if (
+      (path === '/admin-login' || path === '/cashier-login' || path === '/menu') &&
+      page !== path.slice(1)
+    ) {
+      window.history.replaceState({}, '', '/');
+    }
     window.location.hash = page === 'home' ? '' : page;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <div className="min-h-screen bg-[#FAF6EE] text-[#12100E]">
-      {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
+      {showSplash && !isSecretLoginRoute && (
+        <SplashScreen onComplete={() => setShowSplash(false)} />
+      )}
 
-      <TopHeader
-        activePage={activePage}
-        onNavigate={(p) => navigate(p)}
-        onOpenAuth={() => setAuthModalOpen(true)}
-      />
+      {!isSecretLoginRoute && (
+        <>
+          <TopHeader
+            activePage={activePage}
+            onNavigate={(p) => navigate(p)}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+          <PushPermissionBanner />
+        </>
+      )}
 
-      <PushPermissionBanner />
-
-      <main className="mx-auto max-w-6xl px-4 pt-6 pb-24 sm:px-6 md:pb-12">
+      <main
+        className={
+          isSecretLoginRoute
+            ? 'mx-auto max-w-md px-4 py-10'
+            : 'mx-auto max-w-6xl px-4 pt-6 pb-24 sm:px-6 md:pb-12'
+        }
+      >
         {activePage === 'home' && (
           <HomePage
             onNavigate={navigate}
@@ -76,6 +219,7 @@ function AppShell() {
             onNavigate={(p) => navigate(p)}
           />
         )}
+        {activePage === 'reservations' && <TableBookingPage />}
         {activePage === 'branches' && <BranchesPage onNavigate={(p) => navigate(p)} />}
         {activePage === 'cart' && (
           <CartCheckoutPage
@@ -87,6 +231,7 @@ function AppShell() {
           <OrdersPage
             onNavigate={(p) => navigate(p)}
             onOpenAuth={() => setAuthModalOpen(true)}
+            onRateOrder={(ord) => setRatingOrder(ord)}
           />
         )}
         {activePage === 'account' && (
@@ -95,8 +240,24 @@ function AppShell() {
             onOpenAuth={() => setAuthModalOpen(true)}
           />
         )}
-        {activePage === 'cashier' && <CashierPage onOpenAuth={() => setAuthModalOpen(true)} />}
-        {activePage === 'admin' && <AdminPage onOpenAuth={() => setAuthModalOpen(true)} />}
+        {activePage === 'cashier' && (
+          <CashierPage
+            onOpenAuth={() => navigate('cashier-login')}
+            onNavigate={(p) => navigate(p)}
+          />
+        )}
+        {activePage === 'admin' && (
+          <AdminPage
+            onOpenAuth={() => navigate('admin-login')}
+            onNavigate={(p) => navigate(p)}
+          />
+        )}
+        {(activePage === 'admin-login' || activePage === 'cashier-login') && (
+          <AdminLoginPage
+            portalType={activePage === 'cashier-login' ? 'cashier' : 'admin'}
+            onNavigate={(p) => navigate(p)}
+          />
+        )}
         {activePage === 'qr' && <QrPage />}
       </main>
 
@@ -106,7 +267,22 @@ function AppShell() {
         onAddToCart={(product, qty, note) => addToCart(product, qty, note)}
       />
 
-      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onNavigate={(p) => navigate(p)}
+      />
+
+      <FoodRatingModal
+        order={ratingOrder}
+        onClose={() => {
+          if (ratingOrder) {
+            setDismissedRatingIds((prev) => ({ ...prev, [ratingOrder.id]: true }));
+          }
+          setRatingOrder(null);
+        }}
+        onSubmit={submitOrderFoodRating}
+      />
     </div>
   );
 }

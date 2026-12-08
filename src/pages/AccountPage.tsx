@@ -1,5 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Check, Gift, LogOut, Save, Sparkles, User } from 'lucide-react';
+import {
+  Award,
+  CalendarClock,
+  Check,
+  Edit3,
+  Gift,
+  LogIn,
+  LogOut,
+  MapPin,
+  Save,
+  Sparkles,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
+import DeliveryMap from '../components/DeliveryMap';
+import OrderStatusTracker from '../components/OrderStatusTracker';
 import { useLanguage } from '../i18n/LanguageContext';
 import { describeLoyaltyReward } from '../services/paymentController';
 import { useStore } from '../store/useStore';
@@ -13,8 +28,15 @@ interface AccountPageProps {
 export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps) {
   const {
     currentUser,
+    savedCustomerProfile,
+    saveCustomerPref,
+    setSaveCustomerPref,
+    saveCustomerProfileData,
+    clearSavedCustomerProfile,
     branches,
     menuItems,
+    myOrders,
+    myReservations,
     loyaltySettings,
     getLoyaltyCardForPhone,
     updateMyProfile,
@@ -25,100 +47,160 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [additionalPhone, setAdditionalPhone] = useState('');
+  const [landline, setLandline] = useState('');
   const [savedAddress, setSavedAddress] = useState('');
-  const [preferredBranchId, setPreferredBranchId] = useState('downtown');
+  const [preferredBranchId, setPreferredBranchId] = useState(branches[0]?.id || 'downtown');
+  const [lat, setLat] = useState<number | undefined>(undefined);
+  const [lng, setLng] = useState<number | undefined>(undefined);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [savedMsg, setSavedMsg] = useState(false);
+  const [clearedMsg, setClearedMsg] = useState(false);
 
   useEffect(() => {
-    if (currentUser) {
-      setName(currentUser.name);
-      setPhone(currentUser.phone);
-      setAdditionalPhone(currentUser.additionalPhone);
-      setSavedAddress(currentUser.savedAddress);
-      setPreferredBranchId(currentUser.preferredBranchId || branches[0]?.id || 'downtown');
-    }
-  }, [currentUser, branches]);
-
-  if (!currentUser) {
-    return (
-      <div className="mx-auto max-w-lg py-12 text-center">
-        <div className="rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-8">
-          <User className="mx-auto h-10 w-10 text-[#9C6F14]" />
-          <h1 className="mt-3 text-xl font-black text-[#12100E]">
-            {t('حسابي وكارت الولاء', 'My Account & Loyalty Card')}
-          </h1>
-          <p className="mt-1.5 text-sm text-[#12100E]/65">
-            {t(
-              'سجّل دخولك لحفظ عنوان التوصيل وأرقامك ومتابعة أختام كارت الولاء الخاصة بك.',
-              'Sign in to save your delivery details and track your Loyalty Card stamps.'
-            )}
-          </p>
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="mt-5 rounded-xl bg-[#0D0C0B] px-6 py-3 text-sm font-extrabold text-[#D4A43A]"
-          >
-            {t('تسجيل الدخول', 'Sign In')}
-          </button>
-        </div>
-      </div>
-    );
-  }
+    const srcName = savedCustomerProfile?.name || currentUser?.name || '';
+    const srcPhone = savedCustomerProfile?.phone || currentUser?.phone || '';
+    const srcAdditional = savedCustomerProfile?.additionalPhone || currentUser?.additionalPhone || '';
+    const srcLandline = savedCustomerProfile?.landline || currentUser?.landline || '';
+    const srcAddress = savedCustomerProfile?.writtenAddress || currentUser?.savedAddress || '';
+    const srcBranch =
+      savedCustomerProfile?.preferredBranchId ||
+      currentUser?.preferredBranchId ||
+      branches[0]?.id ||
+      'downtown';
+    setName(srcName);
+    setPhone(srcPhone);
+    setAdditionalPhone(srcAdditional);
+    setLandline(srcLandline);
+    setSavedAddress(srcAddress);
+    setPreferredBranchId(srcBranch);
+    setLat(savedCustomerProfile?.lat);
+    setLng(savedCustomerProfile?.lng);
+  }, [currentUser, savedCustomerProfile, branches]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    updateMyProfile({
-      name,
-      phone,
-      additionalPhone,
-      savedAddress,
-      preferredBranchId,
-    });
+    if (currentUser) {
+      updateMyProfile({
+        name,
+        phone,
+        additionalPhone,
+        landline: landline.trim() || undefined,
+        savedAddress,
+        preferredBranchId,
+        lat,
+        lng,
+      });
+    } else {
+      saveCustomerProfileData({
+        name: name.trim(),
+        phone: phone.trim(),
+        additionalPhone: additionalPhone.trim() || undefined,
+        landline: landline.trim() || undefined,
+        writtenAddress: savedAddress.trim(),
+        lat,
+        lng,
+        preferredBranchId,
+      });
+    }
     setSavedMsg(true);
-    window.setTimeout(() => setSavedMsg(false), 2200);
+    setIsEditingProfile(false);
+    window.setTimeout(() => setSavedMsg(false), 2400);
   };
 
-  const roleLabels = {
-    customer: t('عميل', 'Customer'),
-    cashier: t('كاشير', 'Cashier'),
-    admin: t('إدارة المطعم', 'Admin'),
+  const handleClearMyData = () => {
+    clearSavedCustomerProfile();
+    setName('');
+    setPhone('');
+    setAdditionalPhone('');
+    setLandline('');
+    setSavedAddress('');
+    setLat(undefined);
+    setLng(undefined);
+    setIsEditingProfile(false);
+    setClearedMsg(true);
+    window.setTimeout(() => setClearedMsg(false), 2600);
   };
 
-  const activePhone = phone.trim() || currentUser.phone;
+  const activePhone = phone.trim() || savedCustomerProfile?.phone || currentUser?.phone || '';
   const card = getLoyaltyCardForPhone(activePhone);
   const totalNeeded = Math.max(1, loyaltySettings.orders_needed || 5);
   const stamps = Math.min(totalNeeded, card.stamps_count);
   const remaining = Math.max(0, totalNeeded - stamps);
   const rewardDesc = describeLoyaltyReward(loyaltySettings, menuItems);
 
+  const latestActiveOrder =
+    myOrders.find((o) => o.status !== 'delivered' && o.status !== 'cancelled') || myOrders[0];
+
+  const welcomeName = savedCustomerProfile?.name || currentUser?.name;
+
   return (
     <div className="space-y-6 pb-12">
+      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-bold text-[#9C6F14]">
-            {currentUser.email} · {roleLabels[currentUser.role]}
+            {currentUser
+              ? `${currentUser.email}`
+              : t('ملف العميل المحلي — بدون تسجيل إجباري', 'Customer Profile — Works Without Login')}
           </p>
           <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">
             {t('حسابي وكارت الولاء', 'My Account & Loyalty Card')}
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            signOut();
-            onNavigate('home');
-          }}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FFFDF9] px-4 py-2 text-xs font-extrabold text-[#12100E] hover:border-[#9E1C22] hover:text-[#9E1C22]"
-        >
-          <LogOut className="h-4 w-4" />
-          <span>{t('تسجيل الخروج', 'Sign Out')}</span>
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {currentUser ? (
+            <button
+              type="button"
+              onClick={() => {
+                signOut();
+                onNavigate('home');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FFFDF9] px-4 py-2 text-xs font-extrabold text-[#12100E] hover:border-[#9E1C22] hover:text-[#9E1C22]"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>{t('تسجيل الخروج', 'Sign Out')}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-4 py-2.5 text-xs font-extrabold text-[#D4A43A]"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>{t('ربط بجوجل / تسجيل الدخول', 'Login with Google / Email')}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Loyalty Card Section (Replaces old Loyalty Points completely) */}
+      {/* Welcome Back Banner when saved */}
+      {welcomeName && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1B6B3A]/30 bg-[#1B6B3A]/10 px-4 py-3 text-xs">
+          <div className="flex items-center gap-2 font-extrabold text-[#1B6B3A]">
+            <UserCheck className="h-4.5 w-4.5 shrink-0" />
+            <span>
+              {t(
+                `أهلا بيك تاني يا ${welcomeName}، بياناتك محفوظة`,
+                `Welcome back ${welcomeName}, your details are saved`
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsEditingProfile((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-1.5 text-xs font-extrabold text-[#D4A43A]"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            <span>{t('تعديل بياناتي', 'Edit My Details')}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Loyalty Card Section */}
       <section className="rounded-3xl bg-[#0D0C0B] p-6 text-[#FAF6EE]">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
-          <div className="space-y-3 flex-1">
+          <div className="flex-1 space-y-3">
             <div className="flex items-center gap-2 text-[#D4A43A]">
               <Award className="h-5 w-5" />
               <span className="text-xs font-extrabold">
@@ -185,11 +267,6 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
                         ? 'border-[#D4A43A] bg-[#D4A43A] text-[#0D0C0B] shadow-lg'
                         : 'border-dashed border-[#FAF6EE]/30 bg-[#171513] text-[#FAF6EE]/35'
                     }`}
-                    aria-label={
-                      filled
-                        ? t(`ختم ${idx + 1} مكتمل`, `Stamp ${idx + 1} completed`)
-                        : t(`ختم ${idx + 1} متبقي`, `Stamp ${idx + 1} remaining`)
-                    }
                   >
                     {filled ? (
                       <Check className="h-5 w-5 stroke-[3]" />
@@ -206,18 +283,10 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
                     ? 'animate-gold-pulse border-[#D4A43A] bg-[#FAF6EE] text-[#0D0C0B]'
                     : 'border-[#D4A43A]/45 bg-[#171513] text-[#D4A43A]'
                 }`}
-                title={t('هدية الاوردر الجاي', 'Reward Order')}
               >
                 <Gift className="h-5 w-5" />
               </div>
             </div>
-
-            <p className="text-[11px] text-[#FAF6EE]/60">
-              {t(
-                'يُضاف ختم تلقائياً على كارتك المرتبط برقم تليفونك عند تأكيد استلام كل طلب (لا تُحسب الطلبات الملغاة).',
-                'A stamp is added automatically to your phone number whenever an order is marked Delivered (cancelled orders do not count).'
-              )}
-            </p>
           </div>
 
           <button
@@ -232,103 +301,304 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
         </div>
       </section>
 
-      {/* Saved Profile Form */}
-      <form
-        onSubmit={handleSave}
-        className="space-y-4 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-6"
-      >
-        <h2 className="text-base font-black text-[#12100E]">
-          {t('البيانات المحفوظة للطلبات السريعة', 'Saved Details for Fast Checkout')}
-        </h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-              {t('الاسم', 'Full Name')}
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="gb-input"
-              required
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-              {t('رقم الموبايل الأساسي (مربوط بكارت الولاء)', 'Primary Mobile (Linked to Loyalty Card)')}
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="01XXXXXXXXX"
-              className="gb-input text-left font-mono-num"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-              {t('رقم موبايل إضافي (اختياري)', 'Secondary Mobile (Optional)')}
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={additionalPhone}
-              onChange={(e) => setAdditionalPhone(e.target.value)}
-              placeholder="01XXXXXXXXX"
-              className="gb-input text-left font-mono-num"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-              {t('الفرع المفضل', 'Preferred Branch')}
-            </label>
-            <select
-              value={preferredBranchId}
-              onChange={(e) => setPreferredBranchId(e.target.value)}
-              className="gb-input"
+      {/* Latest Order Live Status Tracker */}
+      {latestActiveOrder && (
+        <section className="space-y-3 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-black text-[#12100E]">
+              {t(`تتبع آخر طلب (${latestActiveOrder.code})`, `Latest Order (${latestActiveOrder.code})`)}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('orders')}
+              className="text-xs font-extrabold text-[#9C6F14] hover:underline"
             >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {lang === 'en' ? b.nameEn || b.name : b.name}
-                </option>
-              ))}
-            </select>
+              {t('عرض كل الطلبات', 'View All Orders')}
+            </button>
+          </div>
+          <OrderStatusTracker order={latestActiveOrder} />
+        </section>
+      )}
+
+      {/* Saved Profile Card & Edit Form + Map + Delete Data */}
+      <section className="space-y-4 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-black text-[#12100E]">
+              {t('البيانات المحفوظة للطلبات السريعة', 'Saved Details for Fast Checkout')}
+            </h2>
+            <p className="mt-0.5 text-xs text-[#12100E]/60">
+              {t(
+                'تُحفظ تلقائياً من أول طلب على جهازك، وتُدمج مع حساب جوجل عند تسجيل الدخول.',
+                'Saved automatically from your first order and merged if you sign in with Google.'
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsEditingProfile((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-4 py-2 text-xs font-extrabold text-[#D4A43A]"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>{t('تعديل بياناتي', 'Edit My Details')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClearMyData}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#9E1C22]/30 bg-[#9E1C22]/10 px-4 py-2 text-xs font-extrabold text-[#9E1C22] hover:bg-[#9E1C22]/20"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t('مسح بياناتي', 'Delete My Data')}</span>
+            </button>
           </div>
         </div>
 
-        <div>
-          <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-            {t('العنوان التفصيلي المحفوظ', 'Saved Delivery Address')}
-          </label>
-          <textarea
-            rows={2}
-            value={savedAddress}
-            onChange={(e) => setSavedAddress(e.target.value)}
-            placeholder={t(
-              'الشارع، رقم العمارة، الدور، الشقة، علامة مميزة...',
-              'Street, building number, floor, apartment, landmark...'
-            )}
-            className="gb-input resize-none"
+        {/* Save Preference Toggle */}
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#D4A43A]/35 bg-[#FAF6EE] px-4 py-3 text-xs">
+          <span className="font-extrabold text-[#12100E]">
+            {t('احفظ بياناتي للمرة الجاية', 'Save my details for next time')}
+          </span>
+          <input
+            type="checkbox"
+            checked={saveCustomerPref}
+            onChange={(e) => setSaveCustomerPref(e.target.checked)}
+            className="h-4 w-4 accent-[#0D0C0B]"
           />
+        </label>
+
+        {clearedMsg && (
+          <p className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/10 px-4 py-2.5 text-xs font-extrabold text-[#9E1C22]">
+            {t('تم مسح جميع بياناتك المحفوظة بنجاح.', 'All saved customer details cleared.')}
+          </p>
+        )}
+
+        {savedMsg && (
+          <p className="inline-flex items-center gap-1.5 rounded-xl border border-[#1B6B3A]/30 bg-[#1B6B3A]/10 px-4 py-2.5 text-xs font-extrabold text-[#1B6B3A]">
+            <Check className="h-4 w-4" />
+            <span>{t('تم حفظ وتحديث بياناتك في كل الموقع بنجاح', 'Details updated everywhere!')}</span>
+          </p>
+        )}
+
+        {/* Quick Summary when not editing */}
+        {!isEditingProfile && (name || phone || savedAddress) ? (
+          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 text-xs sm:grid-cols-2">
+            <div>
+              <span className="text-[#12100E]/55">{t('الاسم:', 'Name:')}</span>{' '}
+              <strong className="text-[#12100E]">{name || '—'}</strong>
+            </div>
+            <div>
+              <span className="text-[#12100E]/55">{t('الموبايل:', 'Phone:')}</span>{' '}
+              <strong dir="ltr" className="font-mono-num text-[#12100E]">
+                {phone || '—'}
+              </strong>
+            </div>
+            {landline && (
+              <div>
+                <span className="text-[#12100E]/55">{t('الأرضي:', 'Landline:')}</span>{' '}
+                <strong dir="ltr" className="font-mono-num text-[#12100E]">
+                  {landline}
+                </strong>
+              </div>
+            )}
+            <div className="sm:col-span-2">
+              <span className="text-[#12100E]/55">{t('العنوان:', 'Address:')}</span>{' '}
+              <strong className="text-[#12100E]">{savedAddress || '—'}</strong>
+            </div>
+            {typeof lat === 'number' && typeof lng === 'number' && (
+              <div className="sm:col-span-2 flex items-center gap-1.5 font-bold text-[#1B6B3A]">
+                <MapPin className="h-3.5 w-3.5" />
+                <span>
+                  {t('تم حفظ موقعك على الخريطة', 'Map pin saved')} ({lat.toFixed(4)}, {lng.toFixed(4)})
+                </span>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* Full Edit Form (visible when toggled or no profile yet) */}
+        {(isEditingProfile || (!name && !phone)) && (
+          <form onSubmit={handleSave} className="space-y-4 border-t border-[#12100E]/10 pt-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('الاسم', 'Full Name')}
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="gb-input"
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم الموبايل الأساسي (مربوط بكارت الولاء)', 'Primary Mobile (Linked to Loyalty Card)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم موبايل إضافي (اختياري)', 'Secondary Mobile (Optional)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={additionalPhone}
+                  onChange={(e) => setAdditionalPhone(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم أرضي (اختياري)', 'Landline Number (Optional)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={landline}
+                  onChange={(e) => setLandline(e.target.value)}
+                  placeholder="02XXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('الفرع المفضل', 'Preferred Branch')}
+                </label>
+                <select
+                  value={preferredBranchId}
+                  onChange={(e) => setPreferredBranchId(e.target.value)}
+                  className="gb-input"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {lang === 'en' ? b.nameEn || b.name : b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                {t('العنوان التفصيلي المحفوظ', 'Saved Delivery Address')}
+              </label>
+              <textarea
+                rows={2}
+                value={savedAddress}
+                onChange={(e) => setSavedAddress(e.target.value)}
+                placeholder={t(
+                  'الشارع، رقم العمارة، الدور، الشقة، علامة مميزة...',
+                  'Street, building number, floor, apartment, landmark...'
+                )}
+                className="gb-input resize-none"
+              />
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-xs font-bold text-[#12100E]/80">
+                {t('تعديل موقعك على الخريطة', 'Update Saved Map Location')}
+              </p>
+              <DeliveryMap
+                lat={lat}
+                lng={lng}
+                onChangeLocation={(la, ln) => {
+                  setLat(la);
+                  setLng(ln);
+                }}
+                onClearLocation={() => {
+                  setLat(undefined);
+                  setLng(undefined);
+                }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-5 py-3 text-xs font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
+            >
+              <Save className="h-4 w-4" />
+              <span>{t('حفظ البيانات', 'Save Details')}</span>
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* My Table Reservations */}
+      <section className="space-y-3 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <CalendarClock className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('حجوزات الطاولات الخاصة بي', 'My Table Reservations')}</span>
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('reservations')}
+            className="rounded-lg bg-[#0D0C0B] px-3 py-1.5 text-xs font-extrabold text-[#D4A43A]"
+          >
+            {t('احجز طاولة جديدة', 'Book a Table')}
+          </button>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-5 py-3 text-xs font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
-          >
-            <Save className="h-4 w-4" />
-            <span>{t('حفظ البيانات', 'Save Details')}</span>
-          </button>
-          {savedMsg && (
-            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#1B6B3A]">
-              <Check className="h-4 w-4" />
-              <span>{t('تم الحفظ بنجاح', 'Saved Successfully')}</span>
-            </span>
-          )}
-        </div>
-      </form>
+        {myReservations.length === 0 ? (
+          <p className="text-xs text-[#12100E]/60">
+            {t('لا توجد حجوزات طاولات حالية.', 'No table reservations yet.')}
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {myReservations.map((res) => (
+              <div
+                key={res.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-3.5 text-xs"
+              >
+                <div>
+                  <p className="font-black text-[#12100E]">
+                    {res.status === 'confirmed'
+                      ? t(
+                          `حجزك اتأكد - طاولة رقم ${res.tableNumber}`,
+                          `Confirmed — Table #${res.tableNumber}`
+                        )
+                      : res.status === 'awaiting_deposit'
+                      ? t(
+                          `بانتظار تأكيد العربون - طاولة رقم ${res.tableNumber}`,
+                          `Awaiting Deposit — Table #${res.tableNumber}`
+                        )
+                      : t(`حجز ملغي - طاولة رقم ${res.tableNumber}`, `Cancelled — Table #${res.tableNumber}`)}
+                  </p>
+                  <p className="mt-0.5 text-[#12100E]/65">
+                    {res.branchName} · <span className="font-mono-num">{res.date} {res.time}</span> ·{' '}
+                    {res.partySize} {t('أفراد', 'guests')}
+                  </p>
+                </div>
+                <span
+                  className={`font-mono-num rounded-lg px-2.5 py-1 text-[11px] font-black ${
+                    res.status === 'confirmed'
+                      ? 'bg-[#1B6B3A] text-white'
+                      : res.status === 'awaiting_deposit'
+                      ? 'bg-[#D4A43A] text-[#0D0C0B]'
+                      : 'bg-[#9E1C22]/15 text-[#9E1C22]'
+                  }`}
+                >
+                  {res.code}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

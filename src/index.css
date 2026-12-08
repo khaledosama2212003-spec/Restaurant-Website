@@ -2,13 +2,19 @@
 
 @layer base {
   :root {
-    --surface-black: #0d0c0b;
-    --surface-charcoal: #171513;
-    --surface-offwhite: #faf6ee;
-    --surface-card: #fffdf9;
-    --accent-gold: #d4a43a;
-    --accent-gold-dark: #9c6f14;
-    --ink-primary: #12100e;
+    --primary: #0d0c0b;
+    --primary-ink: #ffffff;
+    --secondary: #d4a43a;
+    --secondary-ink: #0d0c0b;
+    --background: #faf6ee;
+    --text: #12100e;
+    --primary-on-bg: #0d0c0b;
+    --secondary-on-bg: #9c6f14;
+    --gb-primary: var(--primary);
+    --gb-primary-ink: var(--primary-ink);
+    --gb-secondary: var(--primary);
+    --gb-secondary-ink: var(--primary-ink);
+    --gb-font: 'Cairo', system-ui, -apple-system, sans-serif;
   }
 
   html,
@@ -17,21 +23,41 @@
     min-height: 100%;
   }
 
+  html {
+    background-color: var(--background);
+    color: var(--text);
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
   body {
-    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
-    background-color: #faf6ee;
-    color: #12100e;
+    font-family: var(--gb-font);
+    background-color: var(--background);
+    color: var(--text);
     -webkit-tap-highlight-color: transparent;
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-property: background-color, border-color, color;
+    transition-duration: 180ms;
+    transition-timing-function: ease;
   }
 }
 
 .font-display {
-  font-family: 'Lalezar', 'Cairo', system-ui, sans-serif;
+  font-family: var(--gb-font);
+  font-weight: 900;
   letter-spacing: 0;
 }
 
 .font-mono-num {
-  font-family: 'IBM Plex Mono', 'Cairo', monospace;
+  font-family: 'IBM Plex Mono', var(--gb-font), monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -47,12 +73,173 @@
   scrollbar-width: none;
 }
 
-/* Damascene subtle gold ambient radial texture */
-.bg-damascene-dark {
-  background-color: #0d0c0b;
-  background-image:
-    radial-gradient(circle at 20% 20%, rgba(212, 164, 58, 0.14), transparent 45%),
-    radial-gradient(circle at 85% 80%, rgba(212, 164, 58, 0.08), transparent 45%);
+/* Global Theme CSS Variable Mappings (--primary, --secondary, --background, --text) */
+html:not(.dark) .bg-\[\#FAF6EE\] {
+  background-color: var(--background) !important;
+}
+
+html:not(.dark) .bg-\[\#FAF6EE\]\/95 {
+  background-color: color-mix(in srgb, var(--background) 95%, transparent) !important;
+}
+
+html:not(.dark) .bg-\[\#FFFDF9\] {
+  background-color: color-mix(in srgb, var(--background) 38%, #ffffff) !important;
+}
+
+html:not(.dark) .bg-\[\#FFFDF9\]\/95 {
+  background-color: color-mix(in srgb, var(--background) 38%, rgba(255, 255, 255, 0.95)) !important;
+}
+
+html:not(.dark) .text-\[\#12100E\] {
+  color: var(--text) !important;
+}
+
+html:not(.dark) .text-\[\#12100E\]\/80,
+html:not(.dark) .text-\[\#12100E\]\/75 {
+  color: color-mix(in srgb, var(--text) 82%, transparent) !important;
+}
+
+html:not(.dark) .text-\[\#12100E\]\/70,
+html:not(.dark) .text-\[\#12100E\]\/65,
+html:not(.dark) .text-\[\#12100E\]\/60 {
+  color: color-mix(in srgb, var(--text) 68%, transparent) !important;
+}
+
+html:not(.dark) .text-\[\#12100E\]\/55,
+html:not(.dark) .text-\[\#12100E\]\/50,
+html:not(.dark) .text-\[\#12100E\]\/45 {
+  color: color-mix(in srgb, var(--text) 55%, transparent) !important;
+}
+
+html:not(.dark) .border-\[\#12100E\]\/10,
+html:not(.dark) .border-\[\#12100E\]\/12,
+html:not(.dark) .border-\[\#12100E\]\/15,
+html:not(.dark) .border-\[\#12100E\]\/8 {
+  border-color: color-mix(in srgb, var(--text) 14%, transparent) !important;
+}
+
+/* Primary surface & CTA buttons, header, footer, hero, category tabs */
+.bg-\[\#0D0C0B\]:not(.no-theme-override),
+.bg-\[\#0D0C0B\]\/95:not(.no-theme-override),
+.bg-\[\#0D0C0B\]\/90:not(.no-theme-override) {
+  background-color: var(--primary) !important;
+  color: var(--primary-ink) !important;
+}
+
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#D4A43A\]:not(.no-theme-override),
+.bg-\[\#0D0C0B\]\/95:not(.no-theme-override) .text-\[\#D4A43A\]:not(.no-theme-override) {
+  color: var(--secondary) !important;
+}
+
+.bg-\[\#0D0C0B\]:not(.no-theme-override).text-\[\#D4A43A\],
+.bg-\[\#0D0C0B\]\/95:not(.no-theme-override).text-\[\#D4A43A\] {
+  color: var(--primary-ink) !important;
+}
+
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#FAF6EE\],
+.bg-\[\#0D0C0B\]\/95:not(.no-theme-override) .text-\[\#FAF6EE\] {
+  color: var(--primary-ink) !important;
+}
+
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#FAF6EE\]\/80,
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#FAF6EE\]\/75,
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#FAF6EE\]\/70,
+.bg-\[\#0D0C0B\]\/95:not(.no-theme-override) .text-\[\#FAF6EE\]\/80,
+.bg-\[\#0D0C0B\]\/95:not(.no-theme-override) .text-\[\#FAF6EE\]\/70 {
+  color: color-mix(in srgb, var(--primary-ink) 80%, transparent) !important;
+}
+
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#FAF6EE\]\/65,
+.bg-\[\#0D0C0B\]:not(.no-theme-override) .text-\[\#FAF6EE\]\/60 {
+  color: color-mix(in srgb, var(--primary-ink) 68%, transparent) !important;
+}
+
+/* Secondary highlight badges, top ribbon, prices, accents */
+.bg-\[\#D4A43A\]:not(.no-theme-override),
+.hover\:bg-\[\#D4A43A\]:hover:not(.no-theme-override) {
+  background-color: var(--secondary) !important;
+  color: var(--secondary-ink) !important;
+}
+
+.bg-\[\#DC2626\] {
+  background-color: var(--secondary) !important;
+  color: var(--secondary-ink) !important;
+}
+
+.text-\[\#DC2626\] {
+  color: var(--secondary-on-bg) !important;
+}
+
+.text-\[\#9C6F14\] {
+  color: var(--primary-on-bg) !important;
+}
+
+.border-\[\#D4A43A\] {
+  border-color: var(--secondary) !important;
+}
+
+/* Dark Mode Global Surface & Typography Overrides (Applies cleanly across all pages) */
+html.dark .bg-\[\#FAF6EE\] {
+  background-color: #121212 !important;
+}
+
+html.dark .bg-\[\#FAF6EE\]\/60 {
+  background-color: rgba(24, 24, 24, 0.72) !important;
+}
+
+html.dark .bg-\[\#FAF6EE\]\/75 {
+  background-color: rgba(34, 34, 34, 0.85) !important;
+}
+
+html.dark .bg-\[\#FFFDF9\] {
+  background-color: #1e1e1e !important;
+}
+
+html.dark .bg-\[\#FFFDF9\]\/95 {
+  background-color: rgba(30, 30, 30, 0.95) !important;
+}
+
+html.dark .bg-white:not(.keep-white) {
+  background-color: #242424 !important;
+  color: #f5f5f5 !important;
+}
+
+html.dark .text-\[\#12100E\] {
+  color: #f5f5f5 !important;
+}
+
+html.dark .text-\[\#12100E\]\/80,
+html.dark .text-\[\#12100E\]\/75 {
+  color: rgba(245, 245, 245, 0.82) !important;
+}
+
+html.dark .text-\[\#12100E\]\/70,
+html.dark .text-\[\#12100E\]\/65,
+html.dark .text-\[\#12100E\]\/60 {
+  color: rgba(245, 245, 245, 0.68) !important;
+}
+
+html.dark .text-\[\#12100E\]\/55,
+html.dark .text-\[\#12100E\]\/50,
+html.dark .text-\[\#12100E\]\/45 {
+  color: rgba(245, 245, 245, 0.55) !important;
+}
+
+html.dark .text-\[\#9C6F14\] {
+  color: var(--secondary) !important;
+}
+
+html.dark .border-\[\#12100E\]\/10,
+html.dark .border-\[\#12100E\]\/12,
+html.dark .border-\[\#12100E\]\/15,
+html.dark .border-\[\#12100E\]\/8 {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Keep printable white surfaces strictly white & black even in dark mode */
+html.dark .keep-white {
+  background-color: #ffffff !important;
+  color: #12100e !important;
 }
 
 /* Form field consistency */
@@ -60,30 +247,45 @@
   width: 100%;
   min-height: 44px;
   border-radius: 0.75rem;
-  background-color: #faf6ee;
-  border: 1px solid rgba(18, 16, 14, 0.14);
+  background-color: var(--background);
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
   padding: 0.625rem 0.875rem;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #12100e;
+  color: var(--text);
   outline: none;
+  font-family: var(--gb-font);
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
 .gb-input::placeholder {
-  color: rgba(18, 16, 14, 0.42);
+  color: color-mix(in srgb, var(--text) 45%, transparent);
   font-weight: 500;
 }
 
 .gb-input:focus {
-  border-color: #b58420;
-  background-color: #fffdf9;
-  box-shadow: 0 0 0 3px rgba(212, 164, 58, 0.18);
+  border-color: var(--primary);
+  background-color: color-mix(in srgb, var(--background) 35%, #ffffff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+html.dark .gb-input {
+  background-color: #262626 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #f5f5f5 !important;
+}
+
+html.dark .gb-input::placeholder {
+  color: rgba(245, 245, 245, 0.45);
+}
+
+html.dark .gb-input:focus {
+  background-color: #2d2d2d !important;
 }
 
 /* Leaflet map RTL fixes */
 .leaflet-container {
-  font-family: 'Cairo', system-ui, sans-serif;
+  font-family: var(--gb-font);
   z-index: 1;
 }
 
@@ -138,8 +340,56 @@
   }
 }
 
+/* 80mm thermal receipt & A4 QR print styles */
+.print-only-receipt,
+.print-only-qr-sheet {
+  display: none;
+}
+
+@page thermalpage {
+  size: 80mm auto;
+  margin: 2mm;
+}
+
+@page qrpage {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
 @media print {
+  html,
+  body,
+  html.dark,
+  html.dark body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
   .no-print {
     display: none !important;
+  }
+  body:not(.printing-qr-sheet) .print-only-receipt {
+    page: thermalpage;
+    display: block !important;
+    width: 74mm !important;
+    margin: 0 auto !important;
+    font-family: 'Cairo', monospace, sans-serif !important;
+    font-size: 11px !important;
+    color: #000000 !important;
+  }
+  body.printing-qr-sheet .print-only-receipt {
+    display: none !important;
+  }
+  body.printing-qr-sheet .print-only-qr-sheet {
+    page: qrpage;
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100% !important;
+    min-height: 92vh !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 16mm !important;
+    text-align: center !important;
   }
 }

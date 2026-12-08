@@ -44,7 +44,7 @@ export default function PushPermissionBanner() {
       const perm = await Notification.requestPermission();
       if (perm === 'granted' && 'serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.ready;
-        await reg.showNotification(t('مطعم جيت بوئتك', 'Get Boatk Restaurant'), {
+        await reg.showNotification(t('مطعم النمر', 'Al-Nimr Restaurant'), {
           body: t(
             'تم تفعيل الإشعارات بنجاح! هتصلك أحدث العروض وحالة طلباتك لحظياً.',
             'Notifications enabled! You will receive new offers and live delivery updates.'

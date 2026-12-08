@@ -1,5 +1,6 @@
 import { AppLang } from '../i18n/LanguageContext';
-import { CartItem, LoyaltySettings, MenuItem, PaymentMethod } from '../types';
+import { CartItem, Coupon, LoyaltySettings, MenuItem, PaymentMethod } from '../types';
+import { compressUploadedImage } from '../utils/imageCompression';
 
 export interface PaymentGatewayConfig {
   provider: 'paymob' | 'kashier' | 'stripe' | null;
@@ -41,10 +42,19 @@ export interface LoyaltyRewardEvaluation {
   hintEn?: string;
 }
 
+export interface CouponEvaluation {
+  valid: boolean;
+  discount: number;
+  code?: string;
+  error?: string;
+}
+
 export interface CheckoutTotals {
   subtotal: number;
   deliveryFee: number;
   loyaltyDiscount: number;
+  couponDiscount: number;
+  couponCode?: string;
   total: number;
   reward: LoyaltyRewardEvaluation;
 }
@@ -187,12 +197,138 @@ export function evaluateLoyaltyReward(
   return { applied: false, discount: 0, labelAr: '', labelEn: '' };
 }
 
+export interface ItemDiscountInfo {
+  hasDiscount: boolean;
+  originalPrice: number;
+  discountedPrice: number;
+  badgeTextAr: string;
+  badgeTextEn: string;
+  couponCode: string;
+}
+
+export function getItemDiscountInfo(item: MenuItem, coupons: Coupon[]): ItemDiscountInfo | null {
+  const today = new Date().toISOString().slice(0, 10);
+  let best: ItemDiscountInfo | null = null;
+
+  for (const cp of coupons) {
+    if (!cp.isActive) continue;
+    if (cp.expiryDate && cp.expiryDate < today) continue;
+    if (cp.usedCount >= cp.usageLimit) continue;
+    if (cp.applyTo !== 'specific_items') continue;
+    if (!cp.targetItemIds || !cp.targetItemIds.includes(item.id)) continue;
+
+    const rawDiscount =
+      cp.discountType === 'percent'
+        ? Math.round((item.price * cp.discountValue) / 100)
+        : Math.round(cp.discountValue);
+    const discountedPrice = Math.max(0, item.price - Math.min(item.price, rawDiscount));
+
+    if (!best || discountedPrice < best.discountedPrice) {
+      best = {
+        hasDiscount: discountedPrice < item.price,
+        originalPrice: item.price,
+        discountedPrice,
+        badgeTextAr:
+          cp.discountType === 'percent'
+            ? `خصم ${cp.discountValue}%`
+            : `خصم ${cp.discountValue} ج`,
+        badgeTextEn:
+          cp.discountType === 'percent'
+            ? `${cp.discountValue}% OFF`
+            : `${cp.discountValue} EGP OFF`,
+        couponCode: cp.code,
+      };
+    }
+  }
+
+  return best && best.hasDiscount ? best : null;
+}
+
+export function evaluateCoupon(
+  rawCode: string,
+  subtotal: number,
+  coupons: Coupon[],
+  lang: AppLang = 'ar',
+  cart?: CartItem[]
+): CouponEvaluation {
+  const clean = rawCode.trim().toUpperCase();
+  if (!clean) {
+    return { valid: false, discount: 0 };
+  }
+  const coupon = coupons.find((c) => c.code.toUpperCase() === clean);
+  if (!coupon || !coupon.isActive) {
+    return {
+      valid: false,
+      discount: 0,
+      error: lang === 'en' ? 'Invalid or inactive coupon code.' : 'كود الخصم غير صحيح أو متوقف.',
+    };
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  if (coupon.expiryDate && coupon.expiryDate < today) {
+    return {
+      valid: false,
+      discount: 0,
+      error: lang === 'en' ? 'This coupon has expired.' : 'انتهت صلاحية كود الخصم.',
+    };
+  }
+  if (coupon.usedCount >= coupon.usageLimit) {
+    return {
+      valid: false,
+      discount: 0,
+      error: lang === 'en' ? 'Coupon usage limit reached.' : 'تم استنفاد عدد مرات استخدام الكوبون.',
+    };
+  }
+  if (subtotal < coupon.minOrder) {
+    return {
+      valid: false,
+      discount: 0,
+      error:
+        lang === 'en'
+          ? 'Please add more items to complete your order.'
+          : 'أضف أصناف أخرى لإكمال الطلب.',
+    };
+  }
+
+  let discountBase = subtotal;
+  if (coupon.applyTo === 'specific_items') {
+    const targetIds = coupon.targetItemIds || [];
+    if (cart && cart.length > 0) {
+      const matchingSubtotal = cart
+        .filter((line) => targetIds.includes(line.productId))
+        .reduce((s, line) => s + line.price * line.qty, 0);
+      if (matchingSubtotal <= 0) {
+        return {
+          valid: false,
+          discount: 0,
+          error:
+            lang === 'en'
+              ? 'This coupon applies only to specific items not in your cart.'
+              : 'هذا الكود مخصص لأصناف محددة غير موجودة في السلة.',
+        };
+      }
+      discountBase = matchingSubtotal;
+    }
+  }
+
+  const discount =
+    coupon.discountType === 'percent'
+      ? Math.round((discountBase * coupon.discountValue) / 100)
+      : Math.round(coupon.discountValue);
+
+  return {
+    valid: true,
+    discount: Math.min(discountBase, Math.max(0, discount)),
+    code: coupon.code,
+  };
+}
+
 export function calculateOrderTotals(
   cart: CartItem[],
   loyaltySettings: LoyaltySettings,
   isRewardUnlocked: boolean,
   menuItems: MenuItem[],
-  deliveryFee = PAYMENT_GATEWAY_CONFIG.defaultDeliveryFee
+  deliveryFee = PAYMENT_GATEWAY_CONFIG.defaultDeliveryFee,
+  couponEval?: CouponEvaluation
 ): CheckoutTotals {
   const subtotal = Math.max(
     0,
@@ -206,12 +342,16 @@ export function calculateOrderTotals(
     menuItems
   );
   const loyaltyDiscount = Math.min(subtotal, Math.max(0, reward.discount));
-  const total = Math.max(0, subtotal - loyaltyDiscount + deliveryFee);
+  const afterLoyalty = Math.max(0, subtotal - loyaltyDiscount);
+  const couponDiscount = couponEval?.valid ? Math.min(afterLoyalty, couponEval.discount) : 0;
+  const total = Math.max(0, afterLoyalty - couponDiscount + deliveryFee);
 
   return {
     subtotal,
     deliveryFee,
     loyaltyDiscount,
+    couponDiscount,
+    couponCode: couponEval?.valid ? couponEval.code : undefined,
     total,
     reward,
   };
@@ -240,35 +380,8 @@ export function validateReceiptFile(file: File, lang: AppLang = 'ar'): { valid: 
 }
 
 export async function compressReceiptImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file.'));
-      img.onload = () => {
-        const maxDim = 1100;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          const ratio = Math.min(maxDim / width, maxDim / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.8));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
+  const result = await compressUploadedImage(file, 900, 150 * 1024);
+  return result.dataUrl;
 }
 
 export function validateCheckoutForm(input: CheckoutValidationInput): string | null {
@@ -331,6 +444,6 @@ export async function processOnlinePayment(
         transactionRef: ref,
         message: 'تمت محاكاة بوابة الدفع بنجاح (وضع تجريبي — لا يتم خصم أي مبالغ حقيقية).',
       });
-    }, 2000);
+    }, 1500);
   });
 }

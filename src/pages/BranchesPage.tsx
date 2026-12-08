@@ -1,4 +1,12 @@
-import { Clock, ExternalLink, MapPin, MessageCircle, Phone, ShoppingBag } from 'lucide-react';
+import {
+  CalendarClock,
+  Clock,
+  ExternalLink,
+  MapPin,
+  MessageCircle,
+  Phone,
+  ShoppingBag,
+} from 'lucide-react';
 import { BRAND, getWhatsAppUrl } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useStore } from '../store/useStore';
@@ -12,6 +20,8 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
   const { branches, restaurantSettings, setPreselectedBranchId } = useStore();
   const { lang, t } = useLanguage();
 
+  const hotline = restaurantSettings.hotline || BRAND.hotline;
+
   const handleOrderFromBranch = (branchId: string) => {
     setPreselectedBranchId(branchId);
     onNavigate('menu');
@@ -24,12 +34,12 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
           {t('القاهرة والجيزة', 'Cairo & Giza')}
         </p>
         <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">
-          {t('فروع مطعم جيت بوئتك', 'Get Boatk Branches')}
+          {t('فروع مطعم النمر', 'Al-Nimr Restaurant Branches')}
         </h1>
         <p className="mt-1 text-sm text-[#12100E]/65">
           {t(
-            'اختر الفرع الأقرب إليك لطلب التوصيل السريع أو معرفة موقعه على الخريطة.',
-            'Select the nearest branch for fast delivery or view its location on the map.'
+            'اختر الفرع الأقرب إليك لطلب التوصيل السريع أو حجز طاولة أو معرفة موقعه على الخريطة.',
+            'Select the nearest branch for fast delivery, table reservations, or map directions.'
           )}
         </p>
       </div>
@@ -71,10 +81,18 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2.5 text-xs font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
                 >
                   <ShoppingBag className="h-3.5 w-3.5" />
-                  <span>{t('اطلب من الفرع ده', 'Order from This Branch')}</span>
+                  <span>{t('اطلب من الفرع ده', 'Order from Branch')}</span>
                 </button>
 
-                {/* Only show map button if branch_maps_link exists; otherwise written address only */}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('reservations')}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4A43A]/45 bg-[#D4A43A]/12 px-3.5 py-2.5 text-xs font-extrabold text-[#12100E] hover:bg-[#D4A43A]/25"
+                >
+                  <CalendarClock className="h-3.5 w-3.5 text-[#9C6F14]" />
+                  <span>{t('احجز طاولة', 'Book Table')}</span>
+                </button>
+
                 {branch.branch_maps_link && (
                   <a
                     href={branch.branch_maps_link}
@@ -82,18 +100,18 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2.5 text-xs font-extrabold text-[#12100E] hover:border-[#D4A43A]"
                   >
-                    <span>{t('موقع الفرع على الخريطة', 'Branch on Map')}</span>
+                    <span>{t('على الخريطة', 'On Map')}</span>
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}
 
                 <a
-                  href={`tel:${BRAND.hotline}`}
+                  href={`tel:${hotline}`}
                   className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2.5 text-xs font-extrabold text-[#12100E] hover:border-[#D4A43A]"
-                  title={`${t('اتصال', 'Call')} ${BRAND.hotline}`}
+                  title={`${t('اتصال', 'Call')} ${hotline}`}
                 >
                   <Phone className="h-3.5 w-3.5 text-[#9C6F14]" />
-                  <span className="font-mono-num">{BRAND.hotline}</span>
+                  <span className="font-mono-num">{hotline}</span>
                 </a>
 
                 <a

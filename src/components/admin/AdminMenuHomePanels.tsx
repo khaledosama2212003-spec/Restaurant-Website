@@ -1,0 +1,1195 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Edit3,
+  Gift,
+  ImagePlus,
+  Layers,
+  Pin,
+  Plus,
+  Sparkles,
+  Tag,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { formatEgp } from '../../data/restaurant';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { useStore } from '../../store/useStore';
+import { CategoryId, HeroSlide, MenuCategory, MenuItem } from '../../types';
+import { compressUploadedImage, formatCompressedKB } from '../../utils/imageCompression';
+
+/* ==================== 1. MENU & CATEGORIES PANEL ==================== */
+export function AdminMenuManagerPanel() {
+  const {
+    categories,
+    menuItems,
+    addCategory,
+    updateCategory,
+    deleteCategory,
+    addMenuItem,
+    updateMenuItem,
+    deleteMenuItem,
+    toggleItemAvailability,
+    toggleItemPinnedBestSeller,
+    toggleItemBogoOffer,
+  } = useStore();
+  const { lang, t } = useLanguage();
+
+  // Category Form state
+  const [editingCat, setEditingCat] = useState<MenuCategory | null>(null);
+  const [catName, setCatName] = useState('');
+  const [catNameEn, setCatNameEn] = useState('');
+  const [catSub, setCatSub] = useState('');
+  const [catSort, setCatSort] = useState('1');
+  const [catImage, setCatImage] = useState('');
+  const [catImgInfo, setCatImgInfo] = useState('');
+  const [catMsg, setCatMsg] = useState('');
+
+  // Menu Item Form state
+  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [itemName, setItemName] = useState('');
+  const [itemNameEn, setItemNameEn] = useState('');
+  const [itemDesc, setItemDesc] = useState('');
+  const [itemDescEn, setItemDescEn] = useState('');
+  const [itemPrice, setItemPrice] = useState('');
+  const [itemUnit, setItemUnit] = useState('وجبة');
+  const [itemCategory, setItemCategory] = useState<CategoryId>(categories[0]?.id || 'shawarma');
+  const [itemStock, setItemStock] = useState('-1');
+  const [itemAvailable, setItemAvailable] = useState(true);
+  const [itemPinned, setItemPinned] = useState(false);
+  const [itemBogo, setItemBogo] = useState(false);
+  const [itemImage, setItemImage] = useState('');
+  const [itemImgInfo, setItemImgInfo] = useState('');
+  const [itemMsg, setItemMsg] = useState('');
+  const [filterCat, setFilterCat] = useState<string>('all');
+
+  const handleCatImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 700, 110 * 1024);
+      setCatImage(dataUrl);
+      setCatImgInfo(`${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)}`);
+    } catch (err) {
+      setCatMsg(err instanceof Error ? err.message : t('تعذر ضغط الصورة.', 'Compression failed.'));
+    }
+  };
+
+  const handleItemImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 800, 130 * 1024);
+      setItemImage(dataUrl);
+      setItemImgInfo(`${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)}`);
+    } catch (err) {
+      setItemMsg(err instanceof Error ? err.message : t('تعذر ضغط الصورة.', 'Compression failed.'));
+    }
+  };
+
+  const resetCatForm = () => {
+    setEditingCat(null);
+    setCatName('');
+    setCatNameEn('');
+    setCatSub('');
+    setCatSort(String(categories.length + 1));
+    setCatImage('');
+    setCatImgInfo('');
+  };
+
+  const handleSaveCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCatMsg('');
+    const payload = {
+      name: catName,
+      nameEn: catNameEn,
+      subtitle: catSub,
+      sort: Number(catSort) || 1,
+      image: catImage || undefined,
+    };
+    const res = editingCat ? updateCategory(editingCat.id, payload) : addCategory(payload);
+    if (!res.ok) {
+      setCatMsg(res.error || t('تعذر حفظ القسم.', 'Could not save category.'));
+      return;
+    }
+    resetCatForm();
+    setCatMsg(t('تم حفظ القسم بنجاح.', 'Category saved.'));
+    window.setTimeout(() => setCatMsg(''), 2500);
+  };
+
+  const resetItemForm = () => {
+    setEditingItem(null);
+    setItemName('');
+    setItemNameEn('');
+    setItemDesc('');
+    setItemDescEn('');
+    setItemPrice('');
+    setItemUnit('وجبة');
+    setItemCategory(categories[0]?.id || 'shawarma');
+    setItemStock('-1');
+    setItemAvailable(true);
+    setItemPinned(false);
+    setItemBogo(false);
+    setItemImage('');
+    setItemImgInfo('');
+  };
+
+  const handleSaveItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    setItemMsg('');
+    const stockNum = Number(itemStock);
+    const payload = {
+      name: itemName,
+      nameEn: itemNameEn,
+      desc: itemDesc,
+      descEn: itemDescEn,
+      price: Number(itemPrice),
+      unit: itemUnit,
+      category: itemCategory,
+      stockQuantity: Number.isNaN(stockNum) ? -1 : stockNum,
+      isAvailable: itemAvailable,
+      pinnedBestSeller: itemPinned,
+      bogoOffer: itemBogo,
+      image: itemImage || undefined,
+    };
+    const res = editingItem ? updateMenuItem(editingItem.id, payload) : addMenuItem(payload);
+    if (!res.ok) {
+      setItemMsg(res.error || t('تعذر حفظ الصنف.', 'Could not save item.'));
+      return;
+    }
+    resetItemForm();
+    setItemMsg(
+      editingItem
+        ? t('تم تحديث الصنف بنجاح.', 'Menu item updated.')
+        : t('تمت إضافة الصنف وإرسال إشعار للعملاء.', 'Item added & notification dispatched.')
+    );
+    window.setTimeout(() => setItemMsg(''), 3000);
+  };
+
+  const displayedItems = menuItems.filter((m) => filterCat === 'all' || m.category === filterCat);
+
+  return (
+    <div className="space-y-8">
+      {/* Categories CRUD */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <form
+          onSubmit={handleSaveCategory}
+          className="space-y-3.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-base font-black text-[#12100E]">
+              <Layers className="h-4.5 w-4.5 text-[#9C6F14]" />
+              <span>
+                {editingCat ? t('تعديل قسم', 'Edit Category') : t('إضافة قسم جديد', 'Add Category')}
+              </span>
+            </h2>
+            {editingCat && (
+              <button
+                type="button"
+                onClick={resetCatForm}
+                className="text-xs font-bold text-[#9E1C22] hover:underline"
+              >
+                {t('إلغاء', 'Cancel')}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              type="text"
+              required
+              value={catName}
+              onChange={(e) => setCatName(e.target.value)}
+              placeholder={t('اسم القسم (عربي) *', 'Name (Arabic) *')}
+              className="gb-input"
+            />
+            <input
+              type="text"
+              dir="ltr"
+              value={catNameEn}
+              onChange={(e) => setCatNameEn(e.target.value)}
+              placeholder="Name (English)"
+              className="gb-input text-left"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={catSub}
+              onChange={(e) => setCatSub(e.target.value)}
+              placeholder={t('وصف قصير للقسم', 'Short subtitle')}
+              className="gb-input col-span-2"
+            />
+            <input
+              type="number"
+              min={1}
+              value={catSort}
+              onChange={(e) => setCatSort(e.target.value)}
+              placeholder={t('الترتيب', 'Order')}
+              className="gb-input font-mono-num"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold hover:border-[#D4A43A]">
+              <Upload className="h-3.5 w-3.5 text-[#9C6F14]" />
+              <span>{t('رفع صورة القسم (مضغوطة)', 'Upload Category Image')}</span>
+              <input type="file" accept="image/*" onChange={handleCatImageUpload} className="hidden" />
+            </label>
+            {catImgInfo && <span className="font-mono-num text-[11px] font-bold text-[#1B6B3A]">{catImgInfo}</span>}
+            {catImage && (
+              <img src={catImage} alt="" className="h-10 w-10 rounded-lg object-cover" />
+            )}
+          </div>
+
+          {catMsg && <p className="text-xs font-bold text-[#1B6B3A]">{catMsg}</p>}
+
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-extrabold text-[#D4A43A]"
+          >
+            {editingCat ? t('حفظ تعديل القسم', 'Save Category') : t('إضافة القسم', 'Add Category')}
+          </button>
+        </form>
+
+        <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-7">
+          <h3 className="text-sm font-black text-[#12100E]">
+            {t('أقسام المنيو الحالية', 'Current Categories')} ({categories.length})
+          </h3>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {categories.map((cat) => (
+              <div
+                key={cat.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={cat.image}
+                    alt={cat.name}
+                    className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-black text-[#12100E]">
+                      #{cat.sort} · {lang === 'en' ? cat.nameEn : cat.name}
+                    </p>
+                    <p className="truncate text-[11px] text-[#12100E]/60">
+                      {lang === 'en' ? cat.name : cat.nameEn}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCat(cat);
+                      setCatName(cat.name);
+                      setCatNameEn(cat.nameEn);
+                      setCatSub(cat.subtitle);
+                      setCatSort(String(cat.sort));
+                      setCatImage(cat.image);
+                    }}
+                    className="rounded-lg border border-[#12100E]/12 bg-white p-1.5"
+                    aria-label={t('تعديل', 'Edit')}
+                  >
+                    <Edit3 className="h-3.5 w-3.5 text-[#9C6F14]" />
+                  </button>
+                  {categories.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => deleteCategory(cat.id)}
+                      className="rounded-lg border border-[#12100E]/12 bg-white p-1.5"
+                      aria-label={t('حذف', 'Delete')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[#9E1C22]" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Menu Items CRUD */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <form
+          onSubmit={handleSaveItem}
+          className="space-y-3.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-black text-[#12100E]">
+              {editingItem
+                ? t(`تعديل صنف: ${editingItem.name}`, 'Edit Menu Item')
+                : t('إضافة صنف جديد للمنيو', 'Add New Menu Item')}
+            </h2>
+            {editingItem && (
+              <button
+                type="button"
+                onClick={resetItemForm}
+                className="text-xs font-bold text-[#9E1C22] hover:underline"
+              >
+                {t('إلغاء', 'Cancel')}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <input
+              type="text"
+              required
+              value={itemName}
+              onChange={(e) => setItemName(e.target.value)}
+              placeholder={t('اسم الصنف (عربي) *', 'Item Name (AR) *')}
+              className="gb-input"
+            />
+            <input
+              type="text"
+              dir="ltr"
+              value={itemNameEn}
+              onChange={(e) => setItemNameEn(e.target.value)}
+              placeholder="Item Name (EN)"
+              className="gb-input text-left"
+            />
+          </div>
+
+          <textarea
+            rows={2}
+            value={itemDesc}
+            onChange={(e) => setItemDesc(e.target.value)}
+            placeholder={t('الوصف بالعربي...', 'Arabic description...')}
+            className="gb-input resize-none"
+          />
+          <input
+            type="text"
+            dir="ltr"
+            value={itemDescEn}
+            onChange={(e) => setItemDescEn(e.target.value)}
+            placeholder="English description (optional)"
+            className="gb-input text-left"
+          />
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="col-span-2">
+              <label className="mb-1 block text-[11px] font-bold">{t('القسم', 'Category')}</label>
+              <select
+                value={itemCategory}
+                onChange={(e) => setItemCategory(e.target.value)}
+                className="gb-input"
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {lang === 'en' ? c.nameEn : c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">{t('السعر', 'Price')} *</label>
+              <input
+                type="number"
+                required
+                min={1}
+                value={itemPrice}
+                onChange={(e) => setItemPrice(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">{t('الوحدة', 'Unit')}</label>
+              <input
+                type="text"
+                value={itemUnit}
+                onChange={(e) => setItemUnit(e.target.value)}
+                className="gb-input"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('المخزون (-1 = مفتوح، 0 = نافد)', 'Stock (-1 unlimited)')}
+              </label>
+              <input
+                type="number"
+                min={-1}
+                value={itemStock}
+                onChange={(e) => setItemStock(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+
+            <div className="flex flex-col justify-end gap-1.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2.5 text-xs font-extrabold hover:border-[#D4A43A]">
+                <ImagePlus className="h-4 w-4 text-[#9C6F14]" />
+                <span className="truncate">{t('صورة الصنف', 'Upload Image')}</span>
+                <input type="file" accept="image/*" onChange={handleItemImageUpload} className="hidden" />
+              </label>
+            </div>
+          </div>
+
+          {(itemImage || itemImgInfo) && (
+            <div className="flex items-center gap-3 rounded-xl bg-[#FAF6EE] p-2">
+              {itemImage && <img src={itemImage} alt="" className="h-12 w-12 rounded-lg object-cover" />}
+              <div className="text-[11px] font-bold text-[#1B6B3A]">
+                {t('تم ضغط الصورة تلقائياً', 'Compressed (<=500KB)')} {itemImgInfo && `· ${itemImgInfo}`}
+              </div>
+              {itemImage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setItemImage('');
+                    setItemImgInfo('');
+                  }}
+                  className="mr-auto text-[11px] font-bold text-[#9E1C22]"
+                >
+                  {t('إزالة', 'Clear')}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-3 text-xs font-bold">
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={itemAvailable}
+                onChange={(e) => setItemAvailable(e.target.checked)}
+                className="accent-[#0D0C0B]"
+              />
+              <span>{t('متاح للطلب (ON)', 'Available (ON)')}</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={itemPinned}
+                onChange={(e) => setItemPinned(e.target.checked)}
+                className="accent-[#0D0C0B]"
+              />
+              <span>{t('تثبيت في الأكثر مبيعاً', 'Pin to Best Sellers')}</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={itemBogo}
+                onChange={(e) => setItemBogo(e.target.checked)}
+                className="accent-[#0D0C0B]"
+              />
+              <span>{t('تفعيل عرض 1+1', '1+1 Free Offer')}</span>
+            </label>
+          </div>
+
+          {itemMsg && <p className="text-xs font-bold text-[#1B6B3A]">{itemMsg}</p>}
+
+          <button
+            type="submit"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#D4A43A] py-3 text-xs font-black text-[#0D0C0B]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{editingItem ? t('حفظ التعديلات', 'Save Changes') : t('إضافة للمنيو', 'Add Item')}</span>
+          </button>
+        </form>
+
+        {/* Menu Items Quick Control List */}
+        <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-black text-[#12100E]">
+              {t('إدارة الأصناف والكميات', 'Manage Items & Availability')} ({displayedItems.length})
+            </h3>
+            <select
+              value={filterCat}
+              onChange={(e) => setFilterCat(e.target.value)}
+              className="gb-input !w-auto !py-1.5 text-xs"
+            >
+              <option value="all">{t('كل الأقسام', 'All Categories')}</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {lang === 'en' ? c.nameEn : c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="max-h-[620px] space-y-2.5 overflow-y-auto pr-1">
+            {displayedItems.map((item) => {
+              const soldOut = !item.isAvailable || item.stockQuantity === 0;
+              return (
+                <div
+                  key={item.id}
+                  className={`flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between ${
+                    soldOut
+                      ? 'border-[#12100E]/10 bg-[#FAF6EE]/60 opacity-75'
+                      : 'border-[#12100E]/10 bg-[#FAF6EE]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {item.image && (
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-black text-[#12100E]">
+                        {lang === 'en' ? item.nameEn || item.name : item.name}
+                      </p>
+                      <p className="font-mono-num text-[11px] font-bold text-[#9C6F14]">
+                        {formatEgp(item.price, lang)} ·{' '}
+                        {item.stockQuantity < 0
+                          ? t('مخزون مفتوح', 'Unlimited')
+                          : t(`متبقي ${item.stockQuantity}`, `Stock: ${item.stockQuantity}`)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleItemAvailability(item.id)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-black transition ${
+                        !soldOut
+                          ? 'bg-[#1B6B3A] text-white'
+                          : 'bg-[#9E1C22] text-white'
+                      }`}
+                    >
+                      {!soldOut ? t('متاح', 'Available') : t('نفذت الكمية', 'Sold Out')}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleItemPinnedBestSeller(item.id)}
+                      title={t('تثبيت بالأكثر مبيعاً', 'Pin Best Seller')}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                        item.pinnedBestSeller
+                          ? 'border-[#D4A43A] bg-[#0D0C0B] text-[#D4A43A]'
+                          : 'border-[#12100E]/15 bg-white text-[#12100E]/65'
+                      }`}
+                    >
+                      <Pin className="h-3 w-3" />
+                      <span>{t('تثبيت', 'Pin')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleItemBogoOffer(item.id)}
+                      className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                        item.bogoOffer
+                          ? 'border-[#9E1C22] bg-[#9E1C22] text-white'
+                          : 'border-[#12100E]/15 bg-white text-[#12100E]/65'
+                      }`}
+                    >
+                      1+1
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingItem(item);
+                        setItemName(item.name);
+                        setItemNameEn(item.nameEn || '');
+                        setItemDesc(item.desc);
+                        setItemDescEn(item.descEn || '');
+                        setItemPrice(String(item.price));
+                        setItemUnit(item.unit);
+                        setItemCategory(item.category);
+                        setItemStock(String(item.stockQuantity));
+                        setItemAvailable(item.isAvailable);
+                        setItemPinned(Boolean(item.pinnedBestSeller));
+                        setItemBogo(Boolean(item.bogoOffer));
+                        setItemImage(item.image || '');
+                      }}
+                      className="rounded-lg border border-[#12100E]/15 bg-white p-1.5"
+                      aria-label={t('تعديل', 'Edit')}
+                    >
+                      <Edit3 className="h-3.5 w-3.5 text-[#9C6F14]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteMenuItem(item.id)}
+                      className="rounded-lg border border-[#12100E]/15 bg-white p-1.5"
+                      aria-label={t('حذف', 'Delete')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[#9E1C22]" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ==================== 2. HOMEPAGE CAROUSEL & CUSTOMIZATION PANEL ==================== */
+export function AdminHomepagePanel() {
+  const { restaurantSettings, branches, updateRestaurantSettings } = useStore();
+  const { t } = useLanguage();
+
+  const [branchesCount, setBranchesCount] = useState(
+    String(restaurantSettings.homeBranchesCount || branches.length)
+  );
+  const [heroTitleAr, setHeroTitleAr] = useState(restaurantSettings.heroTitleAr);
+  const [heroTitleEn, setHeroTitleEn] = useState(restaurantSettings.heroTitleEn);
+  const [heroSubtitleAr, setHeroSubtitleAr] = useState(restaurantSettings.heroSubtitleAr);
+  const [heroSubtitleEn, setHeroSubtitleEn] = useState(restaurantSettings.heroSubtitleEn);
+  const [slides, setSlides] = useState<HeroSlide[]>(restaurantSettings.heroSlides || []);
+  const [newSlideUrl, setNewSlideUrl] = useState('');
+  const [newSlideCaption, setNewSlideCaption] = useState('');
+  const [savedMsg, setSavedMsg] = useState('');
+
+  const handleUploadSlide = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || slides.length >= 10) return;
+    try {
+      const { dataUrl } = await compressUploadedImage(file, 1200, 180 * 1024);
+      setSlides((prev) => [
+        ...prev,
+        { id: `slide_${Date.now()}`, imageUrl: dataUrl, caption: newSlideCaption.trim() || undefined },
+      ]);
+      setNewSlideCaption('');
+    } catch {
+      // ignore invalid
+    }
+  };
+
+  const handleAddSlideUrl = () => {
+    if (!newSlideUrl.trim() || slides.length >= 10) return;
+    setSlides((prev) => [
+      ...prev,
+      {
+        id: `slide_${Date.now()}`,
+        imageUrl: newSlideUrl.trim(),
+        caption: newSlideCaption.trim() || undefined,
+      },
+    ]);
+    setNewSlideUrl('');
+    setNewSlideCaption('');
+  };
+
+  const moveSlide = (index: number, delta: -1 | 1) => {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= slides.length) return;
+    const copy = [...slides];
+    const [removed] = copy.splice(index, 1);
+    copy.splice(nextIdx, 0, removed);
+    setSlides(copy);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = updateRestaurantSettings({
+      homeBranchesCount: Math.max(1, Number(branchesCount) || 1),
+      heroTitleAr: heroTitleAr.trim(),
+      heroTitleEn: heroTitleEn.trim(),
+      heroSubtitleAr: heroSubtitleAr.trim(),
+      heroSubtitleEn: heroSubtitleEn.trim(),
+      heroSlides: slides.slice(0, 10),
+    });
+    if (res.ok) {
+      setSavedMsg(t('تم حفظ إعدادات الصفحة الرئيسية بنجاح.', 'Homepage settings saved!'));
+      window.setTimeout(() => setSavedMsg(''), 3000);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSave} className="space-y-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <Sparkles className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('نصوص البانر الرئيسي وعدد الفروع', 'Hero Text & Branch Count')}</span>
+          </h2>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('عدد الفروع المعروض في الصفحة الرئيسية', 'Number of Branches Shown on Homepage')}
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={branchesCount}
+              onChange={(e) => setBranchesCount(e.target.value)}
+              className="gb-input font-mono-num"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('العنوان الرئيسي (عربي)', 'Hero Title (AR)')}</label>
+              <input
+                type="text"
+                value={heroTitleAr}
+                onChange={(e) => setHeroTitleAr(e.target.value)}
+                className="gb-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('العنوان الرئيسي (إنجليزي)', 'Hero Title (EN)')}</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={heroTitleEn}
+                onChange={(e) => setHeroTitleEn(e.target.value)}
+                className="gb-input text-left"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold">{t('النص الفرعي (عربي)', 'Hero Subtitle (AR)')}</label>
+            <textarea
+              rows={2}
+              value={heroSubtitleAr}
+              onChange={(e) => setHeroSubtitleAr(e.target.value)}
+              className="gb-input resize-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">{t('النص الفرعي (إنجليزي)', 'Hero Subtitle (EN)')}</label>
+            <textarea
+              rows={2}
+              dir="ltr"
+              value={heroSubtitleEn}
+              onChange={(e) => setHeroSubtitleEn(e.target.value)}
+              className="gb-input resize-none text-left"
+            />
+          </div>
+        </div>
+
+        {/* Hero Slides (Up to 10) */}
+        <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-black text-[#12100E]">
+              {t('صور السلايدر الرئيسي (حتى ١٠ صور)', 'Hero Carousel Images (Max 10)')}
+            </h2>
+            <span className="font-mono-num text-xs font-black text-[#9C6F14]">{slides.length} / 10</span>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3">
+            <input
+              type="text"
+              value={newSlideCaption}
+              onChange={(e) => setNewSlideCaption(e.target.value)}
+              placeholder={t('وصف اختياري للصورة (Caption)...', 'Optional image caption...')}
+              className="gb-input"
+            />
+            <div className="flex flex-wrap gap-2">
+              <label
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold ${
+                  slides.length >= 10
+                    ? 'pointer-events-none bg-[#12100E]/15 text-[#12100E]/45'
+                    : 'bg-[#0D0C0B] text-[#D4A43A]'
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{t('رفع صورة جديدة', 'Upload Image')}</span>
+                <input type="file" accept="image/*" onChange={handleUploadSlide} className="hidden" />
+              </label>
+
+              <div className="flex flex-1 gap-1.5">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={newSlideUrl}
+                  onChange={(e) => setNewSlideUrl(e.target.value)}
+                  placeholder="https://... or /src/assets/..."
+                  className="gb-input text-left"
+                />
+                <button
+                  type="button"
+                  disabled={slides.length >= 10}
+                  onClick={handleAddSlideUrl}
+                  className="shrink-0 rounded-xl border border-[#12100E]/15 bg-white px-3 text-xs font-extrabold disabled:opacity-40"
+                >
+                  {t('إضافة رابط', 'Add URL')}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {slides.map((sl, idx) => (
+              <div
+                key={sl.id}
+                className="overflow-hidden rounded-xl border border-[#12100E]/12 bg-[#FAF6EE]"
+              >
+                <img
+                  src={sl.imageUrl}
+                  alt={sl.caption || `Slide ${idx + 1}`}
+                  className="h-24 w-full object-cover"
+                />
+                <div className="flex items-center justify-between gap-1 p-2 text-[11px]">
+                  <span className="font-mono-num font-bold">#{idx + 1}</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => moveSlide(idx, -1)}
+                      disabled={idx === 0}
+                      className="rounded bg-white p-1 disabled:opacity-30"
+                      aria-label="Move back"
+                    >
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveSlide(idx, 1)}
+                      disabled={idx === slides.length - 1}
+                      className="rounded bg-white p-1 disabled:opacity-30"
+                      aria-label="Move next"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                    </button>
+                    {slides.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setSlides((prev) => prev.filter((s) => s.id !== sl.id))}
+                        className="rounded bg-white p-1 text-[#9E1C22]"
+                        aria-label="Delete"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {savedMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{savedMsg}</p>}
+
+      <button
+        type="submit"
+        className="rounded-xl bg-[#D4A43A] px-8 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
+      >
+        {t('حفظ إعدادات الصفحة الرئيسية', 'Save Homepage Changes')}
+      </button>
+    </form>
+  );
+}
+
+/* ==================== 3. COUPONS & 1+1 OFFERS PANEL ==================== */
+export function AdminCouponsOffersPanel() {
+  const { coupons, menuItems, addCoupon, updateCoupon, deleteCoupon, toggleItemBogoOffer } =
+    useStore();
+  const { lang, t } = useLanguage();
+
+  const [code, setCode] = useState('');
+  const [discountType, setDiscountType] = useState<'percent' | 'fixed'>('percent');
+  const [discountValue, setDiscountValue] = useState('20');
+  const [applyTo, setApplyTo] = useState<'whole_order' | 'specific_items'>('whole_order');
+  const [targetItemIds, setTargetItemIds] = useState<string[]>([]);
+  const [minOrder, setMinOrder] = useState('0');
+  const [expiryDate, setExpiryDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 30);
+    return d.toISOString().slice(0, 10);
+  });
+  const [usageLimit, setUsageLimit] = useState('100');
+  const [msg, setMsg] = useState('');
+
+  const toggleTargetItem = (itemId: string) => {
+    setTargetItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  };
+
+  const handleAddCoupon = (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg('');
+    if (applyTo === 'specific_items' && targetItemIds.length === 0) {
+      setMsg(t('اختر صنفاً واحداً على الأقل لتطبيق الخصم عليه.', 'Select at least one menu item.'));
+      return;
+    }
+    const res = addCoupon({
+      code,
+      discountType,
+      discountValue: Number(discountValue),
+      applyTo,
+      targetItemIds: applyTo === 'specific_items' ? targetItemIds : [],
+      minOrder: Number(minOrder) || 0,
+      expiryDate,
+      usageLimit: Math.max(1, Number(usageLimit) || 50),
+      isActive: true,
+    });
+    if (!res.ok) {
+      setMsg(res.error || t('تعذر إضافة الكود.', 'Could not create discount code.'));
+      return;
+    }
+    setCode('');
+    setTargetItemIds([]);
+    setMsg(t('تم حفظ كود الخصم بنجاح.', 'Discount code created!'));
+    window.setTimeout(() => setMsg(''), 2500);
+  };
+
+  const bogoItems = menuItems.filter((m) => m.bogoOffer);
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Discount Codes CRUD */}
+      <div className="space-y-4 lg:col-span-7">
+        <form
+          onSubmit={handleAddCoupon}
+          className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
+        >
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <Tag className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('إنشاء كود خصم جديد', 'Create Discount Code')}</span>
+          </h2>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('اسم الكود', 'Code Name')}
+              </label>
+              <input
+                type="text"
+                required
+                dir="ltr"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="SAVE20"
+                className="gb-input font-mono-num text-left uppercase"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('نوع الخصم', 'Discount Type')}
+              </label>
+              <select
+                value={discountType}
+                onChange={(e) => setDiscountType(e.target.value as 'percent' | 'fixed')}
+                className="gb-input"
+              >
+                <option value="percent">{t('نسبة مئوية (%)', 'Percentage (%)')}</option>
+                <option value="fixed">{t('مبلغ ثابت (ج.م)', 'Fixed Amount (EGP)')}</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('قيمة الخصم', 'Discount Value')}
+              </label>
+              <input
+                type="number"
+                required
+                min={1}
+                value={discountValue}
+                onChange={(e) => setDiscountValue(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('حد أدنى للطلب (اختياري)', 'Min Order (Optional)')}
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={minOrder}
+                onChange={(e) => setMinOrder(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('تاريخ الانتهاء', 'Expiry Date')}
+              </label>
+              <input
+                type="date"
+                required
+                value={expiryDate}
+                onChange={(e) => setExpiryDate(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('حد الاستخدام', 'Usage Limit')}
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={usageLimit}
+                onChange={(e) => setUsageLimit(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-[#12100E]/10 pt-3">
+            <p className="text-xs font-extrabold text-[#12100E]">
+              {t('نطاق تطبيق الخصم:', 'Apply Discount To:')}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setApplyTo('whole_order')}
+                className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
+                  applyTo === 'whole_order'
+                    ? 'border-[#0D0C0B] bg-[#0D0C0B] text-[#D4A43A]'
+                    : 'border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]'
+                }`}
+              >
+                {t('الطلب بالكامل', 'Whole Order')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setApplyTo('specific_items')}
+                className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
+                  applyTo === 'specific_items'
+                    ? 'border-[#0D0C0B] bg-[#0D0C0B] text-[#D4A43A]'
+                    : 'border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]'
+                }`}
+              >
+                {t('أصناف محددة من المنيو', 'Specific Menu Items')}
+              </button>
+            </div>
+
+            {applyTo === 'specific_items' && (
+              <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] p-3">
+                {menuItems.map((m) => {
+                  const checked = targetItemIds.includes(m.id);
+                  return (
+                    <label
+                      key={m.id}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="flex items-center gap-2 font-bold text-[#12100E]">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTargetItem(m.id)}
+                          className="h-3.5 w-3.5 accent-[#0D0C0B]"
+                        />
+                        <span>{lang === 'en' ? m.nameEn || m.name : m.name}</span>
+                      </span>
+                      <span className="font-mono-num text-[11px] font-black text-[#9C6F14]">
+                        {formatEgp(m.price, lang)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {msg && (
+            <p
+              className={`text-xs font-bold ${
+                msg.includes('تعذر') || msg.includes('اختر') || msg.includes('Select')
+                  ? 'text-[#9E1C22]'
+                  : 'text-[#1B6B3A]'
+              }`}
+            >
+              {msg}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            className="rounded-xl bg-[#0D0C0B] px-5 py-2.5 text-xs font-extrabold text-[#D4A43A]"
+          >
+            {t('حفظ كود الخصم', 'Save Discount Code')}
+          </button>
+        </form>
+
+        <div className="space-y-2.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+          <h3 className="text-sm font-black text-[#12100E]">
+            {t('أكواد الخصم المسجلة', 'Saved Discount Codes')} ({coupons.length})
+          </h3>
+          {coupons.map((cpn) => (
+            <div
+              key={cpn.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3 text-xs"
+            >
+              <div>
+                <span className="font-mono-num text-sm font-black text-[#9C6F14]">{cpn.code}</span>
+                <span className="mx-1.5">·</span>
+                <strong>
+                  {cpn.discountType === 'percent'
+                    ? `${cpn.discountValue}%`
+                    : formatEgp(cpn.discountValue, lang)}
+                </strong>
+                <p className="mt-0.5 text-[11px] text-[#12100E]/65">
+                  {cpn.applyTo === 'specific_items'
+                    ? t(`${cpn.targetItemIds?.length || 0} أصناف محددة`, `${cpn.targetItemIds?.length || 0} specific items`)
+                    : t('الطلب بالكامل', 'Whole Order')}{' '}
+                  · {t('ينتهي:', 'Exp:')} {cpn.expiryDate} · {t('الاستخدام:', 'Used:')} {cpn.usedCount}/{cpn.usageLimit}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateCoupon(cpn.id, { isActive: !cpn.isActive })}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-black ${
+                    cpn.isActive ? 'bg-[#1B6B3A] text-white' : 'bg-[#12100E]/15 text-[#12100E]'
+                  }`}
+                >
+                  {cpn.isActive ? t('مفعّل', 'Active') : t('معطل', 'Paused')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteCoupon(cpn.id)}
+                  className="rounded-lg border border-[#12100E]/15 bg-white p-1.5 text-[#9E1C22]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 1+1 BOGO Offers Overview */}
+      <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-5">
+        <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+          <Gift className="h-4.5 w-4.5 text-[#9E1C22]" />
+          <span>{t('عروض ١+١ (اشترِ ١ واحصل على ١ مجاناً)', '1+1 BOGO Offers')}</span>
+        </h2>
+        <p className="text-xs text-[#12100E]/65">
+          {t(
+            'اضغط على أي صنف لتفعيل أو إيقاف عرض ١+١ فوراً على المنيو والفاتورة.',
+            'Toggle 1+1 Free Offer on any menu item below.'
+          )}
+        </p>
+
+        {bogoItems.length > 0 && (
+          <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-3 text-xs font-extrabold text-[#9E1C22]">
+            {t(`يوجد حالياً ${bogoItems.length} صنف بعرض ١+١ نشط`, `${bogoItems.length} active 1+1 items`)}
+          </div>
+        )}
+
+        <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+          {menuItems.map((m) => (
+            <div
+              key={m.id}
+              className="flex items-center justify-between gap-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-3 py-2 text-xs"
+            >
+              <span className="truncate font-bold text-[#12100E]">
+                {lang === 'en' ? m.nameEn || m.name : m.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleItemBogoOffer(m.id)}
+                className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-black ${
+                  m.bogoOffer
+                    ? 'bg-[#9E1C22] text-white'
+                    : 'border border-[#12100E]/15 bg-white text-[#12100E]/70'
+                }`}
+              >
+                {m.bogoOffer ? t('١+١ نشط', '1+1 ON') : t('تفعيل ١+١', 'Enable 1+1')}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

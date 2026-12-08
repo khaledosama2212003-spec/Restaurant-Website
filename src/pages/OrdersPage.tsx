@@ -6,6 +6,7 @@ import {
   MapPin,
   Phone,
   ShoppingBag,
+  Star,
   XCircle,
 } from 'lucide-react';
 import OrderStatusTracker from '../components/OrderStatusTracker';
@@ -26,14 +27,17 @@ import { AppPage, Order } from '../types';
 interface OrdersPageProps {
   onNavigate: (page: AppPage) => void;
   onOpenAuth: () => void;
+  onRateOrder: (order: Order) => void;
 }
 
-export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) {
-  const { currentUser, myOrders, cancelOrder } = useStore();
+export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: OrdersPageProps) {
+  const { currentUser, myOrders, restaurantSettings, cancelOrder } = useStore();
   const { lang, t } = useLanguage();
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState('');
+
+  const hotline = restaurantSettings.hotline || BRAND.hotline;
 
   if (!currentUser) {
     return (
@@ -45,7 +49,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
           </h1>
           <p className="mt-1.5 text-sm text-[#12100E]/65">
             {t(
-              'سجّل دخولك لمتابعة حالة طلباتك لحظياً من لحظة الاستلام وحتى التسليم.',
+              'سجّل دخولك لمتابعة حالة طلباتك لحظياً من لحظة الاستلام وحتى التوصيل.',
               'Sign in to track your orders live from received to delivered.'
             )}
           </p>
@@ -116,8 +120,8 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
       ) : (
         <div className="space-y-5">
           {myOrders.map((order) => {
-            const canCustomerCancel =
-              order.status !== 'delivered' && order.status !== 'cancelled';
+            // Customer can cancel ONLY when status is 'new' (تم الاستلام) or 'preparing' (قيد التجهيز)
+            const canCustomerCancel = order.status === 'new' || order.status === 'preparing';
 
             const statusLabel =
               lang === 'en' ? ORDER_STATUS_LABELS_EN[order.status] : ORDER_STATUS_LABELS[order.status];
@@ -190,7 +194,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                   <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-3 text-xs font-bold text-[#9E1C22]">
                     {t('تم رفض تأكيد الدفع:', 'Payment verification rejected:')}{' '}
                     {order.paymentRejectionReason} — {t('يرجى التواصل على', 'Please call')}{' '}
-                    {BRAND.hotline}.
+                    {hotline}.
                   </div>
                 )}
 
@@ -208,6 +212,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                         <span>
                           <span className="font-mono-num text-[#9C6F14]">{item.qty}×</span>{' '}
                           {lang === 'en' ? item.nameEn || item.name : item.name}
+                          {item.bogoFreeQty ? ` (+${item.bogoFreeQty} 1+1)` : ''}
                         </span>
                         <span className="font-mono-num">
                           {formatEgp(item.price * item.qty, lang)}
@@ -250,14 +255,23 @@ export default function OrdersPage({ onNavigate, onOpenAuth }: OrdersPageProps) 
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {order.status === 'delivered' && !order.isRated && (
+                      <button
+                        type="button"
+                        onClick={() => onRateOrder(order)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A43A] px-3.5 py-2 text-xs font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B]"
+                      >
+                        <Star className="h-3.5 w-3.5 fill-[#0D0C0B]" />
+                        <span>{t('قيم الأكل', 'Rate Food')}</span>
+                      </button>
+                    )}
+
                     <a
-                      href={`tel:${BRAND.hotline}`}
+                      href={`tel:${hotline}`}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold text-[#12100E]"
                     >
                       <Phone className="h-3.5 w-3.5 text-[#9C6F14]" />
-                      <span>
-                        {t(`اتصال ${BRAND.hotline}`, `Call ${BRAND.hotline}`)}
-                      </span>
+                      <span>{t(`اتصال ${hotline}`, `Call ${hotline}`)}</span>
                     </a>
 
                     {canCustomerCancel && (

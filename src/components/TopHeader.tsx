@@ -1,15 +1,16 @@
 import {
+  CalendarClock,
   ClipboardList,
+  Clock,
   Globe,
   Home,
   LogIn,
-  MapPin,
   MessageCircle,
+  Moon,
   Phone,
   QrCode,
-  ShieldCheck,
   ShoppingBag,
-  Store,
+  Sun,
   User,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -28,23 +29,28 @@ interface TopHeaderProps {
 export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHeaderProps) {
   const {
     currentUser,
+    savedCustomerProfile,
     cartCount,
     branches,
     restaurantSettings,
     loyaltySettings,
+    openStatus,
+    colorMode,
+    toggleColorMode,
     getLoyaltyCardForPhone,
   } = useStore();
   const { lang, toggleLang, t } = useLanguage();
 
-  const isStaff = currentUser?.role === 'cashier' || currentUser?.role === 'admin';
-  const isAdmin = currentUser?.role === 'admin';
-
-  const card = currentUser?.phone ? getLoyaltyCardForPhone(currentUser.phone) : null;
+  const hotline = restaurantSettings.hotline || BRAND.hotline;
+  const extraHotlines = restaurantSettings.extraHotlines || [];
+  const activePhone = currentUser?.phone || savedCustomerProfile?.phone || '';
+  const card = activePhone ? getLoyaltyCardForPhone(activePhone) : null;
   const needed = Math.max(1, loyaltySettings.orders_needed || 5);
 
   const desktopLinks: { id: AppPage; label: string }[] = [
     { id: 'home', label: t('الرئيسية', 'Home') },
     { id: 'menu', label: t('المنيو', 'Menu') },
+    { id: 'reservations', label: t('حجز طاولة', 'Book Table') },
     { id: 'branches', label: t('الفروع', 'Branches') },
     { id: 'orders', label: t('طلباتي', 'My Orders') },
     { id: 'account', label: t('حسابي', 'Account') },
@@ -52,40 +58,76 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
 
   return (
     <>
-      {/* Gold Top Bar with Hotline, PWA Install Button & Language Toggle */}
+      {/* Gold Top Bar with Hotline, PWA Install Button, Dark/Light Toggle & Language Toggle */}
       <div className="no-print bg-[#D4A43A] text-[#0D0C0B]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs font-bold sm:px-6">
-          <div className="flex items-center gap-2 overflow-hidden sm:gap-3">
+          <div className="flex flex-wrap items-center gap-2 overflow-hidden sm:gap-2.5">
             <a
-              href={`tel:${BRAND.hotline}`}
+              href={`tel:${hotline}`}
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[#0D0C0B] px-2.5 py-1 text-[#D4A43A] transition hover:bg-[#1E1A16]"
             >
               <Phone className="h-3.5 w-3.5" />
               <span className="font-mono-num">
-                {t(`الخط الساخن ${BRAND.hotline}`, `Hotline ${BRAND.hotline}`)}
+                {t(`الخط الساخن: ${hotline}`, `Hotline: ${hotline}`)}
               </span>
             </a>
 
-            {/* Always-visible Install App Button at top */}
+            {extraHotlines.slice(0, 2).map((num) => (
+              <a
+                key={num}
+                href={`tel:${num}`}
+                className="font-mono-num hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#0D0C0B]/30 bg-[#FAF6EE]/70 px-2 py-0.5 text-[11px] font-extrabold text-[#0D0C0B] hover:bg-[#FAF6EE] sm:inline-flex"
+              >
+                <Phone className="h-3 w-3" />
+                <span>{num}</span>
+              </a>
+            ))}
+
             <PWAInstallButton />
 
             <span className="hidden truncate lg:inline">
               {t(
-                `${branches.length} فروع · توصيل سريع لجميع المناطق · منذ ${BRAND.since}`,
+                `${branches.length} فروع · توصيل سريع · منذ ${BRAND.since}`,
                 `${branches.length} Branches · Fast Delivery · Since ${BRAND.since}`
               )}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
-            {/* Bilingual Language Switcher EN | عربي */}
+          <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+            {/* Dark / Light Mode Toggle — fixed colors in both Light & Dark mode */}
+            <button
+              type="button"
+              onClick={toggleColorMode}
+              className="no-theme-override inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#0D0C0B]/25 bg-[#0D0C0B] px-2.5 py-1 text-[11px] font-black text-[#D4A43A] transition hover:bg-[#1E1A16]"
+              aria-label={
+                colorMode === 'dark'
+                  ? t('التبديل إلى الوضع النهاري', 'Switch to Light Mode')
+                  : t('التبديل إلى الوضع الليلي', 'Switch to Dark Mode')
+              }
+              title={
+                colorMode === 'dark'
+                  ? t('الوضع النهاري', 'Light Mode')
+                  : t('الوضع الليلي', 'Dark Mode')
+              }
+            >
+              {colorMode === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-[#D4A43A]" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-[#D4A43A]" />
+              )}
+              <span className="hidden sm:inline">
+                {colorMode === 'dark' ? t('نهاري', 'Light') : t('ليلي', 'Dark')}
+              </span>
+            </button>
+
+            {/* Bilingual Language Switcher EN | عربي (Black & Gold) */}
             <button
               type="button"
               onClick={toggleLang}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#0D0C0B]/30 bg-[#FAF6EE]/75 px-2.5 py-1 text-[11px] font-black text-[#0D0C0B] transition hover:bg-[#FAF6EE]"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#0D0C0B]/25 bg-[#0D0C0B] px-2.5 py-1 text-[11px] font-black text-[#D4A43A] transition hover:bg-[#1E1A16]"
               aria-label="Switch Language"
             >
-              <Globe className="h-3.5 w-3.5" />
+              <Globe className="h-3.5 w-3.5 text-[#D4A43A]" />
               <span>{lang === 'ar' ? 'EN | عربي' : 'عربي | EN'}</span>
             </button>
 
@@ -101,8 +143,8 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             <a
               href={getWhatsAppUrl(
                 t(
-                  'مرحباً مطعم جيت بوئتك، أريد الاستفسار عن الطلب',
-                  'Hello Get Boatk, I would like to inquire about an order'
+                  'مرحباً مطعم النمر، أريد الاستفسار عن الطلب',
+                  'Hello Al-Nimr Restaurant, I would like to inquire about an order'
                 ),
                 restaurantSettings.whatsappNumber
               )}
@@ -117,10 +159,24 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
         </div>
       </div>
 
-      {/* Main Black Header */}
+      {/* Closed Hours Banner */}
+      {!openStatus.isOpen && (
+        <div className="no-print border-b border-[#9E1C22]/30 bg-[#9E1C22] px-4 py-2 text-center text-xs font-extrabold text-white">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-2">
+            <Clock className="h-4 w-4 shrink-0" />
+            <span>
+              {t(
+                `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}`,
+                `Restaurant is currently closed, opens at ${openStatus.openTimeFormattedEn}`
+              )}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Public Customer Header (ZERO staff/cashier/admin links or bars) */}
       <header className="no-print sticky top-0 z-40 border-b border-[#D4A43A]/20 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:gap-8 sm:px-6">
-          {/* Zone 1: Brand Logo + Wordmark */}
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:gap-6 sm:px-6">
           <button
             type="button"
             onClick={() => onNavigate('home')}
@@ -137,8 +193,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             </span>
           </button>
 
-          {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="hidden items-center gap-5 md:flex">
+          <nav className="hidden items-center gap-4 lg:flex xl:gap-5">
             {desktopLinks.map((item) => {
               const active = activePage === item.id;
               return (
@@ -156,39 +211,8 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                 </button>
               );
             })}
-
-            {isStaff && (
-              <button
-                type="button"
-                onClick={() => onNavigate('cashier')}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 pb-1 text-sm font-bold transition-colors ${
-                  activePage === 'cashier'
-                    ? 'border-[#D4A43A] text-[#D4A43A]'
-                    : 'border-transparent text-[#FAF6EE]/80 hover:text-[#D4A43A]'
-                }`}
-              >
-                <Store className="h-3.5 w-3.5" />
-                <span>{t('الكاشير', 'Cashier')}</span>
-              </button>
-            )}
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => onNavigate('admin')}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 pb-1 text-sm font-bold transition-colors ${
-                  activePage === 'admin'
-                    ? 'border-[#D4A43A] text-[#D4A43A]'
-                    : 'border-transparent text-[#FAF6EE]/80 hover:text-[#D4A43A]'
-                }`}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>{t('الإدارة', 'Admin')}</span>
-              </button>
-            )}
           </nav>
 
-          {/* Zone 3: Cart + Profile / Sign In */}
           <div className="flex shrink-0 items-center gap-2.5">
             {currentUser ? (
               <button
@@ -205,6 +229,30 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                   </span>
                 )}
               </button>
+            ) : savedCustomerProfile?.name ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('account')}
+                  className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-3 text-xs font-bold text-[#FAF6EE] transition hover:border-[#D4A43A]"
+                >
+                  <User className="h-4 w-4 text-[#D4A43A]" />
+                  <span className="max-w-[90px] truncate">{savedCustomerProfile.name}</span>
+                  {loyaltySettings.is_active && card && (
+                    <span className="font-mono-num text-[#D4A43A]">
+                      · {card.is_reward_unlocked ? '🎁' : `${card.stamps_count}/${needed}`}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="hidden h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D4A43A]/40 bg-[#171513] px-3 text-xs font-bold text-[#D4A43A] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B] sm:inline-flex"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>{t('تسجيل الدخول', 'Sign In')}</span>
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -212,7 +260,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                 className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D4A43A]/40 bg-[#171513] px-3 text-xs font-bold text-[#D4A43A] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
               >
                 <LogIn className="h-4 w-4" />
-                <span>{t('دخول', 'Sign In')}</span>
+                <span>{t('تسجيل الدخول', 'Sign In')}</span>
               </button>
             )}
 
@@ -231,49 +279,18 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             </button>
           </div>
         </div>
-
-        {/* Mobile Secondary Quick Staff Bar if signed in as staff */}
-        {isStaff && (
-          <div className="flex items-center justify-center gap-3 border-t border-[#D4A43A]/15 bg-[#141210] px-4 py-1.5 md:hidden">
-            <button
-              type="button"
-              onClick={() => onNavigate('cashier')}
-              className={`inline-flex items-center gap-1 text-xs font-bold ${
-                activePage === 'cashier' ? 'text-[#D4A43A]' : 'text-[#FAF6EE]/75'
-              }`}
-            >
-              <Store className="h-3.5 w-3.5" />
-              <span>{t('لوحة الكاشير', 'Cashier Panel')}</span>
-            </button>
-            {isAdmin && (
-              <>
-                <span className="text-[#FAF6EE]/25">|</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('admin')}
-                  className={`inline-flex items-center gap-1 text-xs font-bold ${
-                    activePage === 'admin' ? 'text-[#D4A43A]' : 'text-[#FAF6EE]/75'
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>{t('لوحة الإدارة', 'Admin Panel')}</span>
-                </button>
-              </>
-            )}
-          </div>
-        )}
       </header>
 
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label={t('التنقل السريع', 'Quick navigation')}
-        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-[#D4A43A]/25 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur md:hidden"
+        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-[#D4A43A]/25 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-5">
+        <div className="mx-auto grid max-w-lg grid-cols-5">
           {[
             { id: 'home' as AppPage, label: t('الرئيسية', 'Home'), icon: Home },
             { id: 'menu' as AppPage, label: t('المنيو', 'Menu'), icon: UtensilsCrossed },
-            { id: 'branches' as AppPage, label: t('الفروع', 'Branches'), icon: MapPin },
+            { id: 'reservations' as AppPage, label: t('حجز طاولة', 'Tables'), icon: CalendarClock },
             { id: 'cart' as AppPage, label: t('السلة', 'Cart'), icon: ShoppingBag, badge: cartCount },
             { id: 'orders' as AppPage, label: t('طلباتي', 'Orders'), icon: ClipboardList },
           ].map((tab) => {

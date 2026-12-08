@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>مطعم جيت بوئتك — الطعم الدمشقي الفاخر منذ ١٩٨٢</title>
+    <title>مطعم النمر — الطعم الدمشقي الفاخر منذ ١٩٨٢</title>
     <meta
       name="description"
-      content="اطلب أشهى الشاورما السورية والوجبات الدمشقية من مطعم جيت بوئتك. ٤ فروع، توصيل سريع، كارت الولاء، ومتابعة لحظية لطلبك."
+      content="اطلب أشهى الشاورما السورية والوجبات الدمشقية من مطعم النمر. ٤ فروع، توصيل سريع، كارت الولاء، ومتابعة لحظية لطلبك."
     />
-    <meta property="og:title" content="مطعم جيت بوئتك — الطعم الدمشقي الفاخر منذ ١٩٨٢" />
+    <meta property="og:title" content="مطعم النمر — الطعم الدمشقي الفاخر منذ ١٩٨٢" />
     <meta
       property="og:description"
-      content="اطلب أشهى الشاورما السورية والوجبات الدمشقية من مطعم جيت بوئتك. ٤ فروع، توصيل سريع، كارت الولاء، ومتابعة لحظية لطلبك."
+      content="اطلب أشهى الشاورما السورية والوجبات الدمشقية من مطعم النمر. ٤ فروع، توصيل سريع، كارت الولاء، ومتابعة لحظية لطلبك."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -19,16 +19,25 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="جيت بوئتك" />
+    <meta name="apple-mobile-web-app-title" content="مطعم النمر" />
     <link rel="icon" type="image/png" href="/pwa-192x192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preload" as="image" href="/src/assets/images/logo_getboatk_1796747215991.jpg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@500;600&family=Lalezar&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;500;600;700;800;900&family=Changa:wght@400;600;700;800&family=IBM+Plex+Mono:wght@500;600&family=Lalezar&family=Poppins:wght@400;500;600;700;800&family=Roboto:wght@400;500;700;900&family=Tajawal:wght@400;500;700;800;900&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('gb_color_mode_v1') === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-[#FAF6EE] text-[#12100E] antialiased selection:bg-[#D4A43A]/30 selection:text-[#12100E]">
     <div id="root"></div>

@@ -1,37 +1,44 @@
 import {
   Branch,
-  CategoryId,
+  Coupon,
   CustomerReview,
+  DeliveryZone,
   LoyaltySettings,
+  MenuCategory,
   MenuItem,
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
+  RestaurantSettings,
+  RestaurantTable,
+  UserPermissions,
+  UserRole,
 } from '../types';
+import { DEFAULT_THEME } from '../utils/theme';
 
 export const BRAND = {
-  name: 'مطعم جيت بوئتك',
-  shortName: 'جيت بوئتك',
-  englishName: 'Get Boatk',
+  name: 'مطعم النمر',
+  shortName: 'مطعم النمر',
+  englishName: 'Al-Nimr Restaurant',
   tagline: 'الطعم الدمشقي الفاخر... من قلب الشام لبابك',
   taglineEn: 'Authentic Damascene Taste... From Damascus to Your Door',
   since: '1982',
-  hotline: '17514',
-  whatsappDisplay: '+20 122 922 2208',
-  whatsappDigits: '201229222208',
+  hotline: '12554',
+  whatsappDisplay: '+201012345678',
+  whatsappDigits: '+201012345678',
   googleMapsListingUrl: 'https://maps.app.goo.gl/ZDegsnCyxM7vamMAA',
-  googleMapsPlaceName: 'مطعم جيت بوئتك وسط البلد',
-  googleMapsPlaceNameEn: 'Get Boatk Restaurant — Downtown',
+  googleMapsPlaceName: 'مطعم النمر وسط البلد',
+  googleMapsPlaceNameEn: 'Al-Nimr Restaurant — Downtown',
   googleRating: 5.0,
   vodafoneCashNumber: '01034285561',
   instaPayNumber: '01553813697',
-  adminOwnerEmail: 'khaledalnimr2212003@gmail.com',
+  adminOwnerEmail: 'admin@elmotam.com',
 };
 
 export const BRAND_LOGO = '/src/assets/images/logo_getboatk_1796747215991.jpg';
 export const HERO_IMAGE = '/src/assets/images/hero_shawarma_feast_1796747216581.jpg';
 
-export const CATEGORY_IMAGES: Record<CategoryId, string> = {
+export const CATEGORY_IMAGES: Record<string, string> = {
   shawarma: '/src/assets/images/cat_shawarma_arabi_1796747215723.jpg',
   western: '/src/assets/images/cat_western_crispy_1796747215849.jpg',
   maria: '/src/assets/images/cat_maria_saj_1796747217059.jpg',
@@ -46,19 +53,100 @@ export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
   orders_needed: 5,
 };
 
-export const CATEGORIES: {
-  id: CategoryId;
-  name: string;
-  nameEn: string;
-  subtitle: string;
-  subtitleEn: string;
-}[] = [
+export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
+  hotline: BRAND.hotline,
+  extraHotlines: [],
+  whatsappNumber: BRAND.whatsappDigits,
+  vodafoneCashNumber: BRAND.vodafoneCashNumber,
+  instaPayNumber: BRAND.instaPayNumber,
+  paymentMethods: {
+    cash: true,
+    vodafone_cash: true,
+    instapay: true,
+    online_card: true,
+  },
+  homeBranchesCount: 4,
+  heroTitleAr: BRAND.name,
+  heroTitleEn: BRAND.englishName,
+  heroSubtitleAr: `${BRAND.tagline}. شاورما دمشقية على السيخ، خبز صاج محمص، وثومية أصلية تصلك ساخنة أينما كنت.`,
+  heroSubtitleEn: `${BRAND.taglineEn}. Charcoal-spit Damascene shawarma, toasted saj bread, and authentic toum delivered piping hot.`,
+  heroSlides: [
+    {
+      id: 'slide-1',
+      imageUrl: '/src/assets/images/hero_shawarma_feast_1796747216581.jpg',
+      caption: 'شاورما دمشقية أصلية على السيخ',
+    },
+    {
+      id: 'slide-2',
+      imageUrl: '/src/assets/images/cat_shawarma_arabi_1796747215723.jpg',
+      caption: 'وجبات عربي وفتة شاورما سورية',
+    },
+    {
+      id: 'slide-3',
+      imageUrl: '/src/assets/images/cat_family_tray_1796747217054.jpg',
+      caption: 'صواني اللمة السورية للمات الكبيرة',
+    },
+  ],
+  socialLinks: {
+    facebook: 'https://facebook.com',
+    instagram: 'https://instagram.com',
+    tiktok: 'https://tiktok.com',
+  },
+  workingHours: {
+    openTime: '12:00',
+    closeTime: '03:00',
+    daysOff: [],
+    allowPreOrders: true,
+  },
+  requireTableDeposit: false,
+  tableDepositAmount: 100,
+  globalTheme: DEFAULT_THEME,
+};
+
+export const DEFAULT_PERMISSIONS_BY_ROLE: Record<UserRole, UserPermissions> = {
+  customer: {
+    viewOrders: false,
+    editMenu: false,
+    manageBranches: false,
+    manageLoyalty: false,
+    sendNotifications: false,
+    viewReports: false,
+  },
+  delivery: {
+    viewOrders: true,
+    editMenu: false,
+    manageBranches: false,
+    manageLoyalty: false,
+    sendNotifications: false,
+    viewReports: false,
+  },
+  cashier: {
+    viewOrders: true,
+    editMenu: false,
+    manageBranches: false,
+    manageLoyalty: false,
+    sendNotifications: false,
+    viewReports: false,
+  },
+  admin: {
+    viewOrders: true,
+    editMenu: true,
+    manageBranches: true,
+    manageLoyalty: true,
+    sendNotifications: true,
+    viewReports: true,
+  },
+};
+
+export const INITIAL_CATEGORIES: MenuCategory[] = [
   {
     id: 'shawarma',
     name: 'الشاورما السوري',
     nameEn: 'Syrian Shawarma',
     subtitle: 'سيخ دمشقي على الفحم وخبز الصاج',
     subtitleEn: 'Damascene charcoal spit & toasted saj bread',
+    image: CATEGORY_IMAGES.shawarma,
+    sort: 1,
   },
   {
     id: 'western',
@@ -66,6 +154,8 @@ export const CATEGORIES: {
     nameEn: 'Western Grills & Crispy',
     subtitle: 'كريسبي، إسكالوب، وشيش طاووق',
     subtitleEn: 'Crispy chicken, escalope, and shish tawook',
+    image: CATEGORY_IMAGES.western,
+    sort: 2,
   },
   {
     id: 'maria',
@@ -73,6 +163,8 @@ export const CATEGORIES: {
     nameEn: 'Maria Saj',
     subtitle: 'صاج محمص محشو بالجبنة الموتزاريلا',
     subtitleEn: 'Toasted saj stuffed with melted mozzarella',
+    image: CATEGORY_IMAGES.maria,
+    sort: 3,
   },
   {
     id: 'offers',
@@ -80,6 +172,8 @@ export const CATEGORIES: {
     nameEn: 'Family Trays & Offers',
     subtitle: 'صواني عائلية متكاملة للمات الكبيرة',
     subtitleEn: 'Complete family feasts for big gatherings',
+    image: CATEGORY_IMAGES.offers,
+    sort: 4,
   },
   {
     id: 'sides',
@@ -87,8 +181,12 @@ export const CATEGORIES: {
     nameEn: 'Sides & Extras',
     subtitle: 'بطاطس سوري وثومية دمشقية أصلية',
     subtitleEn: 'Syrian fries & authentic Damascene garlic toum',
+    image: CATEGORY_IMAGES.sides,
+    sort: 5,
   },
 ];
+
+export const CATEGORIES = INITIAL_CATEGORIES;
 
 export const MENU_ITEMS: MenuItem[] = [
   // الشاورما السوري (6)
@@ -103,7 +201,10 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'shawarma',
     unit: 'ساندوتش',
     unitEn: 'Sandwich',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
+    pinnedBestSeller: true,
     sort: 1,
   },
   {
@@ -117,6 +218,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'shawarma',
     unit: 'ساندوتش',
     unitEn: 'Sandwich',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
     sort: 2,
   },
@@ -131,7 +234,10 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'shawarma',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
+    pinnedBestSeller: true,
     sort: 3,
   },
   {
@@ -145,6 +251,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'shawarma',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 4,
   },
   {
@@ -158,6 +266,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'shawarma',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 5,
   },
   {
@@ -171,6 +281,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'shawarma',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: 2,
     sort: 6,
   },
 
@@ -186,6 +298,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'ساندوتش',
     unitEn: 'Sandwich',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
     sort: 7,
   },
@@ -200,6 +314,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 8,
   },
   {
@@ -213,6 +329,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'ساندوتش',
     unitEn: 'Sandwich',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 9,
   },
   {
@@ -226,6 +344,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 10,
   },
   {
@@ -239,6 +359,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'ساندوتش',
     unitEn: 'Sandwich',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 11,
   },
   {
@@ -252,6 +374,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 12,
   },
   {
@@ -265,6 +389,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'western',
     unit: 'وجبة',
     unitEn: 'Meal',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
     sort: 13,
   },
@@ -281,7 +407,11 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'maria',
     unit: 'طلب',
     unitEn: 'Order',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
+    pinnedBestSeller: true,
+    bogoOffer: true,
     sort: 14,
   },
   {
@@ -295,6 +425,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'maria',
     unit: 'طلب',
     unitEn: 'Order',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 15,
   },
 
@@ -310,6 +442,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'offers',
     unit: 'صينية',
     unitEn: 'Tray',
+    isAvailable: true,
+    stockQuantity: -1,
     popular: true,
     sort: 16,
   },
@@ -324,6 +458,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'offers',
     unit: 'صينية',
     unitEn: 'Tray',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 17,
   },
 
@@ -339,6 +475,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'sides',
     unit: 'علبة',
     unitEn: 'Box',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 18,
   },
   {
@@ -352,6 +490,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'sides',
     unit: 'علبة',
     unitEn: 'Cup',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 19,
   },
   {
@@ -365,6 +505,8 @@ export const MENU_ITEMS: MenuItem[] = [
     category: 'sides',
     unit: 'علبة',
     unitEn: 'Cup',
+    isAvailable: true,
+    stockQuantity: -1,
     sort: 20,
   },
 ];
@@ -425,7 +567,103 @@ export const INITIAL_BRANCHES: Branch[] = [
   },
 ];
 
-// Kept for backward compatibility if any module reads initial branches directly
+export const INITIAL_DELIVERY_ZONES: DeliveryZone[] = [
+  {
+    id: 'zone-tanta-stadium',
+    name: 'طنطا — الاستاد والجامعة',
+    nameEn: 'Tanta — Stadium & University',
+    branchId: 'all',
+    deliveryFee: 30,
+    minOrder: 100,
+    deliveryTime: '30-45 دقيقة',
+    deliveryTimeEn: '30-45 min',
+    isActive: true,
+  },
+  {
+    id: 'zone-downtown',
+    name: 'وسط البلد والزمالك وجاردن سيتي',
+    nameEn: 'Downtown, Zamalek & Garden City',
+    branchId: 'downtown',
+    deliveryFee: 25,
+    minOrder: 100,
+    deliveryTime: '25-40 دقيقة',
+    deliveryTimeEn: '25-40 min',
+    isActive: true,
+  },
+  {
+    id: 'zone-nasr-heliopolis',
+    name: 'مدينة نصر ومصر الجديدة',
+    nameEn: 'Nasr City & Heliopolis',
+    branchId: 'all',
+    deliveryFee: 30,
+    minOrder: 120,
+    deliveryTime: '35-50 دقيقة',
+    deliveryTimeEn: '35-50 min',
+    isActive: true,
+  },
+  {
+    id: 'zone-imbaba-mohandessin',
+    name: 'إمبابة والمهندسين والدقي',
+    nameEn: 'Imbaba, Mohandessin & Dokki',
+    branchId: 'all',
+    deliveryFee: 25,
+    minOrder: 90,
+    deliveryTime: '30-45 دقيقة',
+    deliveryTimeEn: '30-45 min',
+    isActive: true,
+  },
+];
+
+export const INITIAL_COUPONS: Coupon[] = [
+  {
+    id: 'cpn-ahmed10',
+    code: 'AHMED10',
+    discountType: 'percent',
+    discountValue: 10,
+    applyTo: 'whole_order',
+    minOrder: 100,
+    expiryDate: '2027-12-31',
+    usageLimit: 500,
+    usedCount: 0,
+    isActive: true,
+  },
+  {
+    id: 'cpn-sham25',
+    code: 'SHAM25',
+    discountType: 'fixed',
+    discountValue: 25,
+    applyTo: 'whole_order',
+    minOrder: 200,
+    expiryDate: '2027-12-31',
+    usageLimit: 200,
+    usedCount: 0,
+    isActive: true,
+  },
+];
+
+export function generateTablesForBranch(branchId: string, count: number): RestaurantTable[] {
+  const safeCount = Math.max(0, Math.min(80, Math.round(count)));
+  const tables: RestaurantTable[] = [];
+  for (let i = 1; i <= safeCount; i++) {
+    const seats: 2 | 4 | 6 = i % 5 === 0 ? 6 : i % 3 === 0 ? 2 : 4;
+    tables.push({
+      id: `tbl_${branchId}_${i}`,
+      branchId,
+      tableNumber: i,
+      seats,
+      status: 'available',
+    });
+  }
+  return tables;
+}
+
+export const INITIAL_TABLES: RestaurantTable[] = [
+  ...generateTablesForBranch('downtown', 15),
+  ...generateTablesForBranch('heliopolis', 12),
+  ...generateTablesForBranch('nasr-city', 10),
+  ...generateTablesForBranch('imbaba', 8),
+];
+
 export const BRANCHES: Branch[] = INITIAL_BRANCHES;
 
 export const INITIAL_REVIEWS: CustomerReview[] = [
@@ -456,17 +694,17 @@ export const INITIAL_REVIEWS: CustomerReview[] = [
 ];
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
-  new: 'قيد المراجعة',
-  preparing: 'جاري التحضير',
-  delivering: 'مع المندوب',
-  delivered: 'تم التسليم',
+  new: 'تم الاستلام',
+  preparing: 'قيد التجهيز',
+  delivering: 'مع الدليفري',
+  delivered: 'تم التوصيل',
   cancelled: 'ملغي',
 };
 
 export const ORDER_STATUS_LABELS_EN: Record<OrderStatus, string> = {
   new: 'Received',
   preparing: 'Preparing',
-  delivering: 'With Courier',
+  delivering: 'With Delivery',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
 };
@@ -475,14 +713,14 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: 'كاش عند الاستلام',
   vodafone_cash: 'فودافون كاش',
   instapay: 'إنستا باي',
-  online_card: 'بطاقة بنكية أونلاين',
+  online_card: 'فيزا / بطاقة أونلاين',
 };
 
 export const PAYMENT_METHOD_LABELS_EN: Record<PaymentMethod, string> = {
   cash: 'Cash on Delivery',
   vodafone_cash: 'Vodafone Cash',
   instapay: 'InstaPay',
-  online_card: 'Online Card',
+  online_card: 'Visa / Online Card',
 };
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
@@ -512,7 +750,25 @@ export function normalizePhoneKey(raw: string): string {
   return digits;
 }
 
-export function getWhatsAppUrl(text: string, whatsappDigits?: string): string {
-  const cleanDigits = (whatsappDigits || BRAND.whatsappDigits).replace(/[^\d]/g, '') || BRAND.whatsappDigits;
+export function getWhatsAppUrl(text: string, whatsappRaw?: string): string {
+  const cleanDigits =
+    (whatsappRaw || BRAND.whatsappDigits).replace(/[\s+()-]/g, '').replace(/[^\d]/g, '') ||
+    BRAND.whatsappDigits.replace(/[^\d]/g, '');
   return `https://wa.me/${cleanDigits}?text=${encodeURIComponent(text)}`;
+}
+
+export function getCustomerWhatsAppUrl(customerPhone: string, text: string): string {
+  const digits = normalizePhoneKey(customerPhone);
+  const intl = digits.startsWith('01') ? `2${digits}` : digits;
+  return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
+}
+
+export function maskPhoneForRole(phone: string, role?: UserRole): string {
+  if (!phone) return '—';
+  if (role === 'delivery') {
+    const clean = phone.trim();
+    if (clean.length <= 4) return clean;
+    return `*******${clean.slice(-4)}`;
+  }
+  return phone;
 }
