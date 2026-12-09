@@ -1,0 +1,16 @@
+name = "restaurant-website"
+compatibility_date = "2025-01-01"
+main = "worker.js"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nimr_db"
+database_id = "1d07bf43-a9ce-4cc6-9741-bd1349033c5f"
+
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "nimr-images"
+
+[assets]
+directory = "./out"
+binding = "ASSETS"
