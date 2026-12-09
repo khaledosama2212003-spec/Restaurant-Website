@@ -105,12 +105,14 @@ export interface RestaurantSettings {
   heroTitleEn: string;
   heroSubtitleAr: string;
   heroSubtitleEn: string;
+  logoUrl?: string;
   heroSlides: HeroSlide[];
   socialLinks: SocialLinks;
   workingHours: WorkingHoursConfig;
   requireTableDeposit: boolean;
   tableDepositAmount: number;
   globalTheme: ThemeConfig;
+  themeCustomizedV2?: boolean;
 }
 
 export interface PushNotificationRecord {

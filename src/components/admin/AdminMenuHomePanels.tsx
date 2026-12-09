@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { formatEgp } from '../../data/restaurant';
+import { BRAND_LOGO, formatEgp } from '../../data/restaurant';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useStore } from '../../store/useStore';
 import { CategoryId, HeroSlide, MenuCategory, MenuItem } from '../../types';
@@ -54,6 +54,7 @@ export function AdminMenuManagerPanel() {
   const [itemDesc, setItemDesc] = useState('');
   const [itemDescEn, setItemDescEn] = useState('');
   const [itemPrice, setItemPrice] = useState('');
+  const [itemCost, setItemCost] = useState('');
   const [itemUnit, setItemUnit] = useState('وجبة');
   const [itemCategory, setItemCategory] = useState<CategoryId>(categories[0]?.id || 'shawarma');
   const [itemStock, setItemStock] = useState('-1');
@@ -126,6 +127,7 @@ export function AdminMenuManagerPanel() {
     setItemDesc('');
     setItemDescEn('');
     setItemPrice('');
+    setItemCost('');
     setItemUnit('وجبة');
     setItemCategory(categories[0]?.id || 'shawarma');
     setItemStock('-1');
@@ -140,12 +142,18 @@ export function AdminMenuManagerPanel() {
     e.preventDefault();
     setItemMsg('');
     const stockNum = Number(itemStock);
+    const parsedPrice = Number(itemPrice);
+    const parsedCost =
+      itemCost.trim() !== '' && !Number.isNaN(Number(itemCost)) && Number(itemCost) >= 0
+        ? Number(itemCost)
+        : undefined;
     const payload = {
       name: itemName,
       nameEn: itemNameEn,
       desc: itemDesc,
       descEn: itemDescEn,
-      price: Number(itemPrice),
+      price: parsedPrice,
+      cost: parsedCost,
       unit: itemUnit,
       category: itemCategory,
       stockQuantity: Number.isNaN(stockNum) ? -1 : stockNum,
@@ -159,13 +167,24 @@ export function AdminMenuManagerPanel() {
       setItemMsg(res.error || t('تعذر حفظ الصنف.', 'Could not save item.'));
       return;
     }
+    const marginNote =
+      !editingItem && parsedCost !== undefined
+        ? (() => {
+            const diff = Math.round((parsedPrice - parsedCost) * 100) / 100;
+            const pct = parsedPrice > 0 ? ((diff / parsedPrice) * 100).toFixed(1) : '0.0';
+            return t(
+              ` (هامش الربح: ${diff >= 0 ? '+' : ''}${diff} ج · ${pct}%)`,
+              ` (Margin: ${diff >= 0 ? '+' : ''}${diff} EGP · ${pct}%)`
+            );
+          })()
+        : '';
     resetItemForm();
     setItemMsg(
       editingItem
         ? t('تم تحديث الصنف بنجاح.', 'Menu item updated.')
-        : t('تمت إضافة الصنف وإرسال إشعار للعملاء.', 'Item added & notification dispatched.')
+        : `${t('تمت إضافة الصنف وإرسال إشعار للعملاء.', 'Item added & notification dispatched.')}${marginNote}`
     );
-    window.setTimeout(() => setItemMsg(''), 3000);
+    window.setTimeout(() => setItemMsg(''), 3500);
   };
 
   const displayedItems = menuItems.filter((m) => filterCat === 'all' || m.category === filterCat);
@@ -251,7 +270,7 @@ export function AdminMenuManagerPanel() {
             type="submit"
             className="w-full rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-extrabold text-[#D4A43A]"
           >
-            {editingCat ? t('حفظ تعديل القسم', 'Save Category') : t('إضافة القسم', 'Add Category')}
+            {editingCat ? t('حفظ تعديل القسم', 'Save Category') : t('إضافة قسم', 'Add Category')}
           </button>
         </form>
 
@@ -371,7 +390,7 @@ export function AdminMenuManagerPanel() {
             className="gb-input text-left"
           />
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="col-span-2">
               <label className="mb-1 block text-[11px] font-bold">{t('القسم', 'Category')}</label>
               <select
@@ -387,17 +406,30 @@ export function AdminMenuManagerPanel() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-bold">{t('السعر', 'Price')} *</label>
+              <label className="mb-1 block text-[11px] font-bold">{t('سعر البيع', 'Sell Price')} *</label>
               <input
                 type="number"
                 required
                 min={1}
+                step="any"
                 value={itemPrice}
                 onChange={(e) => setItemPrice(e.target.value)}
                 className="gb-input font-mono-num"
               />
             </div>
             <div>
+              <label className="mb-1 block text-[11px] font-bold">{t('تكلفة الصنف', 'Item Cost')}</label>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                placeholder={t('اختياري', 'Optional')}
+                value={itemCost}
+                onChange={(e) => setItemCost(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+            <div className="col-span-2 sm:col-span-1">
               <label className="mb-1 block text-[11px] font-bold">{t('الوحدة', 'Unit')}</label>
               <input
                 type="text"
@@ -407,6 +439,36 @@ export function AdminMenuManagerPanel() {
               />
             </div>
           </div>
+
+          {itemPrice.trim() !== '' &&
+            itemCost.trim() !== '' &&
+            !Number.isNaN(Number(itemPrice)) &&
+            !Number.isNaN(Number(itemCost)) && (() => {
+              const sell = Number(itemPrice);
+              const cost = Number(itemCost);
+              const profit = Math.round((sell - cost) * 100) / 100;
+              const pct = sell > 0 ? ((profit / sell) * 100).toFixed(1) : '0.0';
+              const isLoss = profit < 0;
+              return (
+                <div
+                  className={`rounded-xl border px-3 py-2 text-xs font-extrabold ${
+                    isLoss
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {isLoss
+                    ? t(
+                        `هامش الربح المتوقع: ${profit} ج - نسبة ${pct}% ⚠️ خسارة! زود سعر البيع`,
+                        `Expected Margin: ${profit} EGP (${pct}%) ⚠️ Loss! Increase selling price`
+                      )
+                    : t(
+                        `هامش الربح المتوقع: +${profit} ج - نسبة ${pct}%`,
+                        `Expected Profit Margin: +${profit} EGP (${pct}%)`
+                      )}
+                </div>
+              );
+            })()}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -489,7 +551,7 @@ export function AdminMenuManagerPanel() {
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#D4A43A] py-3 text-xs font-black text-[#0D0C0B]"
           >
             <Plus className="h-4 w-4" />
-            <span>{editingItem ? t('حفظ التعديلات', 'Save Changes') : t('إضافة للمنيو', 'Add Item')}</span>
+            <span>{editingItem ? t('حفظ التعديلات', 'Save Changes') : t('إضافة صنف', 'Add Item')}</span>
           </button>
         </form>
 
@@ -594,6 +656,7 @@ export function AdminMenuManagerPanel() {
                         setItemDesc(item.desc);
                         setItemDescEn(item.descEn || '');
                         setItemPrice(String(item.price));
+                        setItemCost(typeof item.cost === 'number' ? String(item.cost) : '');
                         setItemUnit(item.unit);
                         setItemCategory(item.category);
                         setItemStock(String(item.stockQuantity));
@@ -638,15 +701,36 @@ export function AdminHomepagePanel() {
   const [heroTitleEn, setHeroTitleEn] = useState(restaurantSettings.heroTitleEn);
   const [heroSubtitleAr, setHeroSubtitleAr] = useState(restaurantSettings.heroSubtitleAr);
   const [heroSubtitleEn, setHeroSubtitleEn] = useState(restaurantSettings.heroSubtitleEn);
+  const [logoUrl, setLogoUrl] = useState<string>(restaurantSettings.logoUrl || '');
+  const [logoMsg, setLogoMsg] = useState('');
 
   const [hotlineVal, setHotlineVal] = useState(restaurantSettings.hotline || '12554');
   const [showHotlineVal, setShowHotlineVal] = useState(restaurantSettings.showHotline !== false);
   const [hotlineError, setHotlineError] = useState('');
 
+  const [fbLink, setFbLink] = useState(restaurantSettings.socialLinks?.facebook || '');
+  const [igLink, setIgLink] = useState(restaurantSettings.socialLinks?.instagram || '');
+  const [ttLink, setTtLink] = useState(restaurantSettings.socialLinks?.tiktok || '');
+
   const [slides, setSlides] = useState<HeroSlide[]>(restaurantSettings.heroSlides || []);
   const [newSlideUrl, setNewSlideUrl] = useState('');
   const [newSlideCaption, setNewSlideCaption] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoMsg('');
+    try {
+      const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 500, 100 * 1024);
+      setLogoUrl(dataUrl);
+      setLogoMsg(
+        `${t('تم تجهيز الشعار بنجاح', 'Logo ready')} (${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)})`
+      );
+    } catch (err) {
+      setLogoMsg(err instanceof Error ? err.message : t('تعذر تحميل صورة الشعار.', 'Could not load logo.'));
+    }
+  };
 
   const handleUploadSlide = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -705,12 +789,18 @@ export function AdminHomepagePanel() {
       heroTitleEn: heroTitleEn.trim(),
       heroSubtitleAr: heroSubtitleAr.trim(),
       heroSubtitleEn: heroSubtitleEn.trim(),
+      logoUrl: logoUrl.trim() || undefined,
       hotline: cleanHotline,
       showHotline: showHotlineVal,
+      socialLinks: {
+        facebook: fbLink.trim(),
+        instagram: igLink.trim(),
+        tiktok: ttLink.trim(),
+      },
       heroSlides: slides.slice(0, 10),
     });
     if (res.ok) {
-      setSavedMsg(t('تم حفظ إعدادات الصفحة الرئيسية بنجاح.', 'Homepage settings saved!'));
+      setSavedMsg(t('تم حفظ اسم المطعم والشعار وإعدادات الصفحة الرئيسية بنجاح.', 'Restaurant name, logo & homepage settings saved!'));
       window.setTimeout(() => setSavedMsg(''), 3000);
     }
   };
@@ -721,8 +811,44 @@ export function AdminHomepagePanel() {
         <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
           <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
             <Sparkles className="h-4.5 w-4.5 text-[#9C6F14]" />
-            <span>{t('نصوص البانر الرئيسي وعدد الفروع', 'Hero Text & Branch Count')}</span>
+            <span>{t('اسم المطعم والشعار ونصوص البانر', 'Restaurant Name, Logo & Hero Text')}</span>
           </h2>
+
+          {/* Logo Upload & Live Preview */}
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3.5">
+            <img
+              src={logoUrl || BRAND_LOGO}
+              alt={heroTitleAr || t('شعار المطعم', 'Restaurant Logo')}
+              className="h-16 w-16 shrink-0 rounded-2xl border-2 border-[#D4A43A]/60 bg-white object-cover"
+            />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <p className="text-xs font-black text-[#12100E]">
+                {t('صورة الشعار (Logo)', 'Restaurant Logo Image')}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A]">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>{t('اختيار صورة الشعار', 'Choose Logo')}</span>
+                  <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogoUrl('');
+                      setLogoMsg('');
+                    }}
+                    className="rounded-xl border border-[#12100E]/15 bg-white px-3 py-2 text-[11px] font-bold text-[#9E1C22]"
+                  >
+                    {t('استعادة الشعار الافتراضي', 'Restore Default')}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-[#12100E]/60">
+                {logoMsg || t('اختر صورة PNG أو JPG لتحديث الشعار في الهيدر وكود QR فوراً.', 'Choose PNG or JPG to update header & QR logos instantly.')}
+              </p>
+            </div>
+          </div>
 
           <div>
             <label className="mb-1 block text-xs font-bold">
@@ -740,7 +866,7 @@ export function AdminHomepagePanel() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-bold">{t('العنوان الرئيسي (عربي)', 'Hero Title (AR)')}</label>
+              <label className="mb-1 block text-xs font-bold">{t('اسم المطعم / العنوان (عربي)', 'Restaurant Name / Title (AR)')}</label>
               <input
                 type="text"
                 value={heroTitleAr}
@@ -749,7 +875,7 @@ export function AdminHomepagePanel() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold">{t('العنوان الرئيسي (إنجليزي)', 'Hero Title (EN)')}</label>
+              <label className="mb-1 block text-xs font-bold">{t('اسم المطعم / العنوان (EN)', 'Restaurant Name / Title (EN)')}</label>
               <input
                 type="text"
                 dir="ltr"
@@ -831,6 +957,48 @@ export function AdminHomepagePanel() {
               <Phone className="h-4 w-4" />
               <span>{hotlineVal || '12554'}</span>
               <span className="text-[10px] opacity-75">({showHotlineVal ? t('ظاهر في الموقع', 'Visible') : t('مخفي', 'Hidden')})</span>
+            </div>
+          </div>
+
+          {/* Social Links inside the same Homepage Settings form */}
+          <div className="space-y-3 border-t border-[#12100E]/10 pt-4">
+            <h3 className="text-sm font-black text-[#12100E]">
+              {t('روابط التواصل الاجتماعي', 'Social Media Links')}
+            </h3>
+            <div className="grid grid-cols-1 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold">Facebook</label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={fbLink}
+                  onChange={(e) => setFbLink(e.target.value)}
+                  placeholder="https://facebook.com/..."
+                  className="gb-input text-left"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold">Instagram</label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={igLink}
+                  onChange={(e) => setIgLink(e.target.value)}
+                  placeholder="https://instagram.com/..."
+                  className="gb-input text-left"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold">TikTok</label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={ttLink}
+                  onChange={(e) => setTtLink(e.target.value)}
+                  placeholder="https://tiktok.com/..."
+                  className="gb-input text-left"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1002,20 +1170,33 @@ export function AdminCouponsOffersPanel() {
     window.setTimeout(() => setMsg(''), 2500);
   };
 
+  const [showCouponForm, setShowCouponForm] = useState(true);
   const bogoItems = menuItems.filter((m) => m.bogoOffer);
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Discount Codes CRUD */}
       <div className="space-y-4 lg:col-span-7">
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] px-5 py-3.5">
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <Tag className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('إدارة أكواد الخصم', 'Discount Codes')}</span>
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowCouponForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A43A] px-4 py-2 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t('إضافة كود خصم', 'Add Discount Code')}</span>
+          </button>
+        </div>
+
+        {showCouponForm && (
         <form
           onSubmit={handleAddCoupon}
           className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
         >
-          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
-            <Tag className="h-4.5 w-4.5 text-[#9C6F14]" />
-            <span>{t('إنشاء كود خصم جديد', 'Create Discount Code')}</span>
-          </h2>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
@@ -1172,6 +1353,7 @@ export function AdminCouponsOffersPanel() {
             {t('حفظ كود الخصم', 'Save Discount Code')}
           </button>
         </form>
+        )}
 
         <div className="space-y-2.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
           <h3 className="text-sm font-black text-[#12100E]">

@@ -15,6 +15,7 @@ export default function QrPage() {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://elmotam.pages.dev';
   const menuUrl = buildMenuLinkUrl(origin, 'all', undefined, false);
   const qrUrl = buildMenuLinkUrl(origin, 'all', undefined, true);
+  const siteLogo = restaurantSettings.logoUrl || BRAND_LOGO;
   const restaurantName =
     lang === 'en'
       ? restaurantSettings.heroTitleEn || BRAND.englishName
@@ -37,7 +38,7 @@ export default function QrPage() {
         url: qrUrl,
         filename: 'alnimr-menu-qr.png',
         fgColor: '#000000',
-        logoSrc: BRAND_LOGO,
+        logoSrc: siteLogo,
         includeLogo: true,
       });
     } finally {
@@ -55,7 +56,7 @@ export default function QrPage() {
         scanPrompt: t('امسح الكود وشوف المنيو', 'Scan the QR Code to View the Menu'),
         filename: 'alnimr-menu-qr.pdf',
         fgColor: '#000000',
-        logoSrc: BRAND_LOGO,
+        logoSrc: siteLogo,
         includeLogo: true,
       });
     } finally {
@@ -79,7 +80,7 @@ export default function QrPage() {
       <div className="no-print mx-auto max-w-lg py-6 text-center">
         <div className="keep-white rounded-3xl border border-[#12100E]/15 bg-white p-8 text-[#12100E] shadow-lg">
           <img
-            src={BRAND_LOGO}
+            src={siteLogo}
             alt={restaurantName}
             referrerPolicy="no-referrer"
             className="mx-auto h-16 w-16 rounded-full border-2 border-[#D4A43A] object-cover"
@@ -97,7 +98,7 @@ export default function QrPage() {
               fgColor="#000000"
               level="H"
               imageSettings={{
-                src: BRAND_LOGO,
+                src: siteLogo,
                 height: 54,
                 width: 54,
                 excavate: true,
@@ -180,7 +181,7 @@ export default function QrPage() {
           }}
         >
           <img
-            src={BRAND_LOGO}
+            src={siteLogo}
             alt={restaurantName}
             referrerPolicy="no-referrer"
             style={{
@@ -211,7 +212,7 @@ export default function QrPage() {
               fgColor="#000000"
               level="H"
               imageSettings={{
-                src: BRAND_LOGO,
+                src: siteLogo,
                 height: 64,
                 width: 64,
                 excavate: true,

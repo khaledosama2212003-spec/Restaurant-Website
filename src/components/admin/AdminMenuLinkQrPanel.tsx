@@ -47,6 +47,7 @@ export function AdminMenuLinkQrPanel() {
   const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://elmotam.pages.dev';
+  const siteLogo = restaurantSettings.logoUrl || BRAND_LOGO;
   const restaurantName =
     lang === 'en'
       ? restaurantSettings.heroTitleEn || BRAND.englishName
@@ -140,7 +141,7 @@ export function AdminMenuLinkQrPanel() {
         url: qrEncodedUrl,
         filename: `alnimr-qr-${slug}.png`,
         fgColor: qrFgColor,
-        logoSrc: BRAND_LOGO,
+        logoSrc: siteLogo,
         includeLogo,
       });
     } finally {
@@ -166,7 +167,7 @@ export function AdminMenuLinkQrPanel() {
         scanPrompt: t('امسح الكود وشوف المنيو', 'Scan QR Code to View Menu'),
         filename: `alnimr-qr-${slug}.pdf`,
         fgColor: qrFgColor,
-        logoSrc: BRAND_LOGO,
+        logoSrc: siteLogo,
         includeLogo,
       });
     } finally {
@@ -434,7 +435,7 @@ export function AdminMenuLinkQrPanel() {
             {linkOnlyNoQr ? (
               <div className="keep-white w-full max-w-md space-y-4 rounded-2xl border border-[#12100E]/15 bg-white p-8 text-center text-[#12100E]">
                 <img
-                  src={BRAND_LOGO}
+                  src={siteLogo}
                   alt={restaurantName}
                   referrerPolicy="no-referrer"
                   className="mx-auto h-16 w-16 rounded-full border border-[#D4A43A]/60 object-cover"
@@ -472,7 +473,7 @@ export function AdminMenuLinkQrPanel() {
                 {/* Pure White Printable QR Card Preview (immune to Dark Mode) */}
                 <div className="keep-white mx-auto flex max-w-md flex-col items-center rounded-2xl border border-[#12100E]/15 bg-white p-6 text-center text-[#12100E] shadow-sm">
                   <img
-                    src={BRAND_LOGO}
+                    src={siteLogo}
                     alt={restaurantName}
                     referrerPolicy="no-referrer"
                     className="h-16 w-16 rounded-full border-2 border-[#D4A43A] object-cover"
@@ -490,7 +491,7 @@ export function AdminMenuLinkQrPanel() {
                       imageSettings={
                         includeLogo
                           ? {
-                              src: BRAND_LOGO,
+                              src: siteLogo,
                               height: 54,
                               width: 54,
                               excavate: true,
@@ -609,7 +610,7 @@ export function AdminMenuLinkQrPanel() {
             }}
           >
             <img
-              src={BRAND_LOGO}
+              src={siteLogo}
               alt={restaurantName}
               referrerPolicy="no-referrer"
               style={{
@@ -645,7 +646,7 @@ export function AdminMenuLinkQrPanel() {
                 imageSettings={
                   includeLogo
                     ? {
-                        src: BRAND_LOGO,
+                        src: siteLogo,
                         height: 64,
                         width: 64,
                         excavate: true,

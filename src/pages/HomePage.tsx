@@ -734,8 +734,8 @@ export default function HomePage({
           <div className="space-y-1">
             <p className="text-sm font-black text-[#D4A43A]">
               {t(
-                `${BRAND.name} · منذ ${BRAND.since}`,
-                `${BRAND.englishName} · Since ${BRAND.since}`
+                `${restaurantSettings.heroTitleAr || BRAND.name} · منذ ${BRAND.since}`,
+                `${restaurantSettings.heroTitleEn || BRAND.englishName} · Since ${BRAND.since}`
               )}
             </p>
             <p className="max-w-lg leading-relaxed text-[#FAF6EE]/75">

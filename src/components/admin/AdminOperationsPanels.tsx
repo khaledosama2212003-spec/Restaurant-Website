@@ -4,20 +4,20 @@ import {
   Clock,
   CreditCard,
   KeyRound,
+  Lock,
   MapPin,
   MessageCircle,
-  Phone,
   Plus,
   Search,
-  Share2,
   ShieldCheck,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
-import { DEFAULT_PERMISSIONS_BY_ROLE, formatEgp } from '../../data/restaurant';
+import { BRAND, DEFAULT_PERMISSIONS_BY_ROLE, formatEgp } from '../../data/restaurant';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useStore } from '../../store/useStore';
-import { PermissionKey, UserPermissions, UserRole } from '../../types';
+import { UserRole } from '../../types';
 
 /* ==================== 1. TABLES & DEPOSIT MANAGER ==================== */
 export function AdminTablesPanel() {
@@ -374,7 +374,6 @@ export function AdminSettingsOpsPanel() {
     branches,
     deliveryZones,
     restaurantSettings,
-    isUsingDefaultAdminPassword,
     changeAdminPassword,
     updateRestaurantSettings,
     addDeliveryZone,
@@ -483,12 +482,7 @@ export function AdminSettingsOpsPanel() {
             <span>{t('طرق الدفع وأرقام المحافظ الإلكترونية', 'Payment Methods & Electronic Wallets')}</span>
           </h2>
 
-          <div className="space-y-2.5 border-t border-[#12100E]/10 pt-3">
-            <h3 className="flex items-center gap-1.5 text-sm font-black text-[#12100E]">
-              <CreditCard className="h-4 w-4 text-[#9C6F14]" />
-              <span>{t('طرق الدفع المتاحة وأرقام التحويل', 'Payment Methods & Wallet Numbers')}</span>
-            </h3>
-
+          <div className="space-y-3 border-t border-[#12100E]/10 pt-3">
             <div className="grid grid-cols-2 gap-2 text-xs font-bold">
               {[
                 { key: 'cash' as const, label: t('كاش عند الاستلام', 'Cash on Delivery') },
@@ -777,47 +771,81 @@ export function AdminSettingsOpsPanel() {
   );
 }
 
-/* ==================== 3. GRANULAR RBAC & PERMISSIONS PANEL ==================== */
+/* ==================== 3. TEAM & PERMISSIONS PANEL (STAFF ONLY) ==================== */
 export function AdminPermissionsPanel() {
-  const { usersList, upsertStaffUserByEmail, setUserRole, updateUserPermissions } = useStore();
+  const {
+    currentUser,
+    usersList,
+    branches,
+    upsertStaffUserByEmail,
+    setUserRole,
+    deleteStaffUser,
+  } = useStore();
   const { lang, t } = useLanguage();
 
-  const [email, setEmail] = useState('');
+  const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
-  const [role, setRole] = useState<UserRole>('cashier');
-  const [perms, setPerms] = useState<UserPermissions>({ ...DEFAULT_PERMISSIONS_BY_ROLE.cashier });
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<'admin' | 'cashier' | 'delivery'>('cashier');
+  const [branchId, setBranchId] = useState(branches[0]?.id || 'downtown');
   const [search, setSearch] = useState('');
   const [msg, setMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
 
-  const permLabels: { key: PermissionKey; ar: string; en: string }[] = [
-    { key: 'viewOrders', ar: 'عرض الطلبات', en: 'View Orders' },
-    { key: 'editMenu', ar: 'تعديل المنيو', en: 'Edit Menu' },
-    { key: 'manageBranches', ar: 'إدارة الفروع والطاولات', en: 'Manage Branches' },
-    { key: 'manageLoyalty', ar: 'إدارة كارت الولاء', en: 'Manage Loyalty' },
-    { key: 'sendNotifications', ar: 'إرسال الإشعارات', en: 'Send Notifications' },
-    { key: 'viewReports', ar: 'عرض التقارير', en: 'View Reports' },
-  ];
-
-  const handleRoleSelectChange = (newRole: UserRole) => {
-    setRole(newRole);
-    setPerms({ ...DEFAULT_PERMISSIONS_BY_ROLE[newRole] });
+  const roleDetails: Record<'admin' | 'cashier' | 'delivery', { labelAr: string; labelEn: string; permsAr: string; permsEn: string }> = {
+    admin: {
+      labelAr: 'إدارة',
+      labelEn: 'Admin',
+      permsAr: 'كل الصفحات والصلاحيات بالكامل',
+      permsEn: 'All pages and full permissions',
+    },
+    cashier: {
+      labelAr: 'كاشير',
+      labelEn: 'Cashier',
+      permsAr: 'الطلبات + الورديات + ملخص اليوم فقط',
+      permsEn: 'Orders + Shifts + Today Summary only',
+    },
+    delivery: {
+      labelAr: 'مندوب',
+      labelEn: 'Delivery',
+      permsAr: 'الطلبات الخاصة به فقط',
+      permsEn: 'Own assigned orders only',
+    },
   };
 
   const handleUpsert = (e: React.FormEvent) => {
     e.preventDefault();
     setMsg('');
-    const res = upsertStaffUserByEmail(email, name, role, perms);
+    setErrMsg('');
+    const res = upsertStaffUserByEmail(
+      email,
+      name,
+      role,
+      { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+      password,
+      branchId
+    );
     if (!res.ok) {
-      setMsg(res.error || t('تعذر حفظ الصلاحيات.', 'Could not save user permissions.'));
+      setErrMsg(res.error || t('تعذر حفظ الحساب.', 'Could not save account.'));
       return;
     }
-    setEmail('');
     setName('');
-    setMsg(t('تم إضافة/تحديث البريد الإلكتروني وصلاحياته بنجاح!', 'Email & permissions saved!'));
+    setEmail('');
+    setPassword('');
+    setRole('cashier');
+    setBranchId(branches[0]?.id || 'downtown');
+    setShowAddForm(false);
+    setMsg(t('تم إنشاء/تحديث حساب الموظف بنجاح!', 'Staff account saved successfully!'));
     window.setTimeout(() => setMsg(''), 3000);
   };
 
-  const filteredUsers = usersList.filter((u) => {
+  // STRICTLY filter OUT all customer accounts — show ONLY admin, cashier, delivery
+  const staffOnlyUsers = usersList.filter(
+    (u) => u.role === 'admin' || u.role === 'cashier' || u.role === 'delivery'
+  );
+
+  const filteredStaff = staffOnlyUsers.filter((u) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return u.email.toLowerCase().includes(q) || u.name.toLowerCase().includes(q);
@@ -825,81 +853,163 @@ export function AdminPermissionsPanel() {
 
   return (
     <div className="space-y-6">
-      <form
-        onSubmit={handleUpsert}
-        className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
-      >
-        <div className="flex items-center gap-2 text-[#9C6F14]">
-          <UserPlus className="h-5 w-5" />
-          <h2 className="text-base font-black text-[#12100E]">
-            {t('إضافة موظف أو حساب بالبريد الإلكتروني وتحديد صلاحياته', 'Assign Email Role & Granular Permissions')}
+      {/* Header + Single "إضافة حساب" Button */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <div>
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <ShieldCheck className="h-5 w-5 text-[#9C6F14]" />
+            <span>{t('الفريق والصلاحيات', 'Team & Permissions')}</span>
           </h2>
+          <p className="mt-0.5 text-xs text-[#12100E]/65">
+            {t(
+              'إدارة حسابات الإدارة والكاشير والمناديب فقط (لا يظهر العملاء هنا).',
+              'Manage Admin, Cashier, and Delivery staff accounts only.'
+            )}
+          </p>
         </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <input
-            type="email"
-            dir="ltr"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="staff@alnimr.eg"
-            className="gb-input text-left"
-          />
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t('الاسم (اختياري)', 'Name (Optional)')}
-            className="gb-input"
-          />
-          <select
-            value={role}
-            onChange={(e) => handleRoleSelectChange(e.target.value as UserRole)}
-            className="gb-input"
-          >
-            <option value="customer">{t('عميل (Customer)', 'Customer')}</option>
-            <option value="delivery">{t('مندوب توصيل (Delivery)', 'Delivery')}</option>
-            <option value="cashier">{t('كاشير (Cashier)', 'Cashier')}</option>
-            <option value="admin">{t('مدير / إدارة (Admin)', 'Admin')}</option>
-          </select>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {permLabels.map((p) => (
-            <label
-              key={p.key}
-              className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] px-3 py-2 text-xs font-bold"
-            >
-              <input
-                type="checkbox"
-                checked={perms[p.key]}
-                onChange={(e) =>
-                  setPerms((prev) => ({ ...prev, [p.key]: e.target.checked }))
-                }
-                className="accent-[#0D0C0B]"
-              />
-              <span>{lang === 'en' ? p.en : p.ar}</span>
-            </label>
-          ))}
-        </div>
-
-        {msg && <p className="text-xs font-extrabold text-[#1B6B3A]">{msg}</p>}
 
         <button
-          type="submit"
-          className="rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A]"
+          type="button"
+          onClick={() => {
+            setShowAddForm((prev) => !prev);
+            setErrMsg('');
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A43A] px-4 py-2.5 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
         >
-          {t('حفظ الصلاحيات للبريد الإلكتروني', 'Save Email Role & Permissions')}
+          {showAddForm ? <X className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
+          <span>{showAddForm ? t('إغلاق النموذج', 'Close Form') : t('إضافة حساب', 'Add Account')}</span>
         </button>
-      </form>
+      </div>
 
-      {/* Users & Staff Permissions Table */}
+      {msg && (
+        <p className="rounded-xl border border-[#1B6B3A]/25 bg-[#1B6B3A]/10 px-4 py-2.5 text-xs font-extrabold text-[#1B6B3A]">
+          {msg}
+        </p>
+      )}
+
+      {/* Create Email & Password Form */}
+      {showAddForm && (
+        <form
+          onSubmit={handleUpsert}
+          className="space-y-4 rounded-2xl border border-[#D4A43A]/45 bg-[#FFFDF9] p-5"
+        >
+          <div className="flex items-center gap-2 text-[#9C6F14]">
+            <Lock className="h-4.5 w-4.5" />
+            <h3 className="text-sm font-black text-[#12100E]">
+              {t('إنشاء إيميل وباسورد لحساب جديد', 'Create Email & Password')}
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('الاسم *', 'Name *')}</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t('مثال: محمد علي', 'Staff Name')}
+                className="gb-input"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('الإيميل *', 'Email *')}</label>
+              <input
+                type="email"
+                dir="ltr"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="staff@elmotam.com"
+                className="gb-input text-left"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('الباسورد *', 'Password *')}</label>
+              <input
+                type="password"
+                dir="ltr"
+                required
+                minLength={4}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••"
+                className="gb-input text-left"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('الصلاحية *', 'Role *')}</label>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'admin' | 'cashier' | 'delivery')}
+                className="gb-input"
+              >
+                <option value="admin">{t('إدارة', 'Admin')}</option>
+                <option value="cashier">{t('كاشير', 'Cashier')}</option>
+                <option value="delivery">{t('مندوب', 'Delivery')}</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">{t('الفرع *', 'Branch *')}</label>
+              <select
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                className="gb-input"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {lang === 'en' ? b.nameEn || b.name : b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-4 py-3 text-xs">
+            <span className="font-black text-[#9C6F14]">
+              {t('صلاحيات الدور المختار:', 'Role Permissions:')}{' '}
+            </span>
+            <span className="font-bold text-[#12100E]">
+              {lang === 'en' ? roleDetails[role].permsEn : roleDetails[role].permsAr}
+            </span>
+          </div>
+
+          {errMsg && <p className="text-xs font-extrabold text-[#9E1C22]">{errMsg}</p>}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              className="rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A]"
+            >
+              {t('حفظ الحساب', 'Save Account')}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Role Permissions Summary Strip */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {(['admin', 'cashier', 'delivery'] as const).map((rKey) => (
+          <div key={rKey} className="rounded-xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5 text-xs">
+            <p className="font-black text-[#9C6F14]">
+              {lang === 'en' ? roleDetails[rKey].labelEn : roleDetails[rKey].labelAr}
+            </p>
+            <p className="mt-1 font-bold text-[#12100E]/75">
+              {lang === 'en' ? roleDetails[rKey].permsEn : roleDetails[rKey].permsAr}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      {/* Single Staff Team List */}
       <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="flex items-center gap-2 text-base font-black text-[#12100E]">
-            <ShieldCheck className="h-4.5 w-4.5 text-[#9C6F14]" />
-            <span>{t('الحسابات المسجلة وصلاحياتها', 'Users & Staff Permissions')} ({filteredUsers.length})</span>
+          <h3 className="text-base font-black text-[#12100E]">
+            {t('حسابات الفريق (إدارة / كاشير / مندوب)', 'Team Accounts')} ({filteredStaff.length})
           </h3>
           <div className="relative w-full sm:w-64">
             <Search
@@ -917,52 +1027,66 @@ export function AdminPermissionsPanel() {
           </div>
         </div>
 
-        <div className="space-y-3">
-          {filteredUsers.map((u) => (
-            <div
-              key={u.uid}
-              className="space-y-2.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-black text-[#12100E]">{u.name}</p>
-                  <p className="font-mono-num text-xs text-[#12100E]/65">{u.email}</p>
-                </div>
-                <select
-                  value={u.role}
-                  onChange={(e) => setUserRole(u.uid, e.target.value as UserRole)}
-                  className="gb-input !w-auto !min-h-[38px] !py-1 text-xs font-extrabold"
-                >
-                  <option value="customer">{t('عميل', 'Customer')}</option>
-                  <option value="delivery">{t('دليفري', 'Delivery')}</option>
-                  <option value="cashier">{t('كاشير', 'Cashier')}</option>
-                  <option value="admin">{t('إدارة', 'Admin')}</option>
-                </select>
-              </div>
+        <div className="space-y-2.5">
+          {filteredStaff.map((u) => {
+            const rKey = (u.role === 'admin' || u.role === 'cashier' || u.role === 'delivery'
+              ? u.role
+              : 'cashier') as 'admin' | 'cashier' | 'delivery';
+            const branch = branches.find((b) => b.id === u.preferredBranchId);
+            const isOwner = u.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase();
+            const isSelf = currentUser?.uid === u.uid;
 
-              <div className="flex flex-wrap gap-2 border-t border-[#12100E]/8 pt-2">
-                {permLabels.map((p) => (
-                  <label
-                    key={p.key}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#12100E]/10 bg-white px-2.5 py-1 text-[11px] font-bold"
+            return (
+              <div
+                key={u.uid}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-black text-[#12100E]">{u.name}</p>
+                    <span className="rounded-md bg-[#0D0C0B] px-2 py-0.5 text-[10px] font-black text-[#D4A43A]">
+                      {lang === 'en' ? roleDetails[rKey].labelEn : roleDetails[rKey].labelAr}
+                    </span>
+                    {branch && (
+                      <span className="rounded-md border border-[#12100E]/12 bg-white px-2 py-0.5 text-[10px] font-bold text-[#12100E]/75">
+                        {lang === 'en' ? branch.nameEn || branch.name : branch.name}
+                      </span>
+                    )}
+                  </div>
+                  <p dir="ltr" className="font-mono-num text-xs text-right text-[#12100E]/70">
+                    {u.email}
+                  </p>
+                  <p className="text-[11px] font-semibold text-[#9C6F14]">
+                    {lang === 'en' ? roleDetails[rKey].permsEn : roleDetails[rKey].permsAr}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    value={rKey}
+                    disabled={isOwner}
+                    onChange={(e) => setUserRole(u.uid, e.target.value as UserRole)}
+                    className="gb-input !w-auto !min-h-[38px] !py-1 text-xs font-extrabold disabled:opacity-60"
                   >
-                    <input
-                      type="checkbox"
-                      checked={Boolean(u.permissions?.[p.key])}
-                      onChange={(e) =>
-                        updateUserPermissions(u.uid, {
-                          ...u.permissions,
-                          [p.key]: e.target.checked,
-                        })
-                      }
-                      className="accent-[#0D0C0B]"
-                    />
-                    <span>{lang === 'en' ? p.en : p.ar}</span>
-                  </label>
-                ))}
+                    <option value="admin">{t('إدارة', 'Admin')}</option>
+                    <option value="cashier">{t('كاشير', 'Cashier')}</option>
+                    <option value="delivery">{t('مندوب', 'Delivery')}</option>
+                  </select>
+
+                  {!isOwner && !isSelf && (
+                    <button
+                      type="button"
+                      onClick={() => deleteStaffUser(u.uid)}
+                      className="rounded-lg border border-[#9E1C22]/25 bg-white p-2 text-[#9E1C22] hover:bg-[#9E1C22] hover:text-white"
+                      title={t('حذف الحساب', 'Delete Account')}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { AlertTriangle, Bell, CheckCircle2, X } from 'lucide-react';
 import AuthModal from './components/AuthModal';
 import FoodRatingModal from './components/FoodRatingModal';
 import ProductModal from './components/ProductModal';
 import PushPermissionBanner from './components/PushPermissionBanner';
 import SplashScreen from './components/SplashScreen';
 import TopHeader from './components/TopHeader';
-import { LanguageProvider } from './i18n/LanguageContext';
+import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import AccountPage from './pages/AccountPage';
 import AdminLoginPage from './pages/AdminLoginPage';
 import AdminPage from './pages/AdminPage';
@@ -56,15 +57,19 @@ function getInitialCategoryFromUrl(): CategoryId | 'all' {
 
 function AppShell() {
   const {
+    currentUser,
     addToCart,
     branches,
     categories,
     myOrders,
+    liveAlerts,
+    dismissAlert,
     submitOrderFoodRating,
     setPreselectedBranchId,
     recordQrScan,
     recordMenuLinkOpen,
   } = useStore();
+  const { t } = useLanguage();
   const [showSplash, setShowSplash] = useState(true);
   const [activePage, setActivePage] = useState<AppPage>(resolveInitialPage);
   const [menuCategory, setMenuCategory] = useState<CategoryId | 'all'>(getInitialCategoryFromUrl);
@@ -164,6 +169,15 @@ function AppShell() {
       setRatingOrder(candidate);
     }
   }, [myOrders, dismissedRatingIds, ratingOrder, activePage, isSecretLoginRoute]);
+
+  useEffect(() => {
+    if (liveAlerts.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const oldest = liveAlerts[liveAlerts.length - 1];
+      if (oldest) dismissAlert(oldest.id);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [liveAlerts, dismissAlert]);
 
   const navigate = (page: AppPage, categoryFilter?: CategoryId | 'all') => {
     if (categoryFilter) {
@@ -283,6 +297,60 @@ function AppShell() {
         }}
         onSubmit={submitOrderFoodRating}
       />
+
+      {!isSecretLoginRoute &&
+        !(activePage === 'cashier' && currentUser?.role !== 'delivery') &&
+        liveAlerts.length > 0 && (
+          <div className="no-print pointer-events-none fixed bottom-20 left-4 right-4 z-50 space-y-2.5 sm:bottom-6 sm:left-6 sm:right-auto sm:w-96">
+            {liveAlerts.slice(0, 4).map((alert) => {
+              const isCancel = alert.type === 'order_cancelled';
+              const isStatus = alert.type === 'order_status';
+              return (
+                <div
+                  key={alert.id}
+                  className={`pointer-events-auto flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-xs shadow-2xl transition ${
+                    isCancel
+                      ? 'border-[#9E1C22]/40 bg-[#FFFDF9] text-[#9E1C22]'
+                      : isStatus
+                      ? 'border-[#1B6B3A]/50 bg-[#0D0C0B] text-[#FAF6EE]'
+                      : 'border-[#D4A43A]/55 bg-[#0D0C0B] text-[#FAF6EE]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (alert.targetPage) navigate(alert.targetPage);
+                      dismissAlert(alert.id);
+                    }}
+                    className="flex flex-1 items-start gap-2.5 text-start"
+                  >
+                    {isCancel ? (
+                      <AlertTriangle className="mt-0.5 h-4.5 w-4.5 shrink-0" />
+                    ) : isStatus ? (
+                      <CheckCircle2 className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#4ADE80]" />
+                    ) : (
+                      <Bell className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#D4A43A]" />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-black leading-snug">{alert.title}</p>
+                      <p className="text-[11px] font-medium opacity-80 leading-snug">
+                        {alert.detail}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(alert.id)}
+                    className="rounded-lg p-1 opacity-70 hover:bg-white/10 hover:opacity-100"
+                    aria-label={t('إغلاق الإشعار', 'Dismiss notification')}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
     </div>
   );
 }

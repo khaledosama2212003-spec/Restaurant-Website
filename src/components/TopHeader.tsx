@@ -193,13 +193,19 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A43A]"
           >
             <img
-              src={BRAND_LOGO}
-              alt={t(BRAND.name, BRAND.englishName)}
+              src={restaurantSettings.logoUrl || BRAND_LOGO}
+              alt={
+                lang === 'en'
+                  ? restaurantSettings.heroTitleEn || BRAND.englishName
+                  : restaurantSettings.heroTitleAr || BRAND.name
+              }
               referrerPolicy="no-referrer"
               className="h-9 w-9 rounded-full border border-[#D4A43A]/50 object-cover"
             />
             <span className="font-display text-2xl leading-none text-[#D4A43A]">
-              {t(BRAND.shortName, BRAND.englishName)}
+              {lang === 'en'
+                ? restaurantSettings.heroTitleEn || BRAND.englishName
+                : restaurantSettings.heroTitleAr || BRAND.shortName}
             </span>
           </button>
 

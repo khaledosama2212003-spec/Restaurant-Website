@@ -67,7 +67,7 @@ export function AdminThemePanel() {
     };
     setDraft(clean);
     applyDocumentTheme(clean, colorMode);
-    const res = updateRestaurantSettings({ globalTheme: clean });
+    const res = updateRestaurantSettings({ globalTheme: clean, themeCustomizedV2: true });
     if (res.ok) {
       setSavedMsg(
         t(
@@ -82,7 +82,7 @@ export function AdminThemePanel() {
   const handleResetDefault = () => {
     setDraft(DEFAULT_THEME);
     applyDocumentTheme(DEFAULT_THEME, colorMode);
-    updateRestaurantSettings({ globalTheme: DEFAULT_THEME });
+    updateRestaurantSettings({ globalTheme: DEFAULT_THEME, themeCustomizedV2: false });
     setSavedMsg(
       t('تم الرجوع لألوان المطعم الافتراضية.', 'Reset to default website colors!')
     );
@@ -295,7 +295,11 @@ export function AdminThemePanel() {
               className="flex items-center justify-between px-4 py-3"
               style={{ backgroundColor: primHex, color: primInk }}
             >
-              <span className="text-sm font-black">{t('مطعم النمر', 'Al-Nimr')}</span>
+              <span className="text-sm font-black">
+                {lang === 'en'
+                  ? restaurantSettings.heroTitleEn || 'Al-Nimr'
+                  : restaurantSettings.heroTitleAr || 'مطعم النمر'}
+              </span>
               <span
                 className="rounded-lg px-2.5 py-1 text-[10px] font-black"
                 style={{ backgroundColor: secHex, color: secInk }}
@@ -396,7 +400,10 @@ export function AdminThemePanel() {
               className="px-4 py-2.5 text-center text-[10px] font-bold"
               style={{ backgroundColor: primHex, color: primInk }}
             >
-              {t('مطعم النمر · الخط الساخن 12554', 'Al-Nimr Restaurant · Hotline 12554')}
+              {t(
+                `${restaurantSettings.heroTitleAr || 'مطعم النمر'} · الخط الساخن ${restaurantSettings.hotline || '12554'}`,
+                `${restaurantSettings.heroTitleEn || 'Al-Nimr Restaurant'} · Hotline ${restaurantSettings.hotline || '12554'}`
+              )}
             </div>
           </div>
         </div>

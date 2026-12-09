@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Award,
@@ -8,6 +8,7 @@ import {
   Download,
   Edit3,
   Trash2,
+  TrendingUp,
 } from 'lucide-react';
 import { formatEgp, PAYMENT_METHOD_LABELS, PAYMENT_METHOD_LABELS_EN } from '../../data/restaurant';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -49,6 +50,12 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
 
   const [subTab, setSubTab] = useState<'analytics' | 'shifts' | 'expenses' | 'costs'>(initialSubTab || 'analytics');
 
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
   // Reports Filters
   const [reportStart, setReportStart] = useState(() => {
     const d = new Date();
@@ -59,6 +66,7 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all');
   const [chartPeriod, setChartPeriod] = useState<'weekly' | 'monthly'>('weekly');
+  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   // Expenses State
   const [expTitle, setExpTitle] = useState('');
@@ -71,7 +79,7 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
   // Shifts State
   const [shiftDate, setShiftDate] = useState(new Date().toISOString().slice(0, 10));
   const [shiftBranchId, setShiftBranchId] = useState(branches[0]?.id || 'downtown');
-  const [shiftCashierName, setShiftCashierName] = useState('محمود الكاشير');
+  const [shiftCashierName, setShiftCashierName] = useState(currentUser?.name || 'محمود الكاشير');
   const [shiftStart, setShiftStart] = useState('11:00');
   const [shiftEnd, setShiftEnd] = useState('23:59');
   const [shiftOpening, setShiftOpening] = useState('500');
@@ -80,6 +88,8 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
   const [shiftSavedMsg, setShiftSavedMsg] = useState('');
 
   const isAdmin = currentUser?.role === 'admin';
+  const canShifts = isAdmin || currentUser?.role === 'cashier' || Boolean(currentUser?.permissions?.viewReports);
+  const canCosts = isAdmin || Boolean(currentUser?.permissions?.editMenu || currentUser?.permissions?.viewReports);
 
   const analytics = useMemo(() => {
     const filteredOrders = orders.filter((o) => {
@@ -294,39 +304,133 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
     ...analytics.chartBars.map((b) => Math.max(b.sales, b.expenses))
   );
 
+  const costsSummary = useMemo(() => {
+    let totalMargin = 0;
+    let totalSaleOfCosted = 0;
+    let costedCount = 0;
+    let lossCount = 0;
+
+    for (const item of menuItems) {
+      if (typeof item.cost === 'number' && !Number.isNaN(item.cost)) {
+        const margin = item.price - item.cost;
+        totalMargin += margin;
+        totalSaleOfCosted += item.price;
+        costedCount += 1;
+        if (margin < 0) lossCount += 1;
+      }
+    }
+
+    const avgPct = totalSaleOfCosted > 0 ? (totalMargin / totalSaleOfCosted) * 100 : 0;
+    return { totalMargin, avgPct, costedCount, lossCount };
+  }, [menuItems]);
+
+  const monthlyItemsReport = useMemo(() => {
+    const reportMap: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        sellPrice: number;
+        costPrice: number | null;
+        profitPerOne: number | null;
+        soldQty: number;
+        totalRevenue: number;
+        totalCost: number;
+        totalProfit: number;
+      }
+    > = {};
+
+    for (const m of menuItems) {
+      const hasCost = typeof m.cost === 'number' && !Number.isNaN(m.cost);
+      const costPrice = hasCost ? (m.cost as number) : null;
+      const profitPerOne =
+        costPrice !== null ? Math.round((m.price - costPrice) * 100) / 100 : null;
+      reportMap[m.id] = {
+        id: m.id,
+        name: lang === 'en' ? m.nameEn || m.name : m.name,
+        sellPrice: m.price,
+        costPrice,
+        profitPerOne,
+        soldQty: 0,
+        totalRevenue: 0,
+        totalCost: 0,
+        totalProfit: 0,
+      };
+    }
+
+    for (const ord of orders) {
+      if (ord.status === 'cancelled') continue;
+      if (!ord.createdAt.startsWith(reportMonth)) continue;
+      if (branchFilter !== 'all' && ord.branchId !== branchFilter) continue;
+
+      for (const it of ord.items) {
+        if (!reportMap[it.productId]) {
+          reportMap[it.productId] = {
+            id: it.productId,
+            name: lang === 'en' ? it.nameEn || it.name : it.name,
+            sellPrice: it.price,
+            costPrice: null,
+            profitPerOne: null,
+            soldQty: 0,
+            totalRevenue: 0,
+            totalCost: 0,
+            totalProfit: 0,
+          };
+        }
+        const entry = reportMap[it.productId];
+        entry.soldQty += it.qty;
+        entry.totalRevenue += it.qty * entry.sellPrice;
+        if (entry.costPrice !== null && entry.profitPerOne !== null) {
+          entry.totalCost += it.qty * entry.costPrice;
+          entry.totalProfit += it.qty * entry.profitPerOne;
+        }
+      }
+    }
+
+    const rows = Object.values(reportMap).sort(
+      (a, b) => b.totalProfit - a.totalProfit || b.soldQty - a.soldQty
+    );
+
+    const summary = {
+      totalSoldItems: rows.reduce((sum, r) => sum + r.soldQty, 0),
+      totalRevenue: Math.round(rows.reduce((sum, r) => sum + r.totalRevenue, 0) * 100) / 100,
+      totalProfit: Math.round(rows.reduce((sum, r) => sum + r.totalProfit, 0) * 100) / 100,
+    };
+
+    return { rows, summary };
+  }, [menuItems, orders, reportMonth, branchFilter, lang]);
+
   return (
     <div className="space-y-6">
-      {/* Finance Sub-navigation */}
-      <div className="flex flex-wrap items-center gap-2">
-        {[
-          { id: 'analytics' as const, label: t('التقارير والتحليلات', 'Reports & Analytics'), icon: BarChart3 },
-          ...(isAdmin
-            ? [
-                { id: 'shifts' as const, label: t('الورديات والتقفيلات', 'Shifts'), icon: Clock },
-                { id: 'expenses' as const, label: t('المصروفات اليومية', 'Expenses'), icon: DollarSign },
-                { id: 'costs' as const, label: t('تكلفة الأصناف', 'Item Costs'), icon: Edit3 },
-              ]
-            : []),
-        ].map((st) => {
-          const Icon = st.icon;
-          const active = subTab === st.id;
-          return (
-            <button
-              key={st.id}
-              type="button"
-              onClick={() => setSubTab(st.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                active
-                  ? 'bg-[#D4A43A] text-[#0D0C0B]'
-                  : 'border border-[#12100E]/12 bg-[#FFFDF9] text-[#12100E]/75'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{st.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Finance Sub-navigation (shown in Reports/Expenses view; dedicated sidebar tabs stay clean) */}
+      {(initialSubTab === 'analytics' || initialSubTab === 'expenses' || !initialSubTab) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { id: 'analytics' as const, label: t('التقارير والتحليلات', 'Reports & Analytics'), icon: BarChart3 },
+            ...(isAdmin
+              ? [{ id: 'expenses' as const, label: t('المصروفات اليومية', 'Expenses'), icon: DollarSign }]
+              : []),
+          ].map((st) => {
+            const Icon = st.icon;
+            const active = subTab === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setSubTab(st.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                  active
+                    ? 'bg-[#D4A43A] text-[#0D0C0B]'
+                    : 'border border-[#12100E]/12 bg-[#FFFDF9] text-[#12100E]/75'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{st.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* 1. ANALYTICS & EXCEL EXPORT */}
       {subTab === 'analytics' && (
@@ -540,11 +644,133 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
               </div>
             </div>
           </div>
+
+          {/* Monthly Per-Item Sales & Profit Report */}
+          <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+                  <TrendingUp className="h-4.5 w-4.5 text-[#9C6F14]" />
+                  <span>{t('تقرير أرباح كل صنف - الشهري', 'Monthly Per-Item Profit Report')}</span>
+                </h3>
+                <p className="mt-0.5 text-xs text-[#12100E]/60">
+                  {t(
+                    'إجمالي المبيعات والأرباح لكل صنف بناءً على سعر البيع والتكلفة المسجلة.',
+                    'Per-item monthly sales and profit based on selling price and item cost.'
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-bold text-[#12100E]/70">{t('الشهر:', 'Month:')}</label>
+                <input
+                  type="month"
+                  value={reportMonth}
+                  onChange={(e) => setReportMonth(e.target.value)}
+                  className="gb-input font-mono-num !w-auto !py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* 3 Monthly Summary Cards */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4">
+                <p className="text-xs font-bold text-[#12100E]/65">
+                  {t('عدد الأصناف المباعة هذا الشهر', 'Items Sold This Month')}
+                </p>
+                <p className="font-mono-num mt-1 text-xl font-black text-[#12100E]">
+                  {monthlyItemsReport.summary.totalSoldItems} {t('قطعة', 'items')}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4">
+                <p className="text-xs font-bold text-[#12100E]/65">
+                  {t('إجمالي مبيعات الشهر', 'Monthly Total Sales')}
+                </p>
+                <p className="font-mono-num mt-1 text-xl font-black text-[#9C6F14]">
+                  {formatEgp(monthlyItemsReport.summary.totalRevenue, lang)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#D4A43A]/40 bg-[#0D0C0B] p-4 text-[#FAF6EE]">
+                <p className="text-xs font-bold text-[#D4A43A]">
+                  {t('إجمالي ربح الأصناف بالشهر', 'Monthly Total Item Profit')}
+                </p>
+                <p
+                  className={`font-mono-num mt-1 text-xl font-black ${
+                    monthlyItemsReport.summary.totalProfit < 0
+                      ? 'text-red-400'
+                      : monthlyItemsReport.summary.totalProfit > 0
+                      ? 'text-emerald-400'
+                      : 'text-[#FAF6EE]'
+                  }`}
+                >
+                  {formatEgp(monthlyItemsReport.summary.totalProfit, lang)}
+                </p>
+              </div>
+            </div>
+
+            {/* 6-Column Per-Item Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-right text-xs">
+                <thead>
+                  <tr className="border-b border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]/80">
+                    <th className="px-3 py-3 font-black">{t('الصنف', 'Item')}</th>
+                    <th className="px-3 py-3 font-black">{t('سعر البيع', 'Sell Price')}</th>
+                    <th className="px-3 py-3 font-black">{t('التكلفة', 'Cost')}</th>
+                    <th className="px-3 py-3 font-black">{t('هامش الربح / قطعة', 'Profit / Unit')}</th>
+                    <th className="px-3 py-3 font-black">{t('عدد المباع', 'Sold Qty')}</th>
+                    <th className="px-3 py-3 font-black">{t('إجمالي الربح', 'Total Profit')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#12100E]/10">
+                  {monthlyItemsReport.rows.map((r) => (
+                    <tr key={r.id} className="hover:bg-[#FAF6EE]/60">
+                      <td className="px-3 py-2.5 font-black text-[#12100E]">{r.name}</td>
+                      <td className="font-mono-num px-3 py-2.5 font-bold">
+                        {r.sellPrice} {t('ج', 'EGP')}
+                      </td>
+                      <td className="font-mono-num px-3 py-2.5 font-bold text-[#12100E]/75">
+                        {r.costPrice !== null ? `${r.costPrice} ${t('ج', 'EGP')}` : '—'}
+                      </td>
+                      <td className="font-mono-num px-3 py-2.5 font-black">
+                        {r.profitPerOne === null ? (
+                          <span className="text-[#12100E]/40">—</span>
+                        ) : (
+                          <span className={r.profitPerOne < 0 ? 'text-red-700' : 'text-emerald-700'}>
+                            {r.profitPerOne > 0 ? `+${r.profitPerOne}` : r.profitPerOne} {t('ج', 'EGP')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="font-mono-num px-3 py-2.5 font-black text-[#12100E]">
+                        {r.soldQty}
+                      </td>
+                      <td className="font-mono-num px-3 py-2.5 font-black">
+                        {r.costPrice === null ? (
+                          <span className="text-[#12100E]/40">—</span>
+                        ) : (
+                          <span
+                            className={
+                              r.totalProfit < 0
+                                ? 'text-red-700'
+                                : r.totalProfit > 0
+                                ? 'text-emerald-700'
+                                : 'text-[#12100E]'
+                            }
+                          >
+                            {r.totalProfit > 0 ? `+${Math.round(r.totalProfit * 100) / 100}` : Math.round(r.totalProfit * 100) / 100}{' '}
+                            {t('ج', 'EGP')}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
       {/* 2. SHIFTS */}
-      {subTab === 'shifts' && isAdmin && (
+      {subTab === 'shifts' && canShifts && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <form
             onSubmit={handleCloseShiftSubmit}
@@ -766,44 +992,158 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
         </div>
       )}
 
-      {/* 4. ITEM COSTS */}
-      {subTab === 'costs' && isAdmin && (
-        <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-          <div className="mb-4 flex items-center gap-2 text-xs font-bold text-[#9C6F14]">
-            <AlertCircle className="h-4 w-4" />
-            <span>
-              {t(
-                'أدخل تكلفة كل صنف لحساب صافي الربح الفعلي بدقة في التقارير.',
-                'Enter item cost to compute accurate net profit in reports.'
-              )}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {menuItems.map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-black text-[#12100E]">
-                    {lang === 'en' ? m.nameEn || m.name : m.name}
+      {/* 4. ITEM COSTS & PROFIT MARGIN TABLE */}
+      {subTab === 'costs' && canCosts && (
+        <div className="space-y-5">
+          {/* Top Card: إجمالي هامش ربح الأصناف */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[#D4A43A]/40 bg-[#0D0C0B] p-5 text-[#FAF6EE] sm:col-span-2">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-[#D4A43A]">
+                    <TrendingUp className="h-4 w-4" />
+                    <span>{t('إجمالي هامش ربح الأصناف', 'Total Items Profit Margin')}</span>
                   </p>
-                  <p className="font-mono-num text-[#9C6F14]">
-                    {t('سعر البيع:', 'Sale:')} {formatEgp(m.price, lang)}
+                  <p
+                    className={`font-mono-num mt-1.5 text-2xl font-black ${
+                      costsSummary.totalMargin < 0
+                        ? 'text-red-400'
+                        : costsSummary.totalMargin > 0
+                        ? 'text-emerald-400'
+                        : 'text-[#FAF6EE]'
+                    }`}
+                  >
+                    {costsSummary.totalMargin > 0
+                      ? t(`ربح +${Math.round(costsSummary.totalMargin)} ج`, `Profit +${Math.round(costsSummary.totalMargin)} EGP`)
+                      : costsSummary.totalMargin < 0
+                      ? t(`خسارة ${Math.round(costsSummary.totalMargin)} ج`, `Loss ${Math.round(costsSummary.totalMargin)} EGP`)
+                      : t('0 ج', '0 EGP')}
                   </p>
                 </div>
-                <input
-                  type="number"
-                  min={0}
-                  value={m.cost ?? ''}
-                  onChange={(e) =>
-                    updateItemCost(m.id, e.target.value === '' ? undefined : Number(e.target.value))
-                  }
-                  placeholder={t('التكلفة', 'Cost')}
-                  className="gb-input font-mono-num !w-28 !min-h-[38px] text-xs"
-                />
+                <div className="text-left text-xs">
+                  <p className="font-bold text-[#FAF6EE]/70">
+                    {t('نسبة الربح الإجمالية', 'Overall Margin %')}
+                  </p>
+                  <p className="font-mono-num mt-1 text-lg font-black text-[#D4A43A]">
+                    {costsSummary.avgPct.toFixed(1)}%
+                  </p>
+                </div>
               </div>
-            ))}
+            </div>
+
+            <div className="flex flex-col justify-center rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+              <p className="text-xs font-bold text-[#12100E]/65">
+                {t('أصناف مسجلة تكلفتها', 'Items With Cost Entered')}
+              </p>
+              <p className="font-mono-num mt-1 text-2xl font-black text-[#12100E]">
+                {costsSummary.costedCount} / {menuItems.length}
+              </p>
+              {costsSummary.lossCount > 0 && (
+                <p className="mt-1 text-[11px] font-black text-[#9E1C22]">
+                  {t(
+                    `${costsSummary.lossCount} أصناف تحقق خسارة حالياً`,
+                    `${costsSummary.lossCount} items currently at loss`
+                  )}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Table */}
+          <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+            <div className="mb-4 flex items-center gap-2 text-xs font-bold text-[#9C6F14]">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>
+                {t(
+                  'أدخل تكلفة كل صنف لحساب هامش الربح ونسبة الربح وصافي الأرباح بدقة.',
+                  'Enter item cost to compute profit margin, percentage, and net profit.'
+                )}
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-right text-xs">
+                <thead>
+                  <tr className="border-b border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]/80">
+                    <th className="px-3 py-3 font-black">{t('الصنف', 'Item')}</th>
+                    <th className="px-3 py-3 font-black">{t('سعر البيع', 'Selling Price')}</th>
+                    <th className="px-3 py-3 font-black">{t('تكلفة الصنف', 'Item Cost')}</th>
+                    <th className="px-3 py-3 font-black">{t('هامش الربح', 'Profit Margin')}</th>
+                    <th className="px-3 py-3 font-black">{t('نسبة الربح %', 'Margin %')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#12100E]/10">
+                  {menuItems.map((m) => {
+                    const hasCost = typeof m.cost === 'number' && !Number.isNaN(m.cost);
+                    const margin = hasCost ? m.price - (m.cost as number) : null;
+                    const marginRounded = margin !== null ? Math.round(margin * 100) / 100 : null;
+                    const marginPct =
+                      margin !== null && m.price > 0 ? (margin / m.price) * 100 : null;
+
+                    return (
+                      <tr key={m.id} className="hover:bg-[#FAF6EE]/60">
+                        <td className="px-3 py-3 font-black text-[#12100E]">
+                          {lang === 'en' ? m.nameEn || m.name : m.name}
+                        </td>
+                        <td className="font-mono-num px-3 py-3 font-extrabold text-[#12100E]">
+                          {m.price} {t('ج', 'EGP')}
+                        </td>
+                        <td className="px-3 py-3">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={m.cost ?? ''}
+                            onChange={(e) =>
+                              updateItemCost(
+                                m.id,
+                                e.target.value === '' ? undefined : Number(e.target.value)
+                              )
+                            }
+                            placeholder={t('أدخل التكلفة', 'Enter cost')}
+                            className="gb-input font-mono-num !w-28 !min-h-[36px] !py-1 text-xs"
+                          />
+                        </td>
+                        <td className="font-mono-num px-3 py-3 font-black">
+                          {marginRounded === null ? (
+                            <span className="text-[#12100E]/40">—</span>
+                          ) : marginRounded < 0 ? (
+                            <span className="inline-flex items-center rounded-lg bg-red-100 px-2.5 py-1 text-xs font-black text-red-700">
+                              {t(`خسارة ${marginRounded} ج`, `Loss ${marginRounded} EGP`)}
+                            </span>
+                          ) : marginRounded > 0 ? (
+                            <span className="inline-flex items-center rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-black text-emerald-700">
+                              {t(`ربح +${marginRounded} ج`, `Profit +${marginRounded} EGP`)}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-lg bg-neutral-100 px-2.5 py-1 text-xs font-black text-neutral-700">
+                              {t('0 ج', '0 EGP')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="font-mono-num px-3 py-3 font-black">
+                          {marginPct === null ? (
+                            <span className="text-[#12100E]/40">—</span>
+                          ) : (
+                            <span
+                              className={
+                                marginPct < 0
+                                  ? 'text-red-700'
+                                  : marginPct > 0
+                                  ? 'text-emerald-700'
+                                  : 'text-neutral-700'
+                              }
+                            >
+                              {marginPct.toFixed(1)}%
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

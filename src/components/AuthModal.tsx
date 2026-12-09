@@ -12,8 +12,8 @@ interface AuthModalProps {
 }
 
 export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps) {
-  const { signInWithCredentials } = useStore();
-  const { t } = useLanguage();
+  const { signInWithCredentials, restaurantSettings } = useStore();
+  const { lang, t } = useLanguage();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -53,8 +53,12 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
         <div className="flex items-center justify-between bg-[#0D0C0B] px-5 py-4 text-[#FAF6EE]">
           <div className="flex items-center gap-3">
             <img
-              src={BRAND_LOGO}
-              alt={t(BRAND.name, BRAND.englishName)}
+              src={restaurantSettings.logoUrl || BRAND_LOGO}
+              alt={
+                lang === 'en'
+                  ? restaurantSettings.heroTitleEn || BRAND.englishName
+                  : restaurantSettings.heroTitleAr || BRAND.name
+              }
               referrerPolicy="no-referrer"
               className="h-10 w-10 rounded-full border border-[#D4A43A]/50 object-cover"
             />

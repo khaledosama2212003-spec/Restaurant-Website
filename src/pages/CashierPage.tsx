@@ -84,6 +84,11 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
   const [rejectModalOrder, setRejectModalOrder] = useState<Order | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [modalError, setModalError] = useState('');
+  const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
 
   const isDelivery = currentUser?.role === 'delivery';
   const canCashierManage =
@@ -356,6 +361,23 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                   'Customer privacy: only last 4 digits of phone are shown'
                 )}
               </p>
+            )}
+            {!isDelivery && pushPerm === 'default' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await Notification.requestPermission();
+                    setPushPerm(res);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A]"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                <span>{t('تفعيل إشعارات الطلبات', 'Enable Order Alerts')}</span>
+              </button>
             )}
             <button
               type="button"

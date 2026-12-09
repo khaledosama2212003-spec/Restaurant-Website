@@ -138,17 +138,22 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const { lang, t } = useLanguage();
 
   const isAdmin = currentUser?.role === 'admin';
-  const canOrders = isAdmin || hasPermission(currentUser, 'viewOrders');
-  const canMenu = isAdmin || hasPermission(currentUser, 'editMenu');
-  const canBranches = isAdmin || hasPermission(currentUser, 'manageBranches');
-  const canLoyalty = isAdmin || hasPermission(currentUser, 'manageLoyalty');
-  const canNotifs = isAdmin || hasPermission(currentUser, 'sendNotifications');
-  const canReports = isAdmin || hasPermission(currentUser, 'viewReports');
+  const isCashier = currentUser?.role === 'cashier';
+  const isDelivery = currentUser?.role === 'delivery';
+  const isCustomStaff = Boolean(currentUser && !isAdmin && !isCashier && !isDelivery);
+
+  const canOrders = isAdmin || isCashier || isDelivery || (isCustomStaff && hasPermission(currentUser, 'viewOrders'));
+  const canMenu = isAdmin || (isCustomStaff && hasPermission(currentUser, 'editMenu'));
+  const canBranches = isAdmin || (isCustomStaff && hasPermission(currentUser, 'manageBranches'));
+  const canLoyalty = isAdmin || (isCustomStaff && hasPermission(currentUser, 'manageLoyalty'));
+  const canNotifs = isAdmin || (isCustomStaff && hasPermission(currentUser, 'sendNotifications'));
+  const canReports = isAdmin || (isCustomStaff && hasPermission(currentUser, 'viewReports'));
+  const canShifts = isAdmin || isCashier || canReports;
 
   const tabs: { id: AdminTab; label: string; icon: typeof BarChart3; allowed: boolean; keywords: string[] }[] = [
-    { id: 'summary', label: t('ملخص اليوم', 'Today Summary'), icon: BarChart3, allowed: isAdmin, keywords: ['ملخص', 'يوم', 'summary'] },
+    { id: 'summary', label: t('ملخص اليوم', 'Today Summary'), icon: BarChart3, allowed: isAdmin || isCashier, keywords: ['ملخص', 'يوم', 'summary'] },
     { id: 'orders', label: t('الطلبات', 'Orders'), icon: FileSpreadsheet, allowed: canOrders, keywords: ['طلب', 'طلبات', 'orders'] },
-    { id: 'shifts', label: t('الورديات', 'Shifts'), icon: Clock, allowed: isAdmin || canReports, keywords: ['وردية', 'الورديات', 'shifts', 'closing'] },
+    { id: 'shifts', label: t('الورديات', 'Shifts'), icon: Clock, allowed: canShifts, keywords: ['وردية', 'الورديات', 'shifts', 'closing'] },
     { id: 'reports', label: t('التقارير', 'Reports'), icon: BarChart3, allowed: canReports, keywords: ['تقرير', 'التقارير', 'reports', 'finance'] },
     { id: 'costs', label: t('تكلفة الأصناف', 'Item Costs'), icon: Edit3, allowed: canMenu || canReports, keywords: ['تكلفة', 'أصناف', 'costs'] },
     { id: 'coupons', label: t('الخصومات', 'Discounts'), icon: Tag, allowed: canMenu, keywords: ['خصم', 'خصومات', 'discounts', 'coupons'] },
@@ -166,10 +171,10 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   ];
 
   const allowedTabs = tabs.filter((tb) => tb.allowed);
-  const [selectedTab, setSelectedTab] = useState<AdminTab>(allowedTabs[0]?.id || 'summary');
+  const [selectedTab, setSelectedTab] = useState<AdminTab>(allowedTabs[0]?.id || 'orders');
   const activeTab = allowedTabs.some((tb) => tb.id === selectedTab)
     ? selectedTab
-    : allowedTabs[0]?.id || 'summary';
+    : allowedTabs[0]?.id || 'orders';
 
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -217,6 +222,9 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const [notifTitle, setNotifTitle] = useState('مطعم النمر');
   const [notifBody, setNotifBody] = useState('');
   const [notifMsg, setNotifMsg] = useState('');
+  const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
 
   const todayKey = new Date().toISOString().slice(0, 10);
 
@@ -312,13 +320,14 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
 
   const filteredAdminOrders = orders
     .filter((o) => {
+      if (isDelivery && o.assignedDeliveryUid !== currentUser.uid) return false;
       if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
       const q = orderSearch.trim().toLowerCase();
       if (!q) return true;
       return (
         o.code.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
-        o.phone.includes(q)
+        (!isDelivery && o.phone.includes(q))
       );
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -447,14 +456,24 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
           <div className="flex items-center justify-between p-4 border-b border-[#12100E]/15">
             {!isCollapsed ? (
               <div className="flex items-center gap-2.5 overflow-hidden">
-                <img src={BRAND_LOGO} alt={BRAND.name} className="h-9 w-9 rounded-xl object-cover border border-[#D4A43A]" />
+                <img
+                  src={restaurantSettings.logoUrl || BRAND_LOGO}
+                  alt={lang === 'en' ? restaurantSettings.heroTitleEn || BRAND.englishName : restaurantSettings.heroTitleAr || BRAND.name}
+                  className="h-9 w-9 rounded-xl object-cover border border-[#D4A43A]"
+                />
                 <div className="truncate">
-                  <p className="text-xs font-black text-[#12100E] truncate">{BRAND.name}</p>
+                  <p className="text-xs font-black text-[#12100E] truncate">
+                    {lang === 'en' ? restaurantSettings.heroTitleEn || BRAND.englishName : restaurantSettings.heroTitleAr || BRAND.name}
+                  </p>
                   <p className="text-[10px] text-[#9C6F14] font-bold">{t('لوحة الإدارة', 'Admin Panel')}</p>
                 </div>
               </div>
             ) : (
-              <img src={BRAND_LOGO} alt={BRAND.name} className="mx-auto h-9 w-9 rounded-xl object-cover border border-[#D4A43A]" />
+              <img
+                src={restaurantSettings.logoUrl || BRAND_LOGO}
+                alt={lang === 'en' ? restaurantSettings.heroTitleEn || BRAND.englishName : restaurantSettings.heroTitleAr || BRAND.name}
+                className="mx-auto h-9 w-9 rounded-xl object-cover border border-[#D4A43A]"
+              />
             )}
 
             <div className="flex items-center gap-1">
@@ -598,6 +617,23 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
             </div>
 
             <div className="flex items-center gap-2">
+              {pushPerm === 'default' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await Notification.requestPermission();
+                      setPushPerm(res);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3 py-1.5 text-xs font-extrabold text-[#D4A43A]"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{t('تفعيل إشعارات الطلبات', 'Enable Order Alerts')}</span>
+                </button>
+              )}
               <span className="hidden sm:inline text-xs font-bold text-[#12100E]/70">
                 {currentUser.email}
               </span>
@@ -613,19 +649,22 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
 
           <main className="p-4 sm:p-6 lg:p-8 space-y-6 pb-20">
 
-            {/* Dedicated Tabs Rendering */}
-            {activeTab === 'shifts' && <AdminReportsFinancePanels initialSubTab="shifts" />}
-            {activeTab === 'reports' && <AdminReportsFinancePanels initialSubTab="analytics" />}
-            {activeTab === 'costs' && <AdminReportsFinancePanels initialSubTab="costs" />}
-            {activeTab === 'coupons' && <AdminCouponsOffersPanel />}
-            {activeTab === 'permissions' && <AdminPermissionsPanel />}
-            {activeTab === 'menu_link' && <AdminMenuLinkQrPanel />}
-            {activeTab === 'homepage' && <AdminHomepagePanel />}
-            {activeTab === 'theme' && <AdminThemePanel />}
-            {activeTab === 'whatsapp' && <AdminWhatsappSettingsPanel />}
+            {/* Dedicated Single-Render Tabs */}
+            {activeTab === 'shifts' && canShifts && <AdminReportsFinancePanels key="shifts" initialSubTab="shifts" />}
+            {activeTab === 'reports' && canReports && <AdminReportsFinancePanels key="reports" initialSubTab="analytics" />}
+            {activeTab === 'costs' && (canMenu || canReports) && <AdminReportsFinancePanels key="costs" initialSubTab="costs" />}
+            {activeTab === 'coupons' && canMenu && <AdminCouponsOffersPanel key="coupons" />}
+            {activeTab === 'permissions' && isAdmin && <AdminPermissionsPanel key="permissions" />}
+            {activeTab === 'menu_link' && (isAdmin || canMenu || canBranches) && <AdminMenuLinkQrPanel key="menu_link" />}
+            {activeTab === 'homepage' && canMenu && <AdminHomepagePanel key="homepage" />}
+            {activeTab === 'theme' && isAdmin && <AdminThemePanel key="theme" />}
+            {activeTab === 'whatsapp' && isAdmin && <AdminWhatsappSettingsPanel key="whatsapp" />}
+            {activeTab === 'menu' && canMenu && <AdminMenuManagerPanel key="menu" />}
+            {activeTab === 'tables' && canBranches && <AdminTablesPanel key="tables" />}
+            {activeTab === 'settings' && isAdmin && <AdminSettingsOpsPanel key="settings" />}
 
         {/* 1. DAY SUMMARY + LOW STOCK ALERTS */}
-        {activeTab === 'summary' && isAdmin && (
+        {activeTab === 'summary' && (isAdmin || isCashier) && (
           <div className="space-y-6">
             {lowStockItems.length > 0 && (
               <div className="space-y-2 rounded-2xl border border-amber-400/60 bg-amber-50 p-4 text-xs text-amber-950">
@@ -845,7 +884,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                     {ord.status !== 'cancelled' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#12100E]/8 pt-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          {ord.status !== 'delivered' && (
+                          {!isDelivery && ord.status !== 'delivered' && (
                             <select
                               value={ord.assignedDeliveryUid || ''}
                               onChange={(e) => {
@@ -864,7 +903,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                             </select>
                           )}
 
-                          {needsWhatsappConfirm && (
+                          {!isDelivery && needsWhatsappConfirm && (
                             <button
                               type="button"
                               onClick={() => confirmOrderWhatsapp(ord.id)}
@@ -885,13 +924,16 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                             <span>{t('فتح الأوردر / عرض التفاصيل', 'Open Order / View Details')}</span>
                           </button>
 
-                          {ord.status !== 'delivered' && (
+                          {ord.status !== 'delivered' &&
+                            (!isDelivery || ord.status === 'delivering') && (
                             <button
                               type="button"
                               onClick={() =>
                                 advanceOrderStatus(
                                   ord.id,
-                                  ord.status === 'new'
+                                  isDelivery
+                                    ? 'delivered'
+                                    : ord.status === 'new'
                                     ? 'preparing'
                                     : ord.status === 'preparing'
                                     ? 'delivering'
@@ -945,31 +987,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
           </div>
         )}
 
-        {/* 3. MENU & CATEGORIES */}
-        {activeTab === 'menu' && canMenu && <AdminMenuManagerPanel />}
-
-        {/* 4. HOMEPAGE CAROUSEL & BRANCH COUNT */}
-        {activeTab === 'homepage' && canMenu && <AdminHomepagePanel />}
-
-        {/* 5. TABLES & RESERVATIONS */}
-        {activeTab === 'tables' && canBranches && <AdminTablesPanel />}
-
-        {/* 6. SETTINGS: HOTLINES, PAYMENTS, DELIVERY ZONES, WORKING HOURS, SOCIAL */}
-        {activeTab === 'settings' && isAdmin && <AdminSettingsOpsPanel />}
-
-        {/* 6B. DEDICATED WHATSAPP SETTINGS */}
-        {activeTab === 'whatsapp' && isAdmin && <AdminWhatsappSettingsPanel />}
-
-        {/* 6C. MENU LINK & QR CODE GENERATOR */}
-        {activeTab === 'menu_link' && (isAdmin || canMenu || canBranches) && (
-          <AdminMenuLinkQrPanel />
-        )}
-
-        {/* 7. THEME: COLORS, FONTS & LIVE PREVIEW */}
-        {activeTab === 'theme' && isAdmin && <AdminThemePanel />}
-
-        {/* 8. COUPONS & 1+1 OFFERS */}
-        {activeTab === 'coupons' && canMenu && <AdminCouponsOffersPanel />}
+        {/* Loyalty, Branches & Notifications below */}
 
         {/* 9. LOYALTY CARD SETTINGS */}
         {activeTab === 'loyalty' && canLoyalty && (
@@ -1406,7 +1424,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                           fgColor="#000000"
                           level="H"
                           imageSettings={{
-                            src: BRAND_LOGO,
+                            src: restaurantSettings.logoUrl || BRAND_LOGO,
                             height: 18,
                             width: 18,
                             excavate: true,
@@ -1471,7 +1489,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                                 url: branchQrUrl,
                                 filename: `qr-branch-${branch.id}.png`,
                                 fgColor: '#000000',
-                                logoSrc: BRAND_LOGO,
+                                logoSrc: restaurantSettings.logoUrl || BRAND_LOGO,
                                 includeLogo: true,
                               })
                             }
@@ -1495,7 +1513,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                                 ),
                                 filename: `qr-branch-${branch.id}.pdf`,
                                 fgColor: '#000000',
-                                logoSrc: BRAND_LOGO,
+                                logoSrc: restaurantSettings.logoUrl || BRAND_LOGO,
                                 includeLogo: true,
                               })
                             }
@@ -1571,8 +1589,6 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
           </div>
         )}
 
-        {/* 13. PERMISSIONS (EMAIL + CHECKBOX RBAC) */}
-        {activeTab === 'permissions' && isAdmin && <AdminPermissionsPanel />}
           </main>
         </div>
 
