@@ -71,6 +71,8 @@ export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
   heroTitleEn: BRAND.englishName,
   heroSubtitleAr: `${BRAND.tagline}. شاورما دمشقية على السيخ، خبز صاج محمص، وثومية أصلية تصلك ساخنة أينما كنت.`,
   heroSubtitleEn: `${BRAND.taglineEn}. Charcoal-spit Damascene shawarma, toasted saj bread, and authentic toum delivered piping hot.`,
+  welcomeMessageAr: 'أهلا بيك في مطعم النمر',
+  brandingVersion: 1,
   heroSlides: [
     {
       id: 'slide-1',

@@ -15,47 +15,38 @@ export default defineConfig(() => {
         devOptions: {
           enabled: true,
         },
-        includeAssets: ['pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'apple-touch-icon.png', 'sw-push.js'],
-        manifest: {
-          id: '/',
-          name: 'مطعم النمر — Al-Nimr Restaurant',
-          short_name: 'مطعم النمر',
-          description: 'الطعم الدمشقي الفاخر منذ ١٩٨٢ — شاورما سوري، كريسبي، ماريا، وتوصيل سريع.',
-          theme_color: '#0D0C0B',
-          background_color: '#0D0C0B',
-          display: 'standalone',
-          orientation: 'portrait',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        includeAssets: [
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'apple-touch-icon.png',
+          'sw-push.js',
+        ],
+        manifest: false,
         workbox: {
+          cacheId: 'nimr-pwa-v2',
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,svg,woff2}'],
+          globIgnores: ['**/manifest.*'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/manifest\.json/i],
           runtimeCaching: [
             {
-              urlPattern: ({request}) => request.destination === 'image',
+              urlPattern: ({url}) =>
+                url.pathname === '/manifest.json' ||
+                url.pathname.startsWith('/api/branding/') ||
+                url.pathname.startsWith('/api/'),
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({request, url}) =>
+                request.destination === 'image' && !url.pathname.startsWith('/api/branding/'),
               handler: 'CacheFirst',
               options: {
-                cacheName: 'getboatk-images-v1',
+                cacheName: 'getboatk-images-v2',
                 expiration: {
                   maxEntries: 60,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -66,7 +57,7 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'getboatk-fonts-v1',
+                cacheName: 'getboatk-fonts-v2',
                 expiration: {
                   maxEntries: 15,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
@@ -76,9 +67,8 @@ export default defineConfig(() => {
           ],
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and strips any static manifest files so
+      // /manifest.json is always served dynamically from worker.js / server.ts.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -90,6 +80,14 @@ export default defineConfig(() => {
           const outDir = path.resolve(__dirname, 'out');
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
+          if (fs.existsSync(distDir)) {
+            for (const staticManifest of ['manifest.json', 'manifest.webmanifest']) {
+              const target = path.resolve(distDir, staticManifest);
+              if (fs.existsSync(target)) {
+                fs.rmSync(target, {force: true});
+              }
+            }
+          }
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }

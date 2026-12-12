@@ -691,7 +691,13 @@ export function AdminMenuManagerPanel() {
 
 /* ==================== 2. HOMEPAGE CAROUSEL & CUSTOMIZATION PANEL ==================== */
 export function AdminHomepagePanel() {
-  const { restaurantSettings, branches, updateRestaurantSettings } = useStore();
+  const {
+    restaurantSettings,
+    branches,
+    updateRestaurantSettings,
+    saveBrandingToServer,
+    saveWelcomeMessageToServer,
+  } = useStore();
   const { t } = useLanguage();
 
   const [branchesCount, setBranchesCount] = useState(
@@ -701,7 +707,11 @@ export function AdminHomepagePanel() {
   const [heroTitleEn, setHeroTitleEn] = useState(restaurantSettings.heroTitleEn);
   const [heroSubtitleAr, setHeroSubtitleAr] = useState(restaurantSettings.heroSubtitleAr);
   const [heroSubtitleEn, setHeroSubtitleEn] = useState(restaurantSettings.heroSubtitleEn);
+  const [welcomeMessageAr, setWelcomeMessageAr] = useState(
+    restaurantSettings.welcomeMessageAr || 'أهلا بيك في مطعم النمر'
+  );
   const [logoUrl, setLogoUrl] = useState<string>(restaurantSettings.logoUrl || '');
+  const [logoRestored, setLogoRestored] = useState(false);
   const [logoMsg, setLogoMsg] = useState('');
 
   const [hotlineVal, setHotlineVal] = useState(restaurantSettings.hotline || '12554');
@@ -715,6 +725,7 @@ export function AdminHomepagePanel() {
   const [slides, setSlides] = useState<HeroSlide[]>(restaurantSettings.heroSlides || []);
   const [newSlideUrl, setNewSlideUrl] = useState('');
   const [newSlideCaption, setNewSlideCaption] = useState('');
+  const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -724,6 +735,7 @@ export function AdminHomepagePanel() {
     try {
       const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 500, 100 * 1024);
       setLogoUrl(dataUrl);
+      setLogoRestored(false);
       setLogoMsg(
         `${t('تم تجهيز الشعار بنجاح', 'Logo ready')} (${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)})`
       );
@@ -770,7 +782,7 @@ export function AdminHomepagePanel() {
     setSlides(copy);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanHotline = hotlineVal.trim();
     if (!cleanHotline) {
@@ -782,26 +794,68 @@ export function AdminHomepagePanel() {
       return;
     }
     setHotlineError('');
+    setSaving(true);
+    setSavedMsg('');
 
-    const res = updateRestaurantSettings({
-      homeBranchesCount: Math.max(1, Number(branchesCount) || 1),
-      heroTitleAr: heroTitleAr.trim(),
-      heroTitleEn: heroTitleEn.trim(),
-      heroSubtitleAr: heroSubtitleAr.trim(),
-      heroSubtitleEn: heroSubtitleEn.trim(),
-      logoUrl: logoUrl.trim() || undefined,
-      hotline: cleanHotline,
-      showHotline: showHotlineVal,
-      socialLinks: {
-        facebook: fbLink.trim(),
-        instagram: igLink.trim(),
-        tiktok: ttLink.trim(),
-      },
-      heroSlides: slides.slice(0, 10),
-    });
-    if (res.ok) {
-      setSavedMsg(t('تم حفظ اسم المطعم والشعار وإعدادات الصفحة الرئيسية بنجاح.', 'Restaurant name, logo & homepage settings saved!'));
-      window.setTimeout(() => setSavedMsg(''), 3000);
+    try {
+      const brandingChanged =
+        heroTitleAr.trim() !== (restaurantSettings.heroTitleAr || '') ||
+        heroTitleEn.trim() !== (restaurantSettings.heroTitleEn || '') ||
+        (logoUrl.trim() || '') !== (restaurantSettings.logoUrl || '') ||
+        logoRestored;
+
+      const res = updateRestaurantSettings({
+        homeBranchesCount: Math.max(1, Number(branchesCount) || 1),
+        heroTitleAr: heroTitleAr.trim(),
+        heroTitleEn: heroTitleEn.trim(),
+        heroSubtitleAr: heroSubtitleAr.trim(),
+        heroSubtitleEn: heroSubtitleEn.trim(),
+        welcomeMessageAr: welcomeMessageAr.trim() || 'أهلا بيك في مطعم النمر',
+        logoUrl: logoUrl.trim() || undefined,
+        hotline: cleanHotline,
+        showHotline: showHotlineVal,
+        socialLinks: {
+          facebook: fbLink.trim(),
+          instagram: igLink.trim(),
+          tiktok: ttLink.trim(),
+        },
+        heroSlides: slides.slice(0, 10),
+      });
+
+      await saveWelcomeMessageToServer(welcomeMessageAr);
+
+      let syncedBrandingOk = false;
+      if (brandingChanged) {
+        const brandRes = await saveBrandingToServer({
+          restaurantName: heroTitleAr.trim(),
+          restaurantNameEn: heroTitleEn.trim(),
+          logoUrl: logoUrl.trim() || undefined,
+          restoreDefault: logoRestored,
+        });
+        syncedBrandingOk = brandRes.ok;
+        if (brandRes.ok && brandRes.logoUrl !== undefined) {
+          setLogoUrl(brandRes.logoUrl || '');
+          setLogoRestored(false);
+        }
+      }
+
+      if (res.ok) {
+        setSavedMsg(
+          t(
+            'تم حفظ اسم المطعم والشعار والجملة الترحيبية وإعدادات الصفحة الرئيسية بنجاح.',
+            'Restaurant name, logo, welcome message & homepage settings saved!'
+          )
+        );
+        if (brandingChanged && syncedBrandingOk) {
+          window.setTimeout(() => {
+            window.location.reload();
+          }, 400);
+        } else {
+          window.setTimeout(() => setSavedMsg(''), 3500);
+        }
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -837,6 +891,7 @@ export function AdminHomepagePanel() {
                     onClick={() => {
                       setLogoUrl('');
                       setLogoMsg('');
+                      setLogoRestored(true);
                     }}
                     className="rounded-xl border border-[#12100E]/15 bg-white px-3 py-2 text-[11px] font-bold text-[#9E1C22]"
                   >
@@ -904,6 +959,21 @@ export function AdminHomepagePanel() {
               onChange={(e) => setHeroSubtitleEn(e.target.value)}
               className="gb-input resize-none text-left"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('الجملة الترحيبية في شاشة تسجيل الدخول', 'Login Screen Welcome Message')}
+            </label>
+            <textarea
+              rows={2}
+              value={welcomeMessageAr}
+              onChange={(e) => setWelcomeMessageAr(e.target.value)}
+              placeholder="أهلا بيك في مطعم النمر"
+              className="gb-input resize-none"
+            />
+            <p className="mt-1 text-[11px] text-[#12100E]/60">
+              {t('تظهر أعلى صفحة تسجيل الدخول للعملاء.', 'Displayed at the top of the customer login screen.')}
+            </p>
           </div>
         </div>
 
@@ -1108,9 +1178,10 @@ export function AdminHomepagePanel() {
 
       <button
         type="submit"
-        className="rounded-xl bg-[#D4A43A] px-8 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
+        disabled={saving}
+        className="rounded-xl bg-[#D4A43A] px-8 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B] disabled:opacity-60"
       >
-        {t('حفظ إعدادات الصفحة الرئيسية', 'Save Homepage Changes')}
+        {saving ? t('جاري الحفظ...', 'Saving...') : t('حفظ إعدادات الصفحة الرئيسية', 'Save Homepage Changes')}
       </button>
     </form>
   );

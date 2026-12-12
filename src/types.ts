@@ -105,6 +105,8 @@ export interface RestaurantSettings {
   heroTitleEn: string;
   heroSubtitleAr: string;
   heroSubtitleEn: string;
+  welcomeMessageAr?: string;
+  brandingVersion?: number;
   logoUrl?: string;
   heroSlides: HeroSlide[];
   socialLinks: SocialLinks;
@@ -422,6 +424,7 @@ export interface QrTrackingEntry {
 }
 
 export type AppPage =
+  | 'login'
   | 'home'
   | 'menu'
   | 'branches'

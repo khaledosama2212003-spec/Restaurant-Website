@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { hasPermission, useStore } from '../store/useStore';
 import { AppPage } from '../types';
@@ -9,10 +10,11 @@ interface AdminLoginPageProps {
 }
 
 export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
-  const { currentUser, signInWithCredentials } = useStore();
+  const { currentUser, loginWithServer } = useStore();
   const { t } = useLanguage();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -36,7 +38,7 @@ export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
     onNavigate('account');
   }, [currentUser, onNavigate]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -50,27 +52,32 @@ export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
       return;
     }
 
-    const res = signInWithCredentials(clean, password);
-    if (!res.ok) {
-      setError('error' in res ? res.error : t('تعذر تسجيل الدخول.', 'Sign in failed.'));
-      return;
-    }
+    setLoading(true);
+    try {
+      const res = await loginWithServer(clean, password);
+      if (!res.ok) {
+        setError('error' in res ? res.error : t('تعذر تسجيل الدخول.', 'Sign in failed.'));
+        return;
+      }
 
-    const acc = res.user;
-    if (
-      acc.role === 'admin' ||
-      hasPermission(acc, 'editMenu') ||
-      hasPermission(acc, 'viewReports')
-    ) {
-      onNavigate('admin');
-    } else if (
-      acc.role === 'cashier' ||
-      acc.role === 'delivery' ||
-      hasPermission(acc, 'viewOrders')
-    ) {
-      onNavigate('cashier');
-    } else {
-      onNavigate('account');
+      const acc = res.user;
+      if (
+        acc.role === 'admin' ||
+        hasPermission(acc, 'editMenu') ||
+        hasPermission(acc, 'viewReports')
+      ) {
+        onNavigate('admin');
+      } else if (
+        acc.role === 'cashier' ||
+        acc.role === 'delivery' ||
+        hasPermission(acc, 'viewOrders')
+      ) {
+        onNavigate('cashier');
+      } else {
+        onNavigate('account');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -118,9 +125,11 @@ export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-neutral-900 py-3 text-sm font-extrabold text-white transition hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900"
+            disabled={loading}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-neutral-900 py-3 text-sm font-extrabold text-white transition hover:bg-neutral-800 disabled:opacity-60 dark:bg-neutral-100 dark:text-neutral-900"
           >
-            {t('دخول', 'Login')}
+            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>{t('دخول', 'Login')}</span>
           </button>
         </form>
       </div>

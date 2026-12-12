@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { BRAND, BRAND_LOGO } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useStore } from '../store/useStore';
@@ -12,38 +12,86 @@ interface AuthModalProps {
 }
 
 export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps) {
-  const { signInWithCredentials, restaurantSettings } = useStore();
+  const { loginWithServer, registerWithServer, restaurantSettings } = useStore();
   const { lang, t } = useLanguage();
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleGoogle = async () => {
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/auth/google?check=1', {
+        headers: { Accept: 'application/json' },
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        configured?: boolean;
+        url?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok && data.configured) {
+        window.location.href = data.url || '/api/auth/google';
+        return;
+      }
+      setNotice(
+        data.error ||
+          t(
+            'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
+            'Google Sign-In activates once Google OAuth keys are configured.'
+          )
+      );
+    } catch {
+      setNotice(
+        t(
+          'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
+          'Google Sign-In activates once Google OAuth keys are configured.'
+        )
+      );
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = email.trim().toLowerCase();
     if (!clean || !clean.includes('@') || !clean.includes('.')) {
       setError(t('يرجى إدخال بريد إلكتروني صحيح.', 'Please enter a valid email address.'));
       return;
     }
-    if (!password.trim()) {
-      setError(t('يرجى إدخال كلمة المرور.', 'Please enter your password.'));
+    if (password.trim().length < 4) {
+      setError(t('كلمة المرور يجب ألا تقل عن 4 أحرف.', 'Password must be at least 4 characters.'));
       return;
     }
     setError('');
-    const res = signInWithCredentials(clean, password);
-    if (!res.ok) {
-      setError('error' in res ? res.error : t('تعذر تسجيل الدخول.', 'Sign in failed.'));
-      return;
-    }
-    onClose();
-    if (res.user.role === 'admin') {
-      onNavigate?.('admin');
-    } else if (res.user.role === 'cashier' || res.user.role === 'delivery') {
-      onNavigate?.('cashier');
-    } else {
-      onNavigate?.('account');
+    setNotice('');
+    setLoading(true);
+    try {
+      const res =
+        mode === 'register'
+          ? await registerWithServer(clean, password, name)
+          : await loginWithServer(clean, password);
+      if (!res.ok) {
+        setError('error' in res ? res.error : t('تعذر تسجيل الدخول.', 'Sign in failed.'));
+        return;
+      }
+      onClose();
+      if (res.user.role === 'admin') {
+        onNavigate?.('admin');
+      } else if (res.user.role === 'cashier' || res.user.role === 'delivery') {
+        onNavigate?.('cashier');
+      } else {
+        onNavigate?.('account');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -63,7 +111,7 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
               className="h-10 w-10 rounded-full border border-[#D4A43A]/50 object-cover"
             />
             <h2 className="text-lg font-extrabold text-[#D4A43A]">
-              {t('تسجيل الدخول', 'Sign In')}
+              {mode === 'register' ? t('إنشاء حساب جديد', 'Create Account') : t('تسجيل الدخول', 'Sign In')}
             </h2>
           </div>
           <button
@@ -77,6 +125,48 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          <button
+            type="button"
+            onClick={handleGoogle}
+            className="flex h-12 w-full items-center justify-center gap-2.5 rounded-xl border border-[#12100E]/15 bg-white text-xs font-extrabold text-[#12100E] transition hover:bg-[#FAF6EE]"
+          >
+            <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+              />
+            </svg>
+            <span>{t('التسجيل بجوجل', 'Continue with Google')}</span>
+          </button>
+
+          {mode === 'register' && (
+            <div>
+              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                {t('الاسم', 'Name')}
+              </label>
+              <input
+                type="text"
+                autoComplete="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t('الاسم الكامل', 'Full Name')}
+                className="gb-input"
+              />
+            </div>
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
               {t('البريد الإلكتروني', 'Email Address')} <span className="text-[#9E1C22]">*</span>
@@ -97,16 +187,26 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
             <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
               {t('كلمة المرور', 'Password')} <span className="text-[#9E1C22]">*</span>
             </label>
-            <input
-              type="password"
-              dir="ltr"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="gb-input text-left"
-              required
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                dir="ltr"
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="gb-input pr-10 text-left"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute inset-y-0 right-2.5 flex items-center text-[#12100E]/55"
+                aria-label={t('إظهار كلمة السر', 'Toggle password visibility')}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           {error && (
@@ -114,12 +214,33 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
               {error}
             </p>
           )}
+          {notice && (
+            <p className="rounded-xl border border-[#D4A43A]/45 bg-[#D4A43A]/15 px-3 py-2 text-xs font-bold text-[#12100E]">
+              {notice}
+            </p>
+          )}
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-[#0D0C0B] py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
+            disabled={loading}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0D0C0B] py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16] disabled:opacity-60"
           >
-            {t('دخول', 'Login')}
+            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>{mode === 'register' ? t('إنشاء حساب', 'Create Account') : t('دخول', 'Login')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setError('');
+              setNotice('');
+              setMode((prev) => (prev === 'login' ? 'register' : 'login'));
+            }}
+            className="w-full text-center text-xs font-bold text-[#12100E]/70 hover:text-[#9C6F14]"
+          >
+            {mode === 'login'
+              ? t('ماعندكش حساب؟ إنشاء حساب جديد', "Don't have an account? Create one")
+              : t('عندك حساب بالفعل؟ تسجيل دخول', 'Already have an account? Sign in')}
           </button>
         </form>
       </div>

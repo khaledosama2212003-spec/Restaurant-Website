@@ -1,8 +1,8 @@
 /* eslint-disable no-restricted-globals */
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'مطعم جيت بوئتك — Get Boatk',
-    body: 'لديك إشعار جديد من مطعم جيت بوئتك',
+    title: 'مطعم النمر — Al-Nimr Restaurant',
+    body: 'لديك إشعار جديد من مطعم النمر',
     url: '/',
   };
   try {
@@ -19,9 +19,9 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
-      tag: payload.tag || 'getboatk-notification',
+      icon: '/api/branding/icon-192',
+      badge: '/api/branding/icon-192',
+      tag: payload.tag || 'nimr-notification',
       data: { url: payload.url || '/' },
     })
   );
@@ -31,11 +31,11 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
     const { title, body, url, tag } = event.data;
     event.waitUntil(
-      self.registration.showNotification(title || 'مطعم جيت بوئتك', {
+      self.registration.showNotification(title || 'مطعم النمر', {
         body: body || '',
-        icon: '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
-        tag: tag || `gb-${Date.now()}`,
+        icon: '/api/branding/icon-192',
+        badge: '/api/branding/icon-192',
+        tag: tag || `nimr-${Date.now()}`,
         data: { url: url || '/' },
       })
     );

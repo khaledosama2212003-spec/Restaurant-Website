@@ -16,8 +16,8 @@ export async function showBrowserNotification(
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: '/api/branding/icon-192',
+          badge: '/api/branding/icon-192',
           tag: tag || `gb-${Date.now()}`,
           data: { url: '/' },
         });
@@ -36,7 +36,7 @@ export async function showBrowserNotification(
     }
     new Notification(title, {
       body,
-      icon: '/pwa-192x192.png',
+      icon: '/api/branding/icon-192',
       tag: tag || `gb-${Date.now()}`,
     });
     return true;

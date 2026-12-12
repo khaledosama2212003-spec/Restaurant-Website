@@ -48,6 +48,17 @@ import {
   UserPermissions,
   UserRole,
 } from '../types';
+import {
+  apiFetch,
+  clearAuthToken,
+  getAuthToken,
+  getGuestEntered,
+  resetPwaCachesAndServiceWorkers,
+  resizeLogoToPngIcons,
+  setAuthToken,
+  setGuestEntered,
+  syncManifestDomVersion,
+} from '../utils/apiAuth';
 import { showBrowserNotification } from '../utils/notifications';
 import { applyDocumentTheme, DEFAULT_THEME } from '../utils/theme';
 import { isRestaurantOpenNow } from '../utils/workingHours';
@@ -226,10 +237,23 @@ interface StoreContextValue {
   findSavedProfileByPhone: (phone: string) => SavedCustomerProfile | null;
 
   // Auth & Profile
+  authToken: string | null;
+  isGuestSession: boolean;
+  authReady: boolean;
   signInWithCredentials: (
     email: string,
     password: string
   ) => { ok: true; user: UserAccount } | { ok: false; error: string };
+  loginWithServer: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }>;
+  registerWithServer: (
+    email: string,
+    password: string,
+    name?: string
+  ) => Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }>;
+  enterAsGuest: () => Promise<void>;
   signInWithEmail: (
     email: string,
     name?: string,
@@ -348,6 +372,15 @@ interface StoreContextValue {
   updateRestaurantSettings: (
     updates: Partial<RestaurantSettings>
   ) => { ok: boolean; error?: string };
+  saveBrandingToServer: (payload: {
+    restaurantName: string;
+    restaurantNameEn: string;
+    logoUrl?: string;
+    restoreDefault?: boolean;
+  }) => Promise<{ ok: boolean; brandingVersion?: number; logoUrl?: string | null; error?: string }>;
+  saveWelcomeMessageToServer: (
+    welcomeMessage: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   sendAdminNotification: (title: string, body: string) => { ok: boolean; error?: string };
 }
 
@@ -979,6 +1012,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
   const [saveCustomerPref, setSaveCustomerPrefState] = useState<boolean>(() => loadSavePref());
   const [colorMode, setColorModeState] = useState<ColorMode>(() => loadColorMode());
+  const [authToken, setAuthTokenState] = useState<string | null>(() => getAuthToken());
+  const [isGuestSession, setIsGuestSession] = useState<boolean>(() => getGuestEntered());
+  const [authReady, setAuthReady] = useState<boolean>(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const clientIdRef = useRef<string>(
@@ -1454,6 +1490,135 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     document.title = `${arName} — ${enName}`;
   }, [state.restaurantSettings.heroTitleAr, state.restaurantSettings.heroTitleEn]);
 
+  // Hydrate public settings (welcome_message, logo, name, branding_version) + URL ?token= & /api/auth/me
+  useEffect(() => {
+    let active = true;
+
+    const bootstrapSessionAndSettings = async () => {
+      try {
+        const res = await fetch('/api/settings/public', { cache: 'no-store' });
+        if (res.ok && active) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            welcome_message?: string;
+            restaurant_name?: string;
+            restaurant_name_en?: string;
+            logo_url?: string | null;
+            branding_version?: number;
+          };
+          if (data.ok) {
+            const ver = Number(data.branding_version || 1);
+            syncManifestDomVersion(ver);
+            setState((prev) => ({
+              ...prev,
+              restaurantSettings: {
+                ...prev.restaurantSettings,
+                welcomeMessageAr:
+                  data.welcome_message || prev.restaurantSettings.welcomeMessageAr || 'أهلا بيك في مطعم النمر',
+                heroTitleAr: data.restaurant_name || prev.restaurantSettings.heroTitleAr,
+                heroTitleEn: data.restaurant_name_en || prev.restaurantSettings.heroTitleEn,
+                logoUrl: data.logo_url ?? prev.restaurantSettings.logoUrl,
+                brandingVersion: ver,
+              },
+            }));
+          }
+        }
+      } catch {
+        // Keep local defaults if offline
+      }
+
+      // Check URL ?token= from Google OAuth redirect
+      let tokenToVerify = getAuthToken();
+      try {
+        const urlObj = new URL(window.location.href);
+        const tokenParam = urlObj.searchParams.get('token');
+        if (tokenParam) {
+          setAuthToken(tokenParam);
+          setAuthTokenState(tokenParam);
+          tokenToVerify = tokenParam;
+          urlObj.searchParams.delete('token');
+          window.history.replaceState({}, '', `${urlObj.pathname}${urlObj.search}${urlObj.hash}`);
+        }
+      } catch {
+        // ignore URL parse issues
+      }
+
+      if (tokenToVerify) {
+        try {
+          const meRes = await fetch('/api/auth/me', {
+            headers: { Authorization: `Bearer ${tokenToVerify}` },
+          });
+          if (meRes.ok && active) {
+            const meData = (await meRes.json()) as {
+              ok?: boolean;
+              user?: { uid: string; email: string; name: string; role: string; provider?: string };
+            };
+            if (meData.ok && meData.user) {
+              if (meData.user.role === 'guest') {
+                setGuestEntered(true);
+                setIsGuestSession(true);
+              } else {
+                const role = (['admin', 'cashier', 'delivery', 'customer'].includes(meData.user.role)
+                  ? meData.user.role
+                  : 'customer') as UserRole;
+                const now = new Date().toISOString();
+                setState((prev) => {
+                  const existing = prev.users[meData.user!.uid];
+                  const mergedUser: UserAccount = existing
+                    ? {
+                        ...existing,
+                        name: meData.user!.name || existing.name,
+                        email: meData.user!.email || existing.email,
+                        role,
+                        authProvider: meData.user!.provider === 'google' ? 'google' : 'email',
+                        lastLoginAt: now,
+                      }
+                    : {
+                        uid: meData.user!.uid,
+                        email: meData.user!.email,
+                        name: meData.user!.name || meData.user!.email.split('@')[0] || 'عميل',
+                        phone: savedProfileRef.current?.phone || '',
+                        additionalPhone: '',
+                        savedAddress: savedProfileRef.current?.writtenAddress || '',
+                        preferredBranchId: savedProfileRef.current?.preferredBranchId || 'downtown',
+                        role,
+                        permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+                        authProvider: meData.user!.provider === 'google' ? 'google' : 'email',
+                        createdAt: now,
+                        lastLoginAt: now,
+                      };
+                  const next = {
+                    ...prev,
+                    currentUid: mergedUser.uid,
+                    users: { ...prev.users, [mergedUser.uid]: mergedUser },
+                  };
+                  try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+                  } catch {
+                    // ignore
+                  }
+                  return next;
+                });
+              }
+            }
+          } else if (meRes.status === 401 && active) {
+            clearAuthToken();
+            setAuthTokenState(null);
+          }
+        } catch {
+          // keep local session if offline
+        }
+      }
+
+      if (active) setAuthReady(true);
+    };
+
+    void bootstrapSessionAndSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const setSaveCustomerPref = (enabled: boolean) => {
     setSaveCustomerPrefState(enabled);
     try {
@@ -1673,6 +1838,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         currentUid: adminUser.uid,
         users: { ...prev.users, [adminUser.uid]: adminUser },
       }));
+      void fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: pass }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; token?: string } | null) => {
+          if (data?.ok && data.token) {
+            setAuthToken(data.token);
+            setAuthTokenState(data.token);
+          }
+        })
+        .catch(() => {});
       return { ok: true, user: adminUser };
     }
 
@@ -1864,7 +2042,153 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return newUser;
   };
 
+  const loginWithServer: StoreContextValue['loginWithServer'] = async (rawEmail, rawPassword) => {
+    const email = rawEmail.trim().toLowerCase();
+    const password = rawPassword;
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        user?: { uid: string; email: string; name: string; role: string; provider?: string };
+        error?: string;
+      };
+      if (res.ok && data.ok && data.token && data.user) {
+        setAuthToken(data.token);
+        setAuthTokenState(data.token);
+        setGuestEntered(false);
+        setIsGuestSession(false);
+        const role = (['admin', 'cashier', 'delivery', 'customer'].includes(data.user.role)
+          ? data.user.role
+          : 'customer') as UserRole;
+        const now = new Date().toISOString();
+        const syncedUser: UserAccount = {
+          ...(state.users[data.user.uid] || {}),
+          uid: data.user.uid,
+          email: data.user.email,
+          name: data.user.name || email.split('@')[0],
+          phone: state.users[data.user.uid]?.phone || savedCustomerProfile?.phone || '',
+          additionalPhone: state.users[data.user.uid]?.additionalPhone || '',
+          savedAddress:
+            state.users[data.user.uid]?.savedAddress || savedCustomerProfile?.writtenAddress || '',
+          preferredBranchId:
+            state.users[data.user.uid]?.preferredBranchId ||
+            savedCustomerProfile?.preferredBranchId ||
+            preselectedBranchId ||
+            'downtown',
+          role,
+          permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+          authProvider: data.user.provider === 'google' ? 'google' : 'email',
+          createdAt: state.users[data.user.uid]?.createdAt || now,
+          lastLoginAt: now,
+        };
+        persistAndBroadcast((prev) => ({
+          ...prev,
+          currentUid: syncedUser.uid,
+          users: { ...prev.users, [syncedUser.uid]: syncedUser },
+        }));
+        return { ok: true, user: syncedUser };
+      }
+      if (res.status === 401 || res.status === 400) {
+        // Fallback for seeded local staff accounts when not yet in remote DB
+        const localExisting = Object.values(state.users).find((u) => u.email.toLowerCase() === email);
+        if (localExisting && (email === BRAND.adminOwnerEmail.toLowerCase() || localExisting.role !== 'customer')) {
+          return signInWithCredentials(email, password);
+        }
+        return { ok: false, error: data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
+      }
+    } catch {
+      // Fallback to local credential check when offline
+    }
+    return signInWithCredentials(email, password);
+  };
+
+  const registerWithServer: StoreContextValue['registerWithServer'] = async (
+    rawEmail,
+    rawPassword,
+    rawName
+  ) => {
+    const email = rawEmail.trim().toLowerCase();
+    const password = rawPassword;
+    const name = rawName?.trim() || savedCustomerProfile?.name || email.split('@')[0] || 'عميل';
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, name }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        user?: { uid: string; email: string; name: string; role: string; provider?: string };
+        error?: string;
+      };
+      if (res.ok && data.ok && data.token && data.user) {
+        setAuthToken(data.token);
+        setAuthTokenState(data.token);
+        setGuestEntered(false);
+        setIsGuestSession(false);
+        const now = new Date().toISOString();
+        const newUser: UserAccount = {
+          uid: data.user.uid,
+          email: data.user.email,
+          name: data.user.name,
+          phone: savedCustomerProfile?.phone || '',
+          additionalPhone: savedCustomerProfile?.additionalPhone || '',
+          landline: savedCustomerProfile?.landline,
+          savedAddress: savedCustomerProfile?.writtenAddress || '',
+          preferredBranchId:
+            savedCustomerProfile?.preferredBranchId ||
+            preselectedBranchId ||
+            state.branches[0]?.id ||
+            'downtown',
+          role: 'customer',
+          permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.customer },
+          authProvider: 'email',
+          createdAt: now,
+          lastLoginAt: now,
+        };
+        persistAndBroadcast((prev) => ({
+          ...prev,
+          currentUid: newUser.uid,
+          users: { ...prev.users, [newUser.uid]: newUser },
+        }));
+        return { ok: true, user: newUser };
+      }
+      return { ok: false, error: data.error || 'تعذر إنشاء الحساب.' };
+    } catch {
+      const localRes = signInWithCredentials(email, password);
+      return localRes;
+    }
+  };
+
+  const enterAsGuest: StoreContextValue['enterAsGuest'] = async () => {
+    setGuestEntered(true);
+    setIsGuestSession(true);
+    try {
+      const res = await fetch('/api/auth/guest', { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json()) as { ok?: boolean; token?: string };
+        if (data.ok && data.token) {
+          setAuthToken(data.token);
+          setAuthTokenState(data.token);
+        }
+      }
+    } catch {
+      // ignore offline guest token
+    }
+  };
+
   const signOut = () => {
+    clearAuthToken();
+    setAuthTokenState(null);
+    setGuestEntered(false);
+    setIsGuestSession(false);
+    void fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setState((prev) => {
       const next = { ...prev, currentUid: null };
       try {
@@ -2340,6 +2664,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
 
     sendWsRegister(wsRef.current, currentUser, savedCustomerProfile, [newOrder, ...state.orders]);
+
+    void apiFetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: newOrder.code,
+        customerName: newOrder.customerName,
+        phone: newOrder.phone,
+        writtenAddress: newOrder.writtenAddress,
+        branchId: newOrder.branchId,
+        items: newOrder.items,
+        subtotal: newOrder.subtotal,
+        deliveryFee: newOrder.deliveryFee,
+        total: newOrder.total,
+        paymentMethod: newOrder.paymentMethod,
+      }),
+    }).catch(() => {});
 
     return { ok: true, order: newOrder };
   };
@@ -3730,6 +4071,103 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
+  const saveBrandingToServer: StoreContextValue['saveBrandingToServer'] = async ({
+    restaurantName,
+    restaurantNameEn,
+    logoUrl,
+    restoreDefault,
+  }) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    try {
+      let logoDataUrl: string | undefined;
+      let icon192DataUrl: string | undefined;
+      let icon512DataUrl: string | undefined;
+
+      if (!restoreDefault && logoUrl && logoUrl.startsWith('data:image/')) {
+        logoDataUrl = logoUrl;
+        const resized = await resizeLogoToPngIcons(logoUrl);
+        if (resized) {
+          icon192DataUrl = resized.icon192DataUrl;
+          icon512DataUrl = resized.icon512DataUrl;
+        }
+      }
+
+      const res = await apiFetch('/api/admin/branding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          restaurantName: restaurantName.trim(),
+          restaurantNameEn: restaurantNameEn.trim(),
+          logoDataUrl,
+          icon192DataUrl,
+          icon512DataUrl,
+          logoUrl: !logoDataUrl && logoUrl ? logoUrl : undefined,
+          restoreDefault: Boolean(restoreDefault),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        success?: boolean;
+        branding_version?: number;
+        logo_url?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر حفظ الهوية على الخادم.' };
+      }
+
+      const nextVer = Number(data.branding_version || (state.restaurantSettings.brandingVersion || 1) + 1);
+      const nextLogo = restoreDefault ? undefined : data.logo_url || logoUrl || undefined;
+
+      persistAndBroadcast((prev) => ({
+        ...prev,
+        restaurantSettings: {
+          ...prev.restaurantSettings,
+          heroTitleAr: restaurantName.trim(),
+          heroTitleEn: restaurantNameEn.trim(),
+          logoUrl: nextLogo,
+          brandingVersion: nextVer,
+        },
+      }));
+
+      await resetPwaCachesAndServiceWorkers(nextVer);
+      return { ok: true, brandingVersion: nextVer, logoUrl: nextLogo || null };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم لتحديث الشعار.' };
+    }
+  };
+
+  const saveWelcomeMessageToServer: StoreContextValue['saveWelcomeMessageToServer'] = async (
+    welcomeMessage
+  ) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    const clean = welcomeMessage.trim() || 'أهلا بيك في مطعم النمر';
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      restaurantSettings: {
+        ...prev.restaurantSettings,
+        welcomeMessageAr: clean,
+      },
+    }));
+    try {
+      const res = await apiFetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ welcome_message: clean }),
+      });
+      if (!res.ok) {
+        return { ok: false, error: 'تم الحفظ محلياً، تعذر التحديث على الخادم.' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'تم الحفظ محلياً فقط.' };
+    }
+  };
+
   const sendAdminNotification: StoreContextValue['sendAdminNotification'] = (title, body) => {
     if (!hasPermission(currentUser, 'sendNotifications')) {
       return { ok: false, error: 'صلاحية إرسال الإشعارات مطلوبة.' };
@@ -3856,7 +4294,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         saveCustomerProfileData,
         clearSavedCustomerProfile,
         findSavedProfileByPhone,
+        authToken,
+        isGuestSession,
+        authReady,
         signInWithCredentials,
+        loginWithServer,
+        registerWithServer,
+        enterAsGuest,
         signInWithEmail,
         changeAdminPassword,
         signOut,
@@ -3909,6 +4353,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateUserPermissions,
         updateLoyaltySettings,
         updateRestaurantSettings,
+        saveBrandingToServer,
+        saveWelcomeMessageToServer,
         sendAdminNotification,
         recordQrScan,
         recordMenuLinkOpen,

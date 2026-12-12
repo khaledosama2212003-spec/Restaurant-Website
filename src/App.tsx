@@ -14,6 +14,7 @@ import BranchesPage from './pages/BranchesPage';
 import CartCheckoutPage from './pages/CartCheckoutPage';
 import CashierPage from './pages/CashierPage';
 import HomePage from './pages/HomePage';
+import LoginPage from './pages/LoginPage';
 import MenuPage from './pages/MenuPage';
 import OrdersPage from './pages/OrdersPage';
 import QrPage from './pages/QrPage';
@@ -26,10 +27,12 @@ function resolveInitialPage(): AppPage {
   const path = window.location.pathname.replace(/\/+$/, '');
   if (path === '/admin-login') return 'admin-login';
   if (path === '/cashier-login') return 'cashier-login';
+  if (path === '/login') return 'login';
   if (path === '/menu') return 'menu';
 
   const hash = window.location.hash.replace('#', '').split('?')[0];
   if (
+    hash === 'login' ||
     hash === 'menu' ||
     hash === 'branches' ||
     hash === 'reservations' ||
@@ -58,6 +61,8 @@ function getInitialCategoryFromUrl(): CategoryId | 'all' {
 function AppShell() {
   const {
     currentUser,
+    isGuestSession,
+    authReady,
     addToCart,
     branches,
     categories,
@@ -77,8 +82,11 @@ function AppShell() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [ratingOrder, setRatingOrder] = useState<Order | null>(null);
   const [dismissedRatingIds, setDismissedRatingIds] = useState<Record<string, boolean>>({});
+  const [loginNotice, setLoginNotice] = useState('');
 
   const isSecretLoginRoute = activePage === 'admin-login' || activePage === 'cashier-login';
+  const showLoginGate =
+    !isSecretLoginRoute && authReady && ((!currentUser && !isGuestSession) || activePage === 'login');
 
   // Parse deep-linked /menu?branch=...&category=...&qr=... & track real scans/opens once on load
   useEffect(() => {
@@ -135,6 +143,23 @@ function AppShell() {
         sessionStorage.setItem(sessionTrackedKey, '1');
       }
     }
+    const googleAuthParam = searchParams.get('google_auth');
+    if (googleAuthParam) {
+      if (googleAuthParam === 'not_configured') {
+        setLoginNotice(
+          t(
+            'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
+            'Google Sign-In activates once Google OAuth keys are configured.'
+          )
+        );
+      } else {
+        setLoginNotice(t('تعذر تسجيل الدخول بجوجل، حاول مرة أخرى.', 'Google sign-in could not be completed.'));
+      }
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('google_auth');
+      window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    }
+
     // Run only once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -201,7 +226,7 @@ function AppShell() {
         <SplashScreen onComplete={() => setShowSplash(false)} />
       )}
 
-      {!isSecretLoginRoute && (
+      {!isSecretLoginRoute && !showLoginGate && authReady && (
         <>
           <TopHeader
             activePage={activePage}
@@ -212,68 +237,93 @@ function AppShell() {
         </>
       )}
 
-      <main
-        className={
-          isSecretLoginRoute
-            ? 'mx-auto w-full max-w-md px-4 py-10'
-            : 'mx-auto w-full max-w-6xl px-3 pt-4 pb-24 sm:px-6 md:pt-6 md:pb-12'
-        }
-      >
-        {activePage === 'home' && (
-          <HomePage
-            onNavigate={navigate}
-            onSelectProduct={(prod) => setSelectedProduct(prod)}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
-        {activePage === 'menu' && (
-          <MenuPage
-            initialCategory={menuCategory}
-            onSelectProduct={(prod) => setSelectedProduct(prod)}
-            onNavigate={(p) => navigate(p)}
-          />
-        )}
-        {activePage === 'reservations' && <TableBookingPage />}
-        {activePage === 'branches' && <BranchesPage onNavigate={(p) => navigate(p)} />}
-        {activePage === 'cart' && (
-          <CartCheckoutPage
-            onNavigate={(p) => navigate(p)}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
-        {activePage === 'orders' && (
-          <OrdersPage
-            onNavigate={(p) => navigate(p)}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            onRateOrder={(ord) => setRatingOrder(ord)}
-          />
-        )}
-        {activePage === 'account' && (
-          <AccountPage
-            onNavigate={(p) => navigate(p)}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
-        {activePage === 'cashier' && (
-          <CashierPage
-            onOpenAuth={() => navigate('cashier-login')}
-            onNavigate={(p) => navigate(p)}
-          />
-        )}
-        {activePage === 'admin' && (
-          <AdminPage
-            onOpenAuth={() => navigate('admin-login')}
-            onNavigate={(p) => navigate(p)}
-          />
-        )}
-        {(activePage === 'admin-login' || activePage === 'cashier-login') && (
-          <AdminLoginPage
-            portalType={activePage === 'cashier-login' ? 'cashier' : 'admin'}
-            onNavigate={(p) => navigate(p)}
-          />
-        )}
-        {activePage === 'qr' && <QrPage />}
-      </main>
+      {showLoginGate && !showSplash ? (
+        <LoginPage
+          initialNotice={loginNotice}
+          onSuccess={(user) => {
+            setLoginNotice('');
+            if (user.role === 'admin') {
+              navigate('admin');
+            } else if (user.role === 'cashier' || user.role === 'delivery') {
+              navigate('cashier');
+            } else {
+              navigate('home');
+            }
+          }}
+          onGuestContinue={() => {
+            setLoginNotice('');
+            navigate('home');
+          }}
+          onNavigate={(p) => navigate(p)}
+        />
+      ) : (
+        <main
+          className={
+            isSecretLoginRoute
+              ? 'mx-auto w-full max-w-md px-4 py-10'
+              : 'mx-auto w-full max-w-6xl px-3 pt-4 pb-24 sm:px-6 md:pt-6 md:pb-12'
+          }
+        >
+          {(!authReady && !isSecretLoginRoute) ? null : (
+            <>
+              {activePage === 'home' && (
+                <HomePage
+                  onNavigate={navigate}
+                  onSelectProduct={(prod) => setSelectedProduct(prod)}
+                  onOpenAuth={() => setAuthModalOpen(true)}
+                />
+              )}
+              {activePage === 'menu' && (
+                <MenuPage
+                  initialCategory={menuCategory}
+                  onSelectProduct={(prod) => setSelectedProduct(prod)}
+                  onNavigate={(p) => navigate(p)}
+                />
+              )}
+              {activePage === 'reservations' && <TableBookingPage />}
+              {activePage === 'branches' && <BranchesPage onNavigate={(p) => navigate(p)} />}
+              {activePage === 'cart' && (
+                <CartCheckoutPage
+                  onNavigate={(p) => navigate(p)}
+                  onOpenAuth={() => setAuthModalOpen(true)}
+                />
+              )}
+              {activePage === 'orders' && (
+                <OrdersPage
+                  onNavigate={(p) => navigate(p)}
+                  onOpenAuth={() => setAuthModalOpen(true)}
+                  onRateOrder={(ord) => setRatingOrder(ord)}
+                />
+              )}
+              {activePage === 'account' && (
+                <AccountPage
+                  onNavigate={(p) => navigate(p)}
+                  onOpenAuth={() => setAuthModalOpen(true)}
+                />
+              )}
+              {activePage === 'cashier' && (
+                <CashierPage
+                  onOpenAuth={() => navigate('cashier-login')}
+                  onNavigate={(p) => navigate(p)}
+                />
+              )}
+              {activePage === 'admin' && (
+                <AdminPage
+                  onOpenAuth={() => navigate('admin-login')}
+                  onNavigate={(p) => navigate(p)}
+                />
+              )}
+              {(activePage === 'admin-login' || activePage === 'cashier-login') && (
+                <AdminLoginPage
+                  portalType={activePage === 'cashier-login' ? 'cashier' : 'admin'}
+                  onNavigate={(p) => navigate(p)}
+                />
+              )}
+              {activePage === 'qr' && <QrPage />}
+            </>
+          )}
+        </main>
+      )}
 
       <ProductModal
         product={selectedProduct}

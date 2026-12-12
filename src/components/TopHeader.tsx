@@ -152,7 +152,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                 <span className="font-mono-num">{hotline}</span>
               </a>
             )}
-            <PWAInstallButton />
+            <PWAInstallButton variant="mobile" />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -229,7 +229,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
               </a>
             ))}
 
-            <PWAInstallButton />
+            <PWAInstallButton variant="desktop" />
 
             <span className="hidden truncate lg:inline">
               {t(
