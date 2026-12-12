@@ -30,16 +30,20 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
 
   return (
     <div
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0D0C0B] text-[#FAF6EE] transition-opacity duration-400 ${
+      className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#0D0C0B] px-6 text-[#FAF6EE] transition-opacity duration-400 ${
         fading ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
       aria-label={t(`شاشة تحميل ${siteName}`, `${siteName} loading screen`)}
     >
-      <div className="relative flex flex-col items-center justify-center px-6">
-        <div className="relative flex h-44 w-44 items-center justify-center sm:h-52 sm:w-52">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(212,164,58,0.16)_0%,rgba(13,12,11,0)_65%)]"
+      />
+      <div className="relative flex w-full max-w-sm flex-col items-center justify-center text-center">
+        <div className="relative flex h-[212px] w-[212px] items-center justify-center">
           <div className="animate-gold-spin absolute inset-0 rounded-full border-2 border-[#D4A43A]/20 border-t-[#D4A43A] border-r-[#D4A43A]/60" />
-          <div className="animate-gold-pulse absolute inset-3 rounded-full border border-[#D4A43A]/35" />
-          <div className="relative h-36 w-36 overflow-hidden rounded-full border border-[#D4A43A]/40 bg-[#0D0C0B] shadow-2xl sm:h-44 sm:w-44">
+          <div className="animate-gold-pulse absolute inset-2.5 rounded-full border border-[#D4A43A]/35" />
+          <div className="relative h-[180px] w-[180px] overflow-hidden rounded-full border-2 border-[#D4A43A]/55 bg-[#0D0C0B] shadow-2xl">
             {!logoError ? (
               <img
                 src={siteLogo}
@@ -49,11 +53,11 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
                 className="h-full w-full object-cover"
               />
             ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center bg-[#141210] text-center">
+              <div className="flex h-full w-full flex-col items-center justify-center bg-[#141210] px-3 text-center">
                 <span className="font-display text-2xl text-[#D4A43A]">
                   {siteName}
                 </span>
-                <span className="text-xs text-[#FAF6EE]/70">
+                <span className="mt-1 text-xs text-[#FAF6EE]/70">
                   {t(`منذ ${BRAND.since}`, `Since ${BRAND.since}`)}
                 </span>
               </div>
@@ -61,11 +65,11 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
           </div>
         </div>
 
-        <div className="mt-7 text-center">
+        <div className="mt-5 text-center">
           <h1 className="font-display text-3xl tracking-wide text-[#D4A43A] sm:text-4xl">
             {siteName}
           </h1>
-          <p className="mt-1.5 text-xs font-semibold text-[#FAF6EE]/70 sm:text-sm">
+          <p className="mt-1.5 text-xs font-semibold text-[#FAF6EE]/75 sm:text-sm">
             {t(
               `الطعم الدمشقي الفاخر منذ ${BRAND.since}`,
               `Authentic Damascene Taste Since ${BRAND.since}`
@@ -73,7 +77,7 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
           </p>
         </div>
 
-        <div className="mt-6 h-1 w-44 overflow-hidden rounded-full bg-[#FAF6EE]/10">
+        <div className="mt-4 h-1 w-44 overflow-hidden rounded-full bg-[#FAF6EE]/15">
           <div className="animate-shimmer h-full w-1/2 rounded-full bg-gradient-to-l from-[#D4A43A] via-[#F2CF78] to-[#D4A43A]" />
         </div>
       </div>

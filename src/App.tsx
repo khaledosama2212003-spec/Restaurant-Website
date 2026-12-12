@@ -196,7 +196,7 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF6EE] text-[#12100E]">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#FAF6EE] text-[#12100E]">
       {showSplash && !isSecretLoginRoute && (
         <SplashScreen onComplete={() => setShowSplash(false)} />
       )}
@@ -215,8 +215,8 @@ function AppShell() {
       <main
         className={
           isSecretLoginRoute
-            ? 'mx-auto max-w-md px-4 py-10'
-            : 'mx-auto max-w-6xl px-4 pt-6 pb-24 sm:px-6 md:pb-12'
+            ? 'mx-auto w-full max-w-md px-4 py-10'
+            : 'mx-auto w-full max-w-6xl px-3 pt-4 pb-24 sm:px-6 md:pt-6 md:pb-12'
         }
       >
         {activePage === 'home' && (
@@ -301,7 +301,7 @@ function AppShell() {
       {!isSecretLoginRoute &&
         !(activePage === 'cashier' && currentUser?.role !== 'delivery') &&
         liveAlerts.length > 0 && (
-          <div className="no-print pointer-events-none fixed bottom-20 left-4 right-4 z-50 space-y-2.5 sm:bottom-6 sm:left-6 sm:right-auto sm:w-96">
+          <div className="no-print pointer-events-none fixed bottom-20 left-3 right-3 z-50 space-y-2.5 sm:bottom-6 sm:left-6 sm:right-auto sm:w-96">
             {liveAlerts.slice(0, 4).map((alert) => {
               const isCancel = alert.type === 'order_cancelled';
               const isStatus = alert.type === 'order_status';

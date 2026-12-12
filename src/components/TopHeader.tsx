@@ -1,6 +1,5 @@
 import {
   CalendarClock,
-  ClipboardList,
   Clock,
   Globe,
   Home,
@@ -66,9 +65,146 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
 
   return (
     <>
-      {/* Gold Top Bar with Hotline, PWA Install Button, Dark/Light Toggle & Language Toggle */}
-      <div className="no-print bg-[#D4A43A] text-[#0D0C0B]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs font-bold sm:px-6">
+      {/* Mobile Header (<= 768px): 2 compact wrapped rows */}
+      <header className="no-print sticky top-0 z-40 w-full border-b border-[#D4A43A]/20 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur md:hidden">
+        {/* Row 1: Logo + Cart button */}
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A43A]"
+          >
+            <img
+              src={restaurantSettings.logoUrl || BRAND_LOGO}
+              alt={
+                lang === 'en'
+                  ? restaurantSettings.heroTitleEn || BRAND.englishName
+                  : restaurantSettings.heroTitleAr || BRAND.name
+              }
+              referrerPolicy="no-referrer"
+              className="h-9 w-9 shrink-0 rounded-full border border-[#D4A43A]/50 object-cover"
+            />
+            <span className="font-display truncate text-lg leading-none text-[#D4A43A]">
+              {lang === 'en'
+                ? restaurantSettings.heroTitleEn || BRAND.englishName
+                : restaurantSettings.heroTitleAr || BRAND.shortName}
+            </span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {currentUser ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate(
+                    currentUser.role === 'admin'
+                      ? 'admin'
+                      : currentUser.role === 'cashier'
+                      ? 'cashier'
+                      : 'account'
+                  )
+                }
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-2 text-[11px] font-bold text-[#FAF6EE]"
+                title={currentUser.email}
+              >
+                <User className="h-3.5 w-3.5 text-[#D4A43A]" />
+                <span className="max-w-[68px] truncate">{currentUser.name}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D4A43A]/40 bg-[#171513] px-2 text-[11px] font-bold text-[#D4A43A]"
+                aria-label={t('تسجيل الدخول', 'Sign In')}
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>{t('دخول', 'Sign In')}</span>
+              </button>
+            )}
+
+            {isCustomer && (
+              <button
+                type="button"
+                onClick={() => onNavigate('cart')}
+                className="relative inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#D4A43A] px-3 text-xs font-extrabold text-[#0D0C0B]"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span>{t('السلة', 'Cart')}</span>
+                {cartCount > 0 && (
+                  <span className="font-mono-num inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#0D0C0B] px-1 text-[10px] font-bold text-[#D4A43A]">
+                    {cartCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Hotline + Language button + Install App button */}
+        <div className="flex w-full flex-wrap items-center justify-between gap-1.5 bg-[#D4A43A] px-3 py-1.5 text-[11px] font-bold text-[#0D0C0B]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {restaurantSettings.showHotline !== false && (
+              <a
+                href={`tel:${hotline}`}
+                className="inline-flex items-center gap-1 rounded-md bg-[#0D0C0B] px-2 py-1 text-[11px] font-extrabold text-[#D4A43A]"
+              >
+                <Phone className="h-3 w-3 shrink-0" />
+                <span className="font-mono-num">{hotline}</span>
+              </a>
+            )}
+            <PWAInstallButton />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="inline-flex items-center gap-1 rounded-md border border-[#0D0C0B]/25 bg-[#0D0C0B] px-2 py-1 text-[11px] font-black text-[#D4A43A]"
+              aria-label="Switch Language"
+            >
+              <Globe className="h-3 w-3 text-[#D4A43A]" />
+              <span>{lang === 'ar' ? 'EN | عربي' : 'عربي | EN'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleColorMode}
+              className="no-theme-override inline-flex items-center justify-center rounded-md border border-[#0D0C0B]/25 bg-[#0D0C0B] p-1.5 text-[#D4A43A]"
+              aria-label={
+                colorMode === 'dark'
+                  ? t('التبديل إلى الوضع النهاري', 'Switch to Light Mode')
+                  : t('التبديل إلى الوضع الليلي', 'Switch to Dark Mode')
+              }
+            >
+              {colorMode === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-[#D4A43A]" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-[#D4A43A]" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {!openStatus.isOpen && (
+          <div className="border-t border-[#9E1C22]/30 bg-[#9E1C22] px-3 py-1.5 text-center text-[11px] font-extrabold text-white">
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {t(
+                  `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}`,
+                  `Restaurant is currently closed, opens at ${openStatus.openTimeFormattedEn}`
+                )}
+              </span>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Desktop Top Bar + Header (> 768px untouched) */}
+      <div className="hidden md:block">
+        {/* Gold Top Bar with Hotline, PWA Install Button, Dark/Light Toggle & Language Toggle */}
+        <div className="no-print bg-[#D4A43A] text-[#0D0C0B]">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs font-bold sm:px-6">
           <div className="flex flex-wrap items-center gap-2 overflow-hidden sm:gap-2.5">
             {restaurantSettings.showHotline !== false && (
               <a
@@ -304,19 +440,20 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
               </button>
             )}
           </div>
-        </div>
-      </header>
+          </div>
+        </header>
+      </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (Fixed, 100% width, flex justify-around, 4 buttons) */}
       <nav
         aria-label={t('التنقل السريع', 'Quick navigation')}
-        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-[#D4A43A]/25 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur lg:hidden"
+        className="no-print fixed inset-x-0 bottom-0 z-40 w-full border-t border-[#D4A43A]/25 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur lg:hidden"
       >
-        <div className="mx-auto grid max-w-lg grid-cols-5">
+        <div className="mx-auto flex w-full max-w-lg items-center justify-around px-1">
           {[
             { id: 'home' as AppPage, label: t('الرئيسية', 'Home'), icon: Home },
             { id: 'menu' as AppPage, label: t('المنيو', 'Menu'), icon: UtensilsCrossed },
-            { id: 'reservations' as AppPage, label: t('حجز طاولة', 'Tables'), icon: CalendarClock },
+            { id: 'reservations' as AppPage, label: t('حجز طاولة', 'Book Table'), icon: CalendarClock },
             isCustomer
               ? { id: 'cart' as AppPage, label: t('السلة', 'Cart'), icon: ShoppingBag, badge: cartCount }
               : {
@@ -333,7 +470,6 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                       : t('حسابي', 'Account'),
                   icon: User,
                 },
-            { id: 'orders' as AppPage, label: t('طلباتي', 'Orders'), icon: ClipboardList },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activePage === tab.id;
@@ -342,8 +478,8 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                 key={tab.id}
                 type="button"
                 onClick={() => onNavigate(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold transition ${
-                  active ? 'text-[#D4A43A]' : 'text-[#FAF6EE]/70 hover:text-[#FAF6EE]'
+                className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-2 text-[11px] font-bold transition ${
+                  active ? 'text-[#D4A43A]' : 'text-[#FAF6EE]/75 hover:text-[#FAF6EE]'
                 }`}
               >
                 <div className="relative">
@@ -354,23 +490,12 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                     </span>
                   ) : null}
                 </div>
-                <span className="whitespace-nowrap">{tab.label}</span>
+                <span className="max-w-full truncate">{tab.label}</span>
               </button>
             );
           })}
         </div>
       </nav>
-
-      {restaurantSettings.showHotline !== false && (
-        <a
-          href={`tel:${hotline}`}
-          className="fixed bottom-20 left-4 z-40 flex items-center gap-2 rounded-full bg-[#0D0C0B] px-4 py-3 text-xs font-black text-[#D4A43A] shadow-2xl border border-[#D4A43A]/40 transition hover:scale-105 sm:hidden"
-          aria-label="Call Hotline"
-        >
-          <Phone className="h-4 w-4 text-[#D4A43A] animate-pulse" />
-          <span className="font-mono-num">{hotline}</span>
-        </a>
-      )}
     </>
   );
 }

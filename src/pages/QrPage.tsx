@@ -78,7 +78,7 @@ export default function QrPage() {
   return (
     <>
       <div className="no-print mx-auto max-w-lg py-6 text-center">
-        <div className="keep-white rounded-3xl border border-[#12100E]/15 bg-white p-8 text-[#12100E] shadow-lg">
+        <div className="keep-white rounded-3xl border border-[#12100E]/15 bg-white p-4 text-[#12100E] shadow-lg sm:p-8">
           <img
             src={siteLogo}
             alt={restaurantName}
@@ -90,7 +90,7 @@ export default function QrPage() {
             {t('امسح الكود وشوف المنيو', 'Scan the QR Code to View the Menu')}
           </p>
 
-          <div className="keep-white mx-auto mt-6 inline-block rounded-2xl border border-[#12100E]/15 bg-white p-4">
+          <div className="keep-white mx-auto mt-6 inline-block max-w-full rounded-2xl border border-[#12100E]/15 bg-white p-2.5 sm:p-4">
             <QRCodeCanvas
               value={qrUrl}
               size={300}

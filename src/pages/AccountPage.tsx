@@ -321,7 +321,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
       )}
 
       {/* Saved Profile Card & Edit Form + Map + Delete Data */}
-      <section className="space-y-4 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-6">
+      <section className="space-y-4 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-black text-[#12100E]">
@@ -539,7 +539,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
 
       {/* My Table Reservations */}
       <section className="space-y-3 rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
             <CalendarClock className="h-4.5 w-4.5 text-[#9C6F14]" />
             <span>{t('حجوزات الطاولات الخاصة بي', 'My Table Reservations')}</span>

@@ -410,7 +410,7 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Branch Tables Availability */}
             <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-black text-[#12100E]">
                   {t('حالة طاولات الفرع', 'Branch Tables Status')}
                 </h2>

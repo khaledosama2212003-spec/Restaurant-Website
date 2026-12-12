@@ -596,21 +596,21 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
         {/* Main Content Area */}
         <div className={`flex-1 min-w-0 transition-all duration-300 ${isCollapsed ? 'lg:mr-20' : 'lg:mr-72'}`}>
           {/* Top Mobile Header */}
-          <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#12100E]/10 bg-[#FFFDF9]/90 px-4 py-3 backdrop-blur-md lg:px-8">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#12100E]/10 bg-[#FFFDF9]/90 px-3 py-3 backdrop-blur-md sm:px-4 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
-                className="lg:hidden flex items-center justify-center h-9 w-9 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]"
+                className="lg:hidden flex shrink-0 items-center justify-center h-9 w-9 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]"
                 aria-label="Open Sidebar"
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <div>
-                <h1 className="text-base font-black text-[#12100E] sm:text-lg">
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-black text-[#12100E] sm:text-lg">
                   {allowedTabs.find((tb) => tb.id === activeTab)?.label || t('لوحة الإدارة', 'Admin Dashboard')}
                 </h1>
-                <p className="text-[11px] font-bold text-[#9C6F14]">
+                <p className="truncate text-[11px] font-bold text-[#9C6F14]">
                   {t('إدارة فورية وآمنة للمطعم', 'Instant Secure Management')}
                 </p>
               </div>
@@ -744,25 +744,25 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                   {t('المبيعات والمصروفات — آخر ٧ أيام', 'Sales vs Expenses — Last 7 Days')}
                 </h2>
               </div>
-              <div className="grid h-52 grid-cols-7 items-end gap-2 border-b border-[#12100E]/10 pt-6 pb-2">
+              <div className="grid h-52 grid-cols-7 items-end gap-1 border-b border-[#12100E]/10 pt-6 pb-2 sm:gap-2">
                 {dayMetrics.chartDays.map((day) => {
                   const salesHeight = Math.round((day.sales / maxChartValue) * 140);
                   const expHeight = Math.round((day.expenses / maxChartValue) * 140);
                   return (
                     <div key={day.date} className="flex flex-col items-center gap-2">
-                      <div className="flex h-36 items-end gap-1.5">
+                      <div className="flex h-36 items-end gap-1 sm:gap-1.5">
                         <div
                           title={`${t('مبيعات', 'Sales')}: ${formatEgp(day.sales, lang)}`}
                           style={{ height: `${Math.max(4, salesHeight)}px` }}
-                          className="w-3.5 rounded-t bg-[#D4A43A] sm:w-5"
+                          className="w-2.5 rounded-t bg-[#D4A43A] sm:w-5"
                         />
                         <div
                           title={`${t('مصروفات', 'Expenses')}: ${formatEgp(day.expenses, lang)}`}
                           style={{ height: `${Math.max(4, expHeight)}px` }}
-                          className="w-3.5 rounded-t bg-[#0D0C0B] sm:w-5"
+                          className="w-2.5 rounded-t bg-[#0D0C0B] sm:w-5"
                         />
                       </div>
-                      <span className="text-[11px] font-bold text-[#12100E]/70">{day.label}</span>
+                      <span className="text-[10px] font-bold text-[#12100E]/70 sm:text-[11px]">{day.label}</span>
                     </div>
                   );
                 })}

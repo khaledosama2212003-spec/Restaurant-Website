@@ -57,7 +57,7 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#0D0C0B]/75 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="w-full max-w-lg overflow-hidden rounded-t-3xl border border-[#D4A43A]/30 bg-[#FFFDF9] text-[#12100E] shadow-2xl sm:rounded-2xl">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#D4A43A]/30 bg-[#FFFDF9] text-[#12100E] shadow-2xl sm:rounded-2xl">
         {/* Top Visual */}
         <div className="relative h-48 w-full bg-[#171513] sm:h-56">
           <img
@@ -93,7 +93,7 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
           )}
 
           <div className="absolute right-4 bottom-3 left-4 flex items-end justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-xs font-bold text-[#D4A43A]">
                 <span>{displayUnit}</span>
                 {count > 0 && (

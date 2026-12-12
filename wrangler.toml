@@ -12,5 +12,5 @@ binding = "IMAGES"
 bucket_name = "nimr-images"
 
 [assets]
-directory = "./out"
+directory = "./dist"
 binding = "ASSETS"

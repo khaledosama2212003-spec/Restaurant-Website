@@ -123,7 +123,7 @@ export default function MenuPage({
       </div>
 
       {/* Category Filter Tabs */}
-      <div className="sticky top-[62px] z-30 -mx-4 bg-[#FAF6EE]/95 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
+      <div className="sticky top-[92px] z-30 -mx-3 bg-[#FAF6EE]/95 px-3 py-2.5 backdrop-blur sm:-mx-6 sm:px-6 md:top-[62px]">
         <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
           <button
             type="button"
@@ -352,22 +352,22 @@ export default function MenuPage({
 
       {/* Floating Cart Bar */}
       {cartCount > 0 && (
-        <div className="fixed inset-x-0 bottom-16 z-30 px-4 lg:bottom-5">
+        <div className="fixed inset-x-0 bottom-16 z-30 px-3 sm:px-4 lg:bottom-5">
           <div className="mx-auto max-w-2xl">
             <button
               type="button"
               onClick={() => onNavigate('cart')}
-              className="flex w-full items-center justify-between rounded-2xl border border-[#D4A43A]/40 bg-[#0D0C0B] px-5 py-3.5 text-[#FAF6EE] shadow-2xl transition hover:bg-[#1A1714]"
+              className="flex w-full items-center justify-between gap-2 rounded-2xl border border-[#D4A43A]/40 bg-[#0D0C0B] px-4 py-3 text-[#FAF6EE] shadow-2xl transition hover:bg-[#1A1714] sm:px-5 sm:py-3.5"
             >
-              <div className="flex items-center gap-3">
-                <span className="font-mono-num flex h-8 min-w-[32px] items-center justify-center rounded-lg bg-[#D4A43A] px-2 text-sm font-black text-[#0D0C0B]">
+              <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                <span className="font-mono-num flex h-8 min-w-[32px] shrink-0 items-center justify-center rounded-lg bg-[#D4A43A] px-2 text-sm font-black text-[#0D0C0B]">
                   {cartCount}
                 </span>
-                <div className={lang === 'en' ? 'text-left' : 'text-right'}>
-                  <p className="text-sm font-extrabold text-[#D4A43A]">
+                <div className={`min-w-0 ${lang === 'en' ? 'text-left' : 'text-right'}`}>
+                  <p className="truncate text-xs font-extrabold text-[#D4A43A] sm:text-sm">
                     {t('مراجعة السلة وإتمام الطلب', 'Review Cart & Checkout')}
                   </p>
-                  <p className="text-[11px] text-[#FAF6EE]/65">
+                  <p className="truncate text-[10px] text-[#FAF6EE]/65 sm:text-[11px]">
                     {t(
                       'إمكانية إضافة كوبون خصم ومكافآت كارت الولاء',
                       'Apply promo coupons & Loyalty Card rewards'
@@ -375,11 +375,11 @@ export default function MenuPage({
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono-num text-base font-black text-[#FAF6EE]">
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                <span className="font-mono-num text-sm font-black text-[#FAF6EE] sm:text-base">
                   {formatEgp(cartSubtotal, lang)}
                 </span>
-                <ShoppingBag className="h-5 w-5 text-[#D4A43A]" />
+                <ShoppingBag className="h-4.5 w-4.5 text-[#D4A43A] sm:h-5 sm:w-5" />
               </div>
             </button>
           </div>

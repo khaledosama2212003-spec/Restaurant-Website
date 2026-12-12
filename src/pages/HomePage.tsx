@@ -136,9 +136,9 @@ export default function HomePage({
   return (
     <div className="space-y-12 pb-8">
       {/* 1. Hero Section with Multi-Image Auto-Slider */}
-      <section className="relative overflow-hidden rounded-3xl bg-[#0D0C0B] text-[#FAF6EE] shadow-xl">
+      <section className="relative mx-auto w-[92%] overflow-hidden rounded-3xl bg-[#0D0C0B] text-[#FAF6EE] shadow-xl md:w-full">
         <div className="grid grid-cols-1 items-stretch lg:grid-cols-12">
-          <div className="relative z-10 flex flex-col justify-between p-6 sm:p-10 lg:col-span-6">
+          <div className="relative z-10 flex flex-col justify-between p-5 text-center sm:p-8 md:text-start lg:col-span-6 lg:p-10">
             <div>
               <p className="text-xs font-bold tracking-wide text-[#D4A43A]">
                 {t(
@@ -146,23 +146,23 @@ export default function HomePage({
                   `Since ${BRAND.since} · Kings of Syrian Shawarma`
                 )}
               </p>
-              <h1 className="font-display mt-3 text-4xl leading-tight text-[#FAF6EE] sm:text-5xl lg:text-6xl">
+              <h1 className="font-display mt-3 text-3xl leading-tight text-[#FAF6EE] sm:text-5xl lg:text-6xl">
                 {lang === 'en'
                   ? restaurantSettings.heroTitleEn || BRAND.englishName
                   : restaurantSettings.heroTitleAr || BRAND.name}
               </h1>
-              <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#FAF6EE]/80 sm:text-base">
+              <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-[#FAF6EE]/80 sm:text-base md:mx-0">
                 {lang === 'en'
                   ? restaurantSettings.heroSubtitleEn || BRAND.taglineEn
                   : restaurantSettings.heroSubtitleAr || BRAND.tagline}
               </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              <div className="mt-6 flex flex-col items-stretch gap-3 md:flex-row md:flex-wrap md:items-center">
                 <button
                   type="button"
                   disabled={orderingLocked}
                   onClick={() => onNavigate('menu', 'all')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#D4A43A] px-6 py-3 text-sm font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A43A] px-6 py-3 text-sm font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B] disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
                 >
                   <span>
                     {orderingLocked
@@ -175,7 +175,7 @@ export default function HomePage({
                 <button
                   type="button"
                   onClick={() => onNavigate('reservations')}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#171513] px-5 py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#171513] px-5 py-3 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B] md:w-auto"
                 >
                   <CalendarClock className="h-4 w-4" />
                   <span>{t('حجز طاولة', 'Book a Table')}</span>
@@ -185,7 +185,7 @@ export default function HomePage({
                   <button
                     type="button"
                     onClick={onOpenAuth}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#FAF6EE]/25 bg-white px-4 py-3 text-xs font-extrabold text-[#0D0C0B] transition hover:bg-[#FAF6EE]"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#FAF6EE]/25 bg-white px-4 py-3 text-xs font-extrabold text-[#0D0C0B] transition hover:bg-[#FAF6EE] md:w-auto"
                   >
                     <span>{t('تسجيل الدخول', 'Sign In')}</span>
                   </button>
@@ -194,30 +194,30 @@ export default function HomePage({
             </div>
 
             {/* Trust Stats Strip */}
-            <div className="mt-8 grid grid-cols-3 gap-3 border-t border-[#FAF6EE]/12 pt-5">
+            <div className="mt-7 grid grid-cols-3 gap-2 border-t border-[#FAF6EE]/12 pt-5 text-center md:mt-8 md:gap-3 md:text-start">
               <div>
-                <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">
+                <p className="font-mono-num text-sm font-extrabold text-[#D4A43A] sm:text-xl">
                   {t(`${visibleBranchesCount} فروع`, `${visibleBranchesCount} Branches`)}
                 </p>
-                <p className="text-xs text-[#FAF6EE]/65">
+                <p className="text-[11px] text-[#FAF6EE]/65 sm:text-xs">
                   {t('القاهرة والجيزة', 'Cairo & Giza')}
                 </p>
               </div>
               <div>
-                <p className="text-lg font-extrabold text-[#D4A43A] sm:text-xl">
+                <p className="text-sm font-extrabold text-[#D4A43A] sm:text-xl">
                   {t('توصيل سريع', 'Fast Delivery')}
                 </p>
-                <p className="text-xs text-[#FAF6EE]/65">
+                <p className="text-[11px] text-[#FAF6EE]/65 sm:text-xs">
                   {t('تتبع لحظي للطلب', 'Live order tracking')}
                 </p>
               </div>
               {restaurantSettings.showHotline !== false && (
                 <div>
                   <a href={`tel:${hotline}`} className="block hover:underline">
-                    <p className="font-mono-num text-lg font-extrabold text-[#D4A43A] sm:text-xl">
+                    <p className="font-mono-num text-sm font-extrabold text-[#D4A43A] sm:text-xl">
                       {hotline}
                     </p>
-                    <p className="text-xs text-[#FAF6EE]/65">
+                    <p className="text-[11px] text-[#FAF6EE]/65 sm:text-xs">
                       {t('خط ساخن مباشر', 'Direct Hotline')}
                     </p>
                   </a>
@@ -226,9 +226,9 @@ export default function HomePage({
             </div>
           </div>
 
-          {/* Right Carousel Visual */}
+          {/* Right Carousel Visual (92% centered on mobile, arrows strictly inside image) */}
           <div
-            className="relative min-h-[260px] select-none lg:col-span-6 lg:min-h-[430px]"
+            className="relative mx-auto mb-5 min-h-[220px] w-[92%] select-none overflow-hidden rounded-2xl sm:min-h-[260px] md:mx-0 md:mb-0 md:w-full md:rounded-none lg:col-span-6 lg:min-h-[430px]"
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
           >
@@ -252,7 +252,7 @@ export default function HomePage({
                   onClick={() =>
                     setSlideIndex((prev) => (prev - 1 + slides.length) % slides.length)
                   }
-                  className="absolute top-1/2 left-3 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[#0D0C0B]/70 text-[#FAF6EE] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
+                  className="absolute top-1/2 left-2.5 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[#0D0C0B]/75 text-[#FAF6EE] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B] sm:left-3"
                   aria-label="Previous slide"
                 >
                   <ChevronLeft className="h-5 w-5" />
@@ -260,7 +260,7 @@ export default function HomePage({
                 <button
                   type="button"
                   onClick={() => setSlideIndex((prev) => (prev + 1) % slides.length)}
-                  className="absolute top-1/2 right-3 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[#0D0C0B]/70 text-[#FAF6EE] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
+                  className="absolute top-1/2 right-2.5 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[#0D0C0B]/75 text-[#FAF6EE] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B] sm:right-3"
                   aria-label="Next slide"
                 >
                   <ChevronRight className="h-5 w-5" />
@@ -714,7 +714,7 @@ export default function HomePage({
                   ? t('اكتب رأيك في الأكل والتوصيل...', 'Share your thoughts on food & delivery...')
                   : t('سجّل دخولك أولاً لإضافة تقييم...', 'Sign in first to post a review...')
               }
-              className="gb-input flex-1 bg-[#FFFDF9]"
+              className="gb-input min-w-0 flex-1 bg-[#FFFDF9]"
             />
             <button
               type="submit"

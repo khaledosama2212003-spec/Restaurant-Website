@@ -333,7 +333,7 @@ export default function TableBookingPage() {
 
           {/* Available & Booked Tables Grid (booked tables disabled; only available count shown) */}
           <div className="space-y-2.5 border-t border-[#12100E]/10 pt-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black text-[#12100E]">
                 {t('اختر طاولة من المتاح حالياً:', 'Select an Available Table:')}
               </h2>
@@ -423,7 +423,7 @@ export default function TableBookingPage() {
               </p>
 
               <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between rounded-xl bg-[#171513] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#171513] p-3">
                   <div>
                     <p className="text-[#D4A43A]">{t('فودافون كاش', 'Vodafone Cash')}</p>
                     <p className="font-mono-num font-black">
@@ -445,7 +445,7 @@ export default function TableBookingPage() {
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl bg-[#171513] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#171513] p-3">
                   <div>
                     <p className="text-[#D4A43A]">{t('إنستا باي', 'InstaPay')}</p>
                     <p className="font-mono-num font-black">

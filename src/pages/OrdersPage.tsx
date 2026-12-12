@@ -229,10 +229,10 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
 
                 {/* Delivery Address & Actions */}
                 <div className="flex flex-col justify-between gap-3 pt-1 text-xs sm:flex-row sm:items-center">
-                  <div className="space-y-1 text-[#12100E]/75">
-                    <p className="flex items-center gap-1.5 font-semibold">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-[#9C6F14]" />
-                      <span>{order.writtenAddress}</span>
+                  <div className="min-w-0 space-y-1 text-[#12100E]/75">
+                    <p className="flex items-start gap-1.5 font-semibold">
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9C6F14]" />
+                      <span className="break-words">{order.writtenAddress}</span>
                     </p>
                     {typeof order.deliveryLat === 'number' &&
                       typeof order.deliveryLng === 'number' && (

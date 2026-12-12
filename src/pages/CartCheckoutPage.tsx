@@ -619,9 +619,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 </span>
               </div>
             )}
-            <div className="flex justify-between">
-              <span className="text-[#12100E]/65">{t('العنوان المكتوب', 'Written Address')}</span>
-              <span className="max-w-[240px] truncate font-bold text-[#12100E]">
+            <div className="flex justify-between gap-2">
+              <span className="shrink-0 text-[#12100E]/65">{t('العنوان المكتوب', 'Written Address')}</span>
+              <span className="max-w-[160px] truncate font-bold text-[#12100E] sm:max-w-[240px]">
                 {confirmedOrder.writtenAddress}
               </span>
             </div>
@@ -1405,7 +1405,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 value={couponInput}
                 onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
                 placeholder="AHMED10"
-                className="gb-input flex-1 text-left font-mono-num uppercase"
+                className="gb-input min-w-0 flex-1 text-left font-mono-num uppercase"
               />
               <button
                 type="button"
