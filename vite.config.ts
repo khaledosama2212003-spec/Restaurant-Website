@@ -37,16 +37,18 @@ export default defineConfig(() => {
             {
               urlPattern: ({url}) =>
                 url.pathname === '/manifest.json' ||
+                url.pathname === '/api/settings/public' ||
                 url.pathname.startsWith('/api/branding/') ||
+                url.pathname.startsWith('/api/images/') ||
                 url.pathname.startsWith('/api/'),
               handler: 'NetworkOnly',
             },
             {
               urlPattern: ({request, url}) =>
-                request.destination === 'image' && !url.pathname.startsWith('/api/branding/'),
+                request.destination === 'image' && !url.pathname.startsWith('/api/'),
               handler: 'CacheFirst',
               options: {
-                cacheName: 'getboatk-images-v2',
+                cacheName: 'getboatk-images-v3',
                 expiration: {
                   maxEntries: 60,
                   maxAgeSeconds: 60 * 60 * 24 * 30,

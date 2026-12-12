@@ -71,7 +71,7 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import { describeLoyaltyReward } from '../services/paymentController';
 import { hasPermission, useStore } from '../store/useStore';
-import { Branch, LoyaltyRewardType, Order, OrderStatus } from '../types';
+import { AppPage, Branch, LoyaltyRewardType, Order, OrderStatus } from '../types';
 import {
   buildMenuLinkUrl,
   buildMenuTargetKey,
@@ -81,7 +81,7 @@ import {
 
 interface AdminPageProps {
   onOpenAuth: () => void;
-  onNavigate?: (page: 'home') => void;
+  onNavigate?: (page: AppPage) => void;
 }
 
 type AdminTab =
@@ -121,7 +121,6 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     restaurantSettings,
     notifications,
     qrTracking,
-    isUsingDefaultAdminPassword,
     advanceOrderStatus,
     assignOrderToDelivery,
     confirmOrderWhatsapp,
@@ -661,7 +660,12 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
             {activeTab === 'whatsapp' && isAdmin && <AdminWhatsappSettingsPanel key="whatsapp" />}
             {activeTab === 'menu' && canMenu && <AdminMenuManagerPanel key="menu" />}
             {activeTab === 'tables' && canBranches && <AdminTablesPanel key="tables" />}
-            {activeTab === 'settings' && isAdmin && <AdminSettingsOpsPanel key="settings" />}
+            {activeTab === 'settings' && isAdmin && (
+              <AdminSettingsOpsPanel
+                key="settings"
+                onCredentialsUpdated={() => onNavigate?.('admin-login')}
+              />
+            )}
 
         {/* 1. DAY SUMMARY + LOW STOCK ALERTS */}
         {activeTab === 'summary' && (isAdmin || isCashier) && (

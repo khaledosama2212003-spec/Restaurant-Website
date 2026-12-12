@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { hasPermission, useStore } from '../store/useStore';
 import { AppPage } from '../types';
+import { consumeAdminLoginNotice } from '../utils/apiAuth';
 
 interface AdminLoginPageProps {
   portalType: 'admin' | 'cashier';
@@ -16,6 +17,7 @@ export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState(() => consumeAdminLoginNotice());
 
   useEffect(() => {
     if (!currentUser) return;
@@ -41,6 +43,7 @@ export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setNotice('');
 
     const clean = email.trim().toLowerCase();
     if (!clean || !clean.includes('@')) {
@@ -87,6 +90,12 @@ export default function AdminLoginPage({ onNavigate }: AdminLoginPageProps) {
         <h1 className="text-lg font-black text-neutral-900 dark:text-neutral-100">
           {t('تسجيل الدخول', 'Sign In')}
         </h1>
+
+        {notice && (
+          <p className="mt-3 rounded-xl border border-[#1B6B3A]/30 bg-[#1B6B3A]/10 px-3 py-2 text-xs font-bold text-[#1B6B3A]">
+            {notice}
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
           <div>

@@ -54,10 +54,13 @@ import {
   getAuthToken,
   getGuestEntered,
   resetPwaCachesAndServiceWorkers,
+  resizeLogoFileToPngBlobs,
   resizeLogoToPngIcons,
+  setAdminLoginNotice,
   setAuthToken,
   setGuestEntered,
   syncManifestDomVersion,
+  withBrandingVersion,
 } from '../utils/apiAuth';
 import { showBrowserNotification } from '../utils/notifications';
 import { applyDocumentTheme, DEFAULT_THEME } from '../utils/theme';
@@ -263,6 +266,12 @@ interface StoreContextValue {
     currentPassword: string,
     newPassword: string
   ) => { ok: boolean; error?: string };
+  changeAdminCredentials: (payload: {
+    currentPassword: string;
+    newEmail: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: boolean; email?: string; message?: string; error?: string }>;
   signOut: () => void;
   updateMyProfile: (updates: {
     name: string;
@@ -375,9 +384,11 @@ interface StoreContextValue {
   saveBrandingToServer: (payload: {
     restaurantName: string;
     restaurantNameEn: string;
+    logoFile?: File;
     logoUrl?: string;
     restoreDefault?: boolean;
   }) => Promise<{ ok: boolean; brandingVersion?: number; logoUrl?: string | null; error?: string }>;
+  deleteBrandingLogo: () => Promise<{ ok: boolean; brandingVersion?: number; error?: string }>;
   saveWelcomeMessageToServer: (
     welcomeMessage: string
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -408,8 +419,7 @@ function buildInitialState(): PersistedState {
   const users: Record<string, UserAccount> = {
     [adminUid]: {
       uid: adminUid,
-      email: BRAND.adminOwnerEmail.toLowerCase(),
-      password: 'Elmotam@2026',
+      email: 'admin@alnimr.com',
       name: 'الإدارة — مطعم النمر',
       phone: '01001234567',
       additionalPhone: '',
@@ -754,8 +764,8 @@ function buildInitialState(): PersistedState {
 
   return {
     currentUid: null,
-    adminPassword: 'Elmotam@2026',
-    isDefaultAdminPassword: true,
+    adminPassword: '',
+    isDefaultAdminPassword: false,
     users,
     cart: [],
     orders: sampleOrders,
@@ -814,11 +824,8 @@ function loadState(): PersistedState {
         return {
           ...initial,
           ...parsed,
-          adminPassword: parsed.adminPassword || 'Elmotam@2026',
-          isDefaultAdminPassword:
-            typeof parsed.isDefaultAdminPassword === 'boolean'
-              ? parsed.isDefaultAdminPassword
-              : (parsed.adminPassword || 'Elmotam@2026') === 'Elmotam@2026',
+          adminPassword: parsed.adminPassword || '',
+          isDefaultAdminPassword: Boolean(parsed.isDefaultAdminPassword),
           users: mergedUsersAll,
           categories:
             Array.isArray(parsed.categories) && parsed.categories.length > 0
@@ -1509,6 +1516,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (data.ok) {
             const ver = Number(data.branding_version || 1);
             syncManifestDomVersion(ver);
+            const serverLogoUrl =
+              data.logo_url && String(data.logo_url).trim()
+                ? withBrandingVersion(String(data.logo_url).trim(), ver)
+                : undefined;
             setState((prev) => ({
               ...prev,
               restaurantSettings: {
@@ -1517,7 +1528,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                   data.welcome_message || prev.restaurantSettings.welcomeMessageAr || 'أهلا بيك في مطعم النمر',
                 heroTitleAr: data.restaurant_name || prev.restaurantSettings.heroTitleAr,
                 heroTitleEn: data.restaurant_name_en || prev.restaurantSettings.heroTitleEn,
-                logoUrl: data.logo_url ?? prev.restaurantSettings.logoUrl,
+                logoUrl: serverLogoUrl,
                 brandingVersion: ver,
               },
             }));
@@ -1806,52 +1817,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const existing = Object.values(state.users).find((u) => u.email.toLowerCase() === email);
     const localSaved = savedCustomerProfile;
 
-    if (email === BRAND.adminOwnerEmail.toLowerCase()) {
-      const expected = state.adminPassword || 'Elmotam@2026';
-      if (pass !== expected) {
-        return { ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
-      }
-      const adminUser: UserAccount = existing
-        ? {
-            ...existing,
-            role: 'admin',
-            permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.admin },
-            lastLoginAt: now,
-          }
-        : {
-            uid: 'usr_admin_owner',
-            email,
-            password: expected,
-            name: 'الإدارة — مطعم النمر',
-            phone: '01001234567',
-            additionalPhone: '',
-            savedAddress: 'شارع طلعت حرب، وسط البلد، القاهرة',
-            preferredBranchId: 'downtown',
-            role: 'admin',
-            permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.admin },
-            createdAt: now,
-            lastLoginAt: now,
-          };
-
-      persistAndBroadcast((prev) => ({
-        ...prev,
-        currentUid: adminUser.uid,
-        users: { ...prev.users, [adminUser.uid]: adminUser },
-      }));
-      void fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password: pass }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { ok?: boolean; token?: string } | null) => {
-          if (data?.ok && data.token) {
-            setAuthToken(data.token);
-            setAuthTokenState(data.token);
-          }
-        })
-        .catch(() => {});
-      return { ok: true, user: adminUser };
+    if (email === BRAND.adminOwnerEmail.toLowerCase() || email === 'admin@alnimr.com') {
+      return {
+        ok: false,
+        error: 'يرجى التحقق من البريد الإلكتروني أو كلمة المرور عبر الخادم.',
+      };
     }
 
     if (existing) {
@@ -1931,36 +1901,66 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const changeAdminPassword: StoreContextValue['changeAdminPassword'] = (
-    currentPassword,
-    newPassword
+    _currentPassword,
+    _newPassword
   ) => {
+    return { ok: false, error: 'استخدم نموذج تحديث بيانات الإدارة لإرسال التعديل للخادم.' };
+  };
+
+  const changeAdminCredentials: StoreContextValue['changeAdminCredentials'] = async ({
+    currentPassword,
+    newEmail,
+    newPassword,
+    confirmPassword,
+  }) => {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
-    const existing = state.adminPassword || 'Elmotam@2026';
-    if (currentPassword !== existing) {
-      return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
+    try {
+      const res = await apiFetch('/api/admin/change-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword,
+          newEmail: newEmail.trim().toLowerCase(),
+          newPassword,
+          confirmPassword,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        success?: boolean;
+        email?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر تحديث بيانات الإدارة.' };
+      }
+
+      const cleanEmail = (data.email || newEmail).trim().toLowerCase();
+      persistAndBroadcast((prev) => {
+        const nextUsers = { ...prev.users };
+        if (currentUser && nextUsers[currentUser.uid]) {
+          nextUsers[currentUser.uid] = {
+            ...nextUsers[currentUser.uid],
+            email: cleanEmail,
+          };
+        }
+        return {
+          ...prev,
+          users: nextUsers,
+          isDefaultAdminPassword: false,
+        };
+      });
+
+      const noticeMsg = data.message || 'تم تغيير بيانات الإدارة، سجل دخولك من جديد';
+      setAdminLoginNotice(noticeMsg);
+      signOut();
+      return { ok: true, email: cleanEmail, message: noticeMsg };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم لتحديث بيانات الإدارة.' };
     }
-    if (newPassword.trim().length < 6) {
-      return { ok: false, error: 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.' };
-    }
-    const cleanNew = newPassword.trim();
-    persistAndBroadcast((prev) => ({
-      ...prev,
-      adminPassword: cleanNew,
-      isDefaultAdminPassword: cleanNew === 'Elmotam@2026',
-      users: {
-        ...prev.users,
-        ...(Object.values(prev.users).reduce((acc, u) => {
-          acc[u.uid] =
-            u.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase()
-              ? { ...u, password: cleanNew }
-              : u;
-          return acc;
-        }, {} as Record<string, UserAccount>)),
-      },
-    }));
-    return { ok: true };
   };
 
   const signInWithEmail = (
@@ -2094,11 +2094,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, user: syncedUser };
       }
       if (res.status === 401 || res.status === 400) {
-        // Fallback for seeded local staff accounts when not yet in remote DB
-        const localExisting = Object.values(state.users).find((u) => u.email.toLowerCase() === email);
-        if (localExisting && (email === BRAND.adminOwnerEmail.toLowerCase() || localExisting.role !== 'customer')) {
-          return signInWithCredentials(email, password);
-        }
         return { ok: false, error: data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
       }
     } catch {
@@ -4074,6 +4069,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const saveBrandingToServer: StoreContextValue['saveBrandingToServer'] = async ({
     restaurantName,
     restaurantNameEn,
+    logoFile,
     logoUrl,
     restoreDefault,
   }) => {
@@ -4081,32 +4077,50 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     try {
-      let logoDataUrl: string | undefined;
-      let icon192DataUrl: string | undefined;
-      let icon512DataUrl: string | undefined;
-
-      if (!restoreDefault && logoUrl && logoUrl.startsWith('data:image/')) {
-        logoDataUrl = logoUrl;
-        const resized = await resizeLogoToPngIcons(logoUrl);
-        if (resized) {
-          icon192DataUrl = resized.icon192DataUrl;
-          icon512DataUrl = resized.icon512DataUrl;
+      let res: Response;
+      if (logoFile) {
+        const form = new FormData();
+        form.append('restaurantName', restaurantName.trim());
+        form.append('restaurantNameEn', restaurantNameEn.trim());
+        form.append('logo', logoFile);
+        const blobs = await resizeLogoFileToPngBlobs(logoFile);
+        if (blobs) {
+          form.append('icon192', blobs.icon192Blob, 'icon-192.png');
+          form.append('icon512', blobs.icon512Blob, 'icon-512.png');
         }
+        res = await apiFetch('/api/admin/branding', {
+          method: 'POST',
+          body: form,
+        });
+      } else {
+        let logoDataUrl: string | undefined;
+        let icon192DataUrl: string | undefined;
+        let icon512DataUrl: string | undefined;
+
+        if (!restoreDefault && logoUrl && logoUrl.startsWith('data:image/')) {
+          logoDataUrl = logoUrl;
+          const resized = await resizeLogoToPngIcons(logoUrl);
+          if (resized) {
+            icon192DataUrl = resized.icon192DataUrl;
+            icon512DataUrl = resized.icon512DataUrl;
+          }
+        }
+
+        res = await apiFetch('/api/admin/branding', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            restaurantName: restaurantName.trim(),
+            restaurantNameEn: restaurantNameEn.trim(),
+            logoDataUrl,
+            icon192DataUrl,
+            icon512DataUrl,
+            logoUrl: !logoDataUrl && logoUrl ? logoUrl : undefined,
+            restoreDefault: Boolean(restoreDefault),
+          }),
+        });
       }
 
-      const res = await apiFetch('/api/admin/branding', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          restaurantName: restaurantName.trim(),
-          restaurantNameEn: restaurantNameEn.trim(),
-          logoDataUrl,
-          icon192DataUrl,
-          icon512DataUrl,
-          logoUrl: !logoDataUrl && logoUrl ? logoUrl : undefined,
-          restoreDefault: Boolean(restoreDefault),
-        }),
-      });
       const data = (await res.json()) as {
         ok?: boolean;
         success?: boolean;
@@ -4114,12 +4128,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         logo_url?: string | null;
         error?: string;
       };
-      if (!res.ok || !data.ok) {
+      if (!res.ok || data.success === false || !data.ok) {
         return { ok: false, error: data.error || 'تعذر حفظ الهوية على الخادم.' };
       }
 
       const nextVer = Number(data.branding_version || (state.restaurantSettings.brandingVersion || 1) + 1);
-      const nextLogo = restoreDefault ? undefined : data.logo_url || logoUrl || undefined;
+      const rawLogo = restoreDefault ? '' : data.logo_url || logoUrl || '';
+      const versionedLogo = rawLogo ? withBrandingVersion(rawLogo, nextVer) : undefined;
 
       persistAndBroadcast((prev) => ({
         ...prev,
@@ -4127,15 +4142,50 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...prev.restaurantSettings,
           heroTitleAr: restaurantName.trim(),
           heroTitleEn: restaurantNameEn.trim(),
-          logoUrl: nextLogo,
+          logoUrl: versionedLogo,
           brandingVersion: nextVer,
         },
       }));
 
       await resetPwaCachesAndServiceWorkers(nextVer);
-      return { ok: true, brandingVersion: nextVer, logoUrl: nextLogo || null };
+      return { ok: true, brandingVersion: nextVer, logoUrl: versionedLogo || null };
     } catch {
       return { ok: false, error: 'تعذر الاتصال بالخادم لتحديث الشعار.' };
+    }
+  };
+
+  const deleteBrandingLogo: StoreContextValue['deleteBrandingLogo'] = async () => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    try {
+      const res = await apiFetch('/api/admin/branding/logo', {
+        method: 'DELETE',
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        success?: boolean;
+        branding_version?: number;
+        error?: string;
+      };
+      if (!res.ok || data.success === false || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر حذف الشعار من الخادم.' };
+      }
+
+      const nextVer = Number(data.branding_version || (state.restaurantSettings.brandingVersion || 1) + 1);
+      persistAndBroadcast((prev) => ({
+        ...prev,
+        restaurantSettings: {
+          ...prev.restaurantSettings,
+          logoUrl: undefined,
+          brandingVersion: nextVer,
+        },
+      }));
+
+      await resetPwaCachesAndServiceWorkers(nextVer);
+      return { ok: true, brandingVersion: nextVer };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم لحذف الشعار.' };
     }
   };
 
@@ -4303,6 +4353,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         enterAsGuest,
         signInWithEmail,
         changeAdminPassword,
+        changeAdminCredentials,
         signOut,
         updateMyProfile,
         addToCart,
@@ -4354,6 +4405,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateLoyaltySettings,
         updateRestaurantSettings,
         saveBrandingToServer,
+        deleteBrandingLogo,
         saveWelcomeMessageToServer,
         sendAdminNotification,
         recordQrScan,

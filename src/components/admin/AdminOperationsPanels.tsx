@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CalendarClock,
   Clock,
   CreditCard,
   KeyRound,
+  Loader2,
   Lock,
   MapPin,
   MessageCircle,
@@ -18,6 +19,7 @@ import { BRAND, DEFAULT_PERMISSIONS_BY_ROLE, formatEgp } from '../../data/restau
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useStore } from '../../store/useStore';
 import { UserRole } from '../../types';
+import { apiFetch } from '../../utils/apiAuth';
 
 /* ==================== 1. TABLES & DEPOSIT MANAGER ==================== */
 export function AdminTablesPanel() {
@@ -369,12 +371,17 @@ const WEEK_DAYS = [
   { id: 6, ar: 'السبت', en: 'Sat' },
 ];
 
-export function AdminSettingsOpsPanel() {
+interface AdminSettingsOpsPanelProps {
+  onCredentialsUpdated?: () => void;
+}
+
+export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOpsPanelProps = {}) {
   const {
+    currentUser,
     branches,
     deliveryZones,
     restaurantSettings,
-    changeAdminPassword,
+    changeAdminCredentials,
     updateRestaurantSettings,
     addDeliveryZone,
     updateDeliveryZone,
@@ -392,12 +399,30 @@ export function AdminSettingsOpsPanel() {
   const [closeTime, setCloseTime] = useState(restaurantSettings.workingHours.closeTime);
   const [daysOff, setDaysOff] = useState<number[]>(restaurantSettings.workingHours.daysOff || []);
 
-  // Admin Password Update
+  // Admin Account Credentials Update
+  const [currentAdminEmail, setCurrentAdminEmail] = useState(currentUser?.email || '');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
   const [curPass, setCurPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  const [credSaving, setCredSaving] = useState(false);
   const [passMsg, setPassMsg] = useState('');
   const [passErr, setPassErr] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void apiFetch('/api/admin/credentials')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { ok?: boolean; email?: string } | null) => {
+        if (active && data?.ok && data.email) {
+          setCurrentAdminEmail(data.email);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // New Delivery Zone
   const [zName, setZName] = useState('');
@@ -429,24 +454,44 @@ export function AdminSettingsOpsPanel() {
     window.setTimeout(() => setSettingsMsg(''), 3000);
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangeCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassMsg('');
     setPassErr('');
+
+    const cleanEmail = newAdminEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setPassErr(t('يرجى إدخال بريد إلكتروني صحيح.', 'Please enter a valid email address.'));
+      return;
+    }
+    if (newPass.length < 8) {
+      setPassErr(t('كلمة السر الجديدة يجب أن تكون 8 أحرف على الأقل.', 'New password must be at least 8 characters.'));
+      return;
+    }
     if (newPass !== confirmPass) {
       setPassErr(t('كلمتا المرور غير متطابقتين.', 'Passwords do not match.'));
       return;
     }
-    const res = changeAdminPassword(curPass, newPass);
-    if (!res.ok) {
-      setPassErr(res.error || t('تعذر تغيير كلمة المرور.', 'Failed to update password.'));
-      return;
+
+    setCredSaving(true);
+    try {
+      const res = await changeAdminCredentials({
+        currentPassword: curPass,
+        newEmail: cleanEmail,
+        newPassword: newPass,
+        confirmPassword: confirmPass,
+      });
+      if (!res.ok) {
+        setPassErr(res.error || t('تعذر تحديث بيانات الإدارة.', 'Failed to update admin credentials.'));
+        return;
+      }
+      setPassMsg(res.message || 'تم تغيير بيانات الإدارة، سجل دخولك من جديد');
+      if (onCredentialsUpdated) {
+        onCredentialsUpdated();
+      }
+    } finally {
+      setCredSaving(false);
     }
-    setCurPass('');
-    setNewPass('');
-    setConfirmPass('');
-    setPassMsg(t('تم تغيير كلمة مرور الإدارة بنجاح!', 'Admin password updated successfully!'));
-    window.setTimeout(() => setPassMsg(''), 3500);
   };
 
   const handleAddZone = (e: React.FormEvent) => {
@@ -718,53 +763,98 @@ export function AdminSettingsOpsPanel() {
         </div>
       </div>
 
-      {/* Admin Password Change */}
+      {/* Admin Account Credentials Change */}
       <form
-        onSubmit={handleChangePassword}
+        onSubmit={handleChangeCredentials}
         className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
             <KeyRound className="h-4.5 w-4.5 text-[#9C6F14]" />
-            <span>{t('تغيير كلمة مرور الإدارة', 'Change Admin Password')}</span>
+            <span>{t('حساب الإدارة', 'Admin Account')}</span>
           </h2>
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <input
-            type="password"
-            dir="ltr"
-            required
-            value={curPass}
-            onChange={(e) => setCurPass(e.target.value)}
-            placeholder={t('كلمة المرور الحالية *', 'Current Password *')}
-            className="gb-input text-left"
-          />
-          <input
-            type="password"
-            dir="ltr"
-            required
-            value={newPass}
-            onChange={(e) => setNewPass(e.target.value)}
-            placeholder={t('كلمة المرور الجديدة *', 'New Password *')}
-            className="gb-input text-left"
-          />
-          <input
-            type="password"
-            dir="ltr"
-            required
-            value={confirmPass}
-            onChange={(e) => setConfirmPass(e.target.value)}
-            placeholder={t('تأكيد كلمة المرور الجديدة *', 'Confirm New Password *')}
-            className="gb-input text-left"
-          />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('البريد الإلكتروني الحالي', 'Current Email')}
+            </label>
+            <input
+              type="email"
+              dir="ltr"
+              readOnly
+              value={currentAdminEmail}
+              className="gb-input bg-[#FAF6EE] text-left opacity-80"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('البريد الإلكتروني الجديد *', 'New Email *')}
+            </label>
+            <input
+              type="email"
+              dir="ltr"
+              required
+              value={newAdminEmail}
+              onChange={(e) => setNewAdminEmail(e.target.value)}
+              placeholder="owner@restaurant.com"
+              className="gb-input text-left"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('كلمة السر الحالية *', 'Current Password *')}
+            </label>
+            <input
+              type="password"
+              dir="ltr"
+              required
+              value={curPass}
+              onChange={(e) => setCurPass(e.target.value)}
+              placeholder="••••••••"
+              className="gb-input text-left"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('كلمة السر الجديدة (٨ أحرف على الأقل) *', 'New Password (Min 8 chars) *')}
+            </label>
+            <input
+              type="password"
+              dir="ltr"
+              required
+              minLength={8}
+              value={newPass}
+              onChange={(e) => setNewPass(e.target.value)}
+              placeholder="••••••••"
+              className="gb-input text-left"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-bold">
+              {t('تأكيد كلمة السر الجديدة *', 'Confirm New Password *')}
+            </label>
+            <input
+              type="password"
+              dir="ltr"
+              required
+              minLength={8}
+              value={confirmPass}
+              onChange={(e) => setConfirmPass(e.target.value)}
+              placeholder="••••••••"
+              className="gb-input text-left"
+            />
+          </div>
         </div>
         {passErr && <p className="text-xs font-extrabold text-[#9E1C22]">{passErr}</p>}
         {passMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{passMsg}</p>}
         <button
           type="submit"
-          className="rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A]"
+          disabled={credSaving}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
         >
-          {t('تحديث كلمة المرور', 'Update Password')}
+          {credSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <span>{t('حفظ بيانات الإدارة', 'Save Admin Credentials')}</span>
         </button>
       </form>
     </div>

@@ -6,6 +6,7 @@ import {
   Gift,
   ImagePlus,
   Layers,
+  Loader2,
   Phone,
   Pin,
   Plus,
@@ -18,7 +19,14 @@ import { BRAND_LOGO, formatEgp } from '../../data/restaurant';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useStore } from '../../store/useStore';
 import { CategoryId, HeroSlide, MenuCategory, MenuItem } from '../../types';
-import { compressUploadedImage, formatCompressedKB } from '../../utils/imageCompression';
+import {
+  deleteImageFromR2,
+  MAX_LOGO_BYTES,
+  MAX_MENU_IMAGE_BYTES,
+  uploadImageToR2,
+  validateImageFile,
+} from '../../utils/apiAuth';
+import { compressUploadedImage } from '../../utils/imageCompression';
 
 /* ==================== 1. MENU & CATEGORIES PANEL ==================== */
 export function AdminMenuManagerPanel() {
@@ -45,6 +53,11 @@ export function AdminMenuManagerPanel() {
   const [catSort, setCatSort] = useState('1');
   const [catImage, setCatImage] = useState('');
   const [catImgInfo, setCatImgInfo] = useState('');
+  const [catImgErr, setCatImgErr] = useState('');
+  const [catImgUploading, setCatImgUploading] = useState(false);
+  const [confirmDeleteCatImg, setConfirmDeleteCatImg] = useState(false);
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(null);
+  const [confirmDeleteCatImgId, setConfirmDeleteCatImgId] = useState<string | null>(null);
   const [catMsg, setCatMsg] = useState('');
 
   // Menu Item Form state
@@ -63,30 +76,85 @@ export function AdminMenuManagerPanel() {
   const [itemBogo, setItemBogo] = useState(false);
   const [itemImage, setItemImage] = useState('');
   const [itemImgInfo, setItemImgInfo] = useState('');
+  const [itemImgErr, setItemImgErr] = useState('');
+  const [itemImgUploading, setItemImgUploading] = useState(false);
+  const [confirmDeleteItemImg, setConfirmDeleteItemImg] = useState(false);
+  const [confirmDeleteItemImgId, setConfirmDeleteItemImgId] = useState<string | null>(null);
+  const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
   const [itemMsg, setItemMsg] = useState('');
   const [filterCat, setFilterCat] = useState<string>('all');
 
   const handleCatImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setCatImgErr('');
+    setCatMsg('');
+    setCatImgUploading(true);
     try {
-      const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 700, 110 * 1024);
-      setCatImage(dataUrl);
-      setCatImgInfo(`${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)}`);
-    } catch (err) {
-      setCatMsg(err instanceof Error ? err.message : t('تعذر ضغط الصورة.', 'Compression failed.'));
+      const oldUrl = catImage;
+      const uploaded = await uploadImageToR2(file, MAX_MENU_IMAGE_BYTES);
+      if (!uploaded.ok) {
+        setCatImgErr(uploaded.error);
+        return;
+      }
+      if (oldUrl && oldUrl.startsWith('/api/images/') && oldUrl !== uploaded.url) {
+        void deleteImageFromR2(oldUrl);
+      }
+      setCatImage(uploaded.url);
+      setCatImgInfo(`${(file.size / 1024).toFixed(0)} KB · R2`);
+      setConfirmDeleteCatImg(false);
+    } finally {
+      setCatImgUploading(false);
+    }
+  };
+
+  const handleDeleteCatFormImage = async () => {
+    if (catImage.startsWith('/api/images/')) {
+      await deleteImageFromR2(catImage);
+    }
+    setCatImage('');
+    setCatImgInfo('');
+    setConfirmDeleteCatImg(false);
+    if (editingCat) {
+      updateCategory(editingCat.id, { image: '' });
     }
   };
 
   const handleItemImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setItemImgErr('');
+    setItemMsg('');
+    setItemImgUploading(true);
     try {
-      const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 800, 130 * 1024);
-      setItemImage(dataUrl);
-      setItemImgInfo(`${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)}`);
-    } catch (err) {
-      setItemMsg(err instanceof Error ? err.message : t('تعذر ضغط الصورة.', 'Compression failed.'));
+      const oldUrl = itemImage;
+      const uploaded = await uploadImageToR2(file, MAX_MENU_IMAGE_BYTES);
+      if (!uploaded.ok) {
+        setItemImgErr(uploaded.error);
+        return;
+      }
+      if (oldUrl && oldUrl.startsWith('/api/images/') && oldUrl !== uploaded.url) {
+        void deleteImageFromR2(oldUrl);
+      }
+      setItemImage(uploaded.url);
+      setItemImgInfo(`${(file.size / 1024).toFixed(0)} KB · R2`);
+      setConfirmDeleteItemImg(false);
+    } finally {
+      setItemImgUploading(false);
+    }
+  };
+
+  const handleDeleteItemFormImage = async () => {
+    if (itemImage.startsWith('/api/images/')) {
+      await deleteImageFromR2(itemImage);
+    }
+    setItemImage('');
+    setItemImgInfo('');
+    setConfirmDeleteItemImg(false);
+    if (editingItem) {
+      updateMenuItem(editingItem.id, { image: '' });
     }
   };
 
@@ -252,23 +320,75 @@ export function AdminMenuManagerPanel() {
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold hover:border-[#D4A43A]">
-              <Upload className="h-3.5 w-3.5 text-[#9C6F14]" />
-              <span>{t('رفع صورة القسم (مضغوطة)', 'Upload Category Image')}</span>
-              <input type="file" accept="image/*" onChange={handleCatImageUpload} className="hidden" />
-            </label>
-            {catImgInfo && <span className="font-mono-num text-[11px] font-bold text-[#1B6B3A]">{catImgInfo}</span>}
-            {catImage && (
-              <img src={catImage} alt="" className="h-10 w-10 rounded-lg object-cover" />
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold hover:border-[#D4A43A]">
+                {catImgUploading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9C6F14]" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5 text-[#9C6F14]" />
+                )}
+                <span>
+                  {catImgUploading
+                    ? t('جاري الرفع...', 'Uploading...')
+                    : t('رفع صورة القسم (حتى 5MB)', 'Upload Category Image (Max 5MB)')}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={catImgUploading}
+                  onChange={handleCatImageUpload}
+                  className="hidden"
+                />
+              </label>
+              {catImgInfo && <span className="font-mono-num text-[11px] font-bold text-[#1B6B3A]">{catImgInfo}</span>}
+              {catImage && (
+                <div className="flex items-center gap-2">
+                  <img src={catImage} alt="" className="h-10 w-10 rounded-lg object-cover border border-[#12100E]/10" />
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteCatImg(true)}
+                    className="rounded-lg border border-[#9E1C22]/25 bg-white px-2.5 py-1 text-[11px] font-bold text-[#9E1C22]"
+                  >
+                    {t('حذف الصورة', 'Delete Image')}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {confirmDeleteCatImg && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9E1C22]/30 bg-[#9E1C22]/8 px-3 py-2 text-xs">
+                <span className="font-extrabold text-[#9E1C22]">
+                  {t('هل أنت متأكد من الحذف؟', 'Are you sure you want to delete?')}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleDeleteCatFormImage}
+                    className="rounded-lg bg-[#9E1C22] px-2.5 py-1 text-[11px] font-bold text-white"
+                  >
+                    {t('نعم، احذف', 'Yes, Delete')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteCatImg(false)}
+                    className="rounded-lg border border-[#12100E]/15 bg-white px-2.5 py-1 text-[11px] font-bold"
+                  >
+                    {t('إلغاء', 'Cancel')}
+                  </button>
+                </div>
+              </div>
             )}
+
+            {catImgErr && <p className="text-xs font-extrabold text-[#9E1C22]">{catImgErr}</p>}
           </div>
 
           {catMsg && <p className="text-xs font-bold text-[#1B6B3A]">{catMsg}</p>}
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-extrabold text-[#D4A43A]"
+            disabled={catImgUploading}
+            className="w-full rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
           >
             {editingCat ? t('حفظ تعديل القسم', 'Save Category') : t('إضافة قسم', 'Add Category')}
           </button>
@@ -282,50 +402,128 @@ export function AdminMenuManagerPanel() {
             {categories.map((cat) => (
               <div
                 key={cat.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3"
+                className="space-y-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src={cat.image}
-                    alt={cat.name}
-                    className="h-11 w-11 shrink-0 rounded-lg object-cover"
-                  />
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-black text-[#12100E]">
-                      #{cat.sort} · {lang === 'en' ? cat.nameEn : cat.name}
-                    </p>
-                    <p className="truncate text-[11px] text-[#12100E]/60">
-                      {lang === 'en' ? cat.name : cat.nameEn}
-                    </p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {cat.image ? (
+                      <img
+                        src={cat.image}
+                        alt={cat.name}
+                        className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#12100E]/10 bg-white text-[10px] font-bold text-[#12100E]/45">
+                        {t('بدون', 'No Img')}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-black text-[#12100E]">
+                        #{cat.sort} · {lang === 'en' ? cat.nameEn : cat.name}
+                      </p>
+                      <p className="truncate text-[11px] text-[#12100E]/60">
+                        {lang === 'en' ? cat.name : cat.nameEn}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCat(cat);
-                      setCatName(cat.name);
-                      setCatNameEn(cat.nameEn);
-                      setCatSub(cat.subtitle);
-                      setCatSort(String(cat.sort));
-                      setCatImage(cat.image);
-                    }}
-                    className="rounded-lg border border-[#12100E]/12 bg-white p-1.5"
-                    aria-label={t('تعديل', 'Edit')}
-                  >
-                    <Edit3 className="h-3.5 w-3.5 text-[#9C6F14]" />
-                  </button>
-                  {categories.length > 1 && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    {cat.image && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatImgId(cat.id)}
+                        className="rounded-lg border border-[#9E1C22]/25 bg-white px-2 py-1 text-[10px] font-bold text-[#9E1C22]"
+                        title={t('حذف الصورة', 'Delete Image')}
+                      >
+                        {t('حذف الصورة', 'Del Img')}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => deleteCategory(cat.id)}
+                      onClick={() => {
+                        setEditingCat(cat);
+                        setCatName(cat.name);
+                        setCatNameEn(cat.nameEn);
+                        setCatSub(cat.subtitle);
+                        setCatSort(String(cat.sort));
+                        setCatImage(cat.image);
+                        setConfirmDeleteCatImg(false);
+                      }}
                       className="rounded-lg border border-[#12100E]/12 bg-white p-1.5"
-                      aria-label={t('حذف', 'Delete')}
+                      aria-label={t('تعديل', 'Edit')}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-[#9E1C22]" />
+                      <Edit3 className="h-3.5 w-3.5 text-[#9C6F14]" />
                     </button>
-                  )}
+                    {categories.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatId(cat.id)}
+                        className="rounded-lg border border-[#12100E]/12 bg-white p-1.5"
+                        aria-label={t('حذف', 'Delete')}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[#9E1C22]" />
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {confirmDeleteCatImgId === cat.id && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#9E1C22]/30 bg-white px-2.5 py-1.5 text-[11px]">
+                    <span className="font-bold text-[#9E1C22]">
+                      {t('هل أنت متأكد من الحذف؟', 'Confirm image delete?')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteImageFromR2(cat.image);
+                          updateCategory(cat.id, { image: '' });
+                          if (editingCat?.id === cat.id) setCatImage('');
+                          setConfirmDeleteCatImgId(null);
+                        }}
+                        className="rounded bg-[#9E1C22] px-2 py-0.5 font-bold text-white"
+                      >
+                        {t('حذف', 'Delete')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatImgId(null)}
+                        className="rounded border border-[#12100E]/15 px-2 py-0.5 font-bold"
+                      >
+                        {t('إلغاء', 'Cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {confirmDeleteCatId === cat.id && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#9E1C22]/30 bg-white px-2.5 py-1.5 text-[11px]">
+                    <span className="font-bold text-[#9E1C22]">
+                      {t('هل أنت متأكد من الحذف؟', 'Delete category?')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (cat.image?.startsWith('/api/images/')) {
+                            await deleteImageFromR2(cat.image);
+                          }
+                          deleteCategory(cat.id);
+                          setConfirmDeleteCatId(null);
+                        }}
+                        className="rounded bg-[#9E1C22] px-2 py-0.5 font-bold text-white"
+                      >
+                        {t('نعم', 'Yes')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCatId(null)}
+                        className="rounded border border-[#12100E]/15 px-2 py-0.5 font-bold"
+                      >
+                        {t('إلغاء', 'Cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -486,30 +684,75 @@ export function AdminMenuManagerPanel() {
 
             <div className="flex flex-col justify-end gap-1.5">
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2.5 text-xs font-extrabold hover:border-[#D4A43A]">
-                <ImagePlus className="h-4 w-4 text-[#9C6F14]" />
-                <span className="truncate">{t('صورة الصنف', 'Upload Image')}</span>
-                <input type="file" accept="image/*" onChange={handleItemImageUpload} className="hidden" />
+                {itemImgUploading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#9C6F14]" />
+                ) : (
+                  <ImagePlus className="h-4 w-4 text-[#9C6F14]" />
+                )}
+                <span className="truncate">
+                  {itemImgUploading
+                    ? t('جاري الرفع...', 'Uploading...')
+                    : t('صورة الصنف (حتى 5MB)', 'Upload Image (Max 5MB)')}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={itemImgUploading}
+                  onChange={handleItemImageUpload}
+                  className="hidden"
+                />
               </label>
             </div>
           </div>
 
+          {itemImgErr && <p className="text-xs font-extrabold text-[#9E1C22]">{itemImgErr}</p>}
+
           {(itemImage || itemImgInfo) && (
-            <div className="flex items-center gap-3 rounded-xl bg-[#FAF6EE] p-2">
-              {itemImage && <img src={itemImage} alt="" className="h-12 w-12 rounded-lg object-cover" />}
-              <div className="text-[11px] font-bold text-[#1B6B3A]">
-                {t('تم ضغط الصورة تلقائياً', 'Compressed (<=500KB)')} {itemImgInfo && `· ${itemImgInfo}`}
+            <div className="space-y-2 rounded-xl bg-[#FAF6EE] p-2.5">
+              <div className="flex items-center gap-3">
+                {itemImage && (
+                  <img
+                    src={itemImage}
+                    alt=""
+                    className="h-12 w-12 rounded-lg border border-[#12100E]/10 object-cover"
+                  />
+                )}
+                <div className="text-[11px] font-bold text-[#1B6B3A]">
+                  {t('تم رفع الصورة بنجاح', 'Image uploaded')} {itemImgInfo && `· ${itemImgInfo}`}
+                </div>
+                {itemImage && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteItemImg(true)}
+                    className="mr-auto rounded-lg border border-[#9E1C22]/25 bg-white px-2.5 py-1 text-[11px] font-bold text-[#9E1C22]"
+                  >
+                    {t('حذف الصورة', 'Delete Image')}
+                  </button>
+                )}
               </div>
-              {itemImage && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setItemImage('');
-                    setItemImgInfo('');
-                  }}
-                  className="mr-auto text-[11px] font-bold text-[#9E1C22]"
-                >
-                  {t('إزالة', 'Clear')}
-                </button>
+
+              {confirmDeleteItemImg && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#9E1C22]/30 bg-white px-2.5 py-1.5 text-xs">
+                  <span className="font-extrabold text-[#9E1C22]">
+                    {t('هل أنت متأكد من الحذف؟', 'Are you sure you want to delete?')}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleDeleteItemFormImage}
+                      className="rounded bg-[#9E1C22] px-2.5 py-1 text-[11px] font-bold text-white"
+                    >
+                      {t('نعم، احذف', 'Yes, Delete')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteItemImg(false)}
+                      className="rounded border border-[#12100E]/15 px-2.5 py-1 text-[11px] font-bold"
+                    >
+                      {t('إلغاء', 'Cancel')}
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -548,7 +791,8 @@ export function AdminMenuManagerPanel() {
 
           <button
             type="submit"
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#D4A43A] py-3 text-xs font-black text-[#0D0C0B]"
+            disabled={itemImgUploading}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#D4A43A] py-3 text-xs font-black text-[#0D0C0B] disabled:opacity-60"
           >
             <Plus className="h-4 w-4" />
             <span>{editingItem ? t('حفظ التعديلات', 'Save Changes') : t('إضافة صنف', 'Add Item')}</span>
@@ -581,104 +825,177 @@ export function AdminMenuManagerPanel() {
               return (
                 <div
                   key={item.id}
-                  className={`flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between ${
+                  className={`space-y-2 rounded-xl border p-3 ${
                     soldOut
                       ? 'border-[#12100E]/10 bg-[#FAF6EE]/60 opacity-75'
                       : 'border-[#12100E]/10 bg-[#FAF6EE]'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {item.image && (
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-black text-[#12100E]">
-                        {lang === 'en' ? item.nameEn || item.name : item.name}
-                      </p>
-                      <p className="font-mono-num text-[11px] font-bold text-[#9C6F14]">
-                        {formatEgp(item.price, lang)} ·{' '}
-                        {item.stockQuantity < 0
-                          ? t('مخزون مفتوح', 'Unlimited')
-                          : t(`متبقي ${item.stockQuantity}`, `Stock: ${item.stockQuantity}`)}
-                      </p>
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-center gap-3">
+                      {item.image && (
+                        <img
+                          src={item.image}
+                          alt={item.name}
+                          className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-black text-[#12100E]">
+                          {lang === 'en' ? item.nameEn || item.name : item.name}
+                        </p>
+                        <p className="font-mono-num text-[11px] font-bold text-[#9C6F14]">
+                          {formatEgp(item.price, lang)} ·{' '}
+                          {item.stockQuantity < 0
+                            ? t('مخزون مفتوح', 'Unlimited')
+                            : t(`متبقي ${item.stockQuantity}`, `Stock: ${item.stockQuantity}`)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleItemAvailability(item.id)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-black transition ${
+                          !soldOut
+                            ? 'bg-[#1B6B3A] text-white'
+                            : 'bg-[#9E1C22] text-white'
+                        }`}
+                      >
+                        {!soldOut ? t('متاح', 'Available') : t('نفذت الكمية', 'Sold Out')}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleItemPinnedBestSeller(item.id)}
+                        title={t('تثبيت بالأكثر مبيعاً', 'Pin Best Seller')}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                          item.pinnedBestSeller
+                            ? 'border-[#D4A43A] bg-[#0D0C0B] text-[#D4A43A]'
+                            : 'border-[#12100E]/15 bg-white text-[#12100E]/65'
+                        }`}
+                      >
+                        <Pin className="h-3 w-3" />
+                        <span>{t('تثبيت', 'Pin')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleItemBogoOffer(item.id)}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                          item.bogoOffer
+                            ? 'border-[#9E1C22] bg-[#9E1C22] text-white'
+                            : 'border-[#12100E]/15 bg-white text-[#12100E]/65'
+                        }`}
+                      >
+                        1+1
+                      </button>
+
+                      {item.image && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteItemImgId(item.id)}
+                          className="rounded-lg border border-[#9E1C22]/25 bg-white px-2 py-1 text-[10px] font-bold text-[#9E1C22]"
+                          title={t('حذف الصورة', 'Delete Image')}
+                        >
+                          {t('حذف الصورة', 'Del Img')}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingItem(item);
+                          setItemName(item.name);
+                          setItemNameEn(item.nameEn || '');
+                          setItemDesc(item.desc);
+                          setItemDescEn(item.descEn || '');
+                          setItemPrice(String(item.price));
+                          setItemCost(typeof item.cost === 'number' ? String(item.cost) : '');
+                          setItemUnit(item.unit);
+                          setItemCategory(item.category);
+                          setItemStock(String(item.stockQuantity));
+                          setItemAvailable(item.isAvailable);
+                          setItemPinned(Boolean(item.pinnedBestSeller));
+                          setItemBogo(Boolean(item.bogoOffer));
+                          setItemImage(item.image || '');
+                          setConfirmDeleteItemImg(false);
+                        }}
+                        className="rounded-lg border border-[#12100E]/15 bg-white p-1.5"
+                        aria-label={t('تعديل', 'Edit')}
+                      >
+                        <Edit3 className="h-3.5 w-3.5 text-[#9C6F14]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteItemId(item.id)}
+                        className="rounded-lg border border-[#12100E]/15 bg-white p-1.5"
+                        aria-label={t('حذف', 'Delete')}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[#9E1C22]" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleItemAvailability(item.id)}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-black transition ${
-                        !soldOut
-                          ? 'bg-[#1B6B3A] text-white'
-                          : 'bg-[#9E1C22] text-white'
-                      }`}
-                    >
-                      {!soldOut ? t('متاح', 'Available') : t('نفذت الكمية', 'Sold Out')}
-                    </button>
+                  {confirmDeleteItemImgId === item.id && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#9E1C22]/30 bg-white px-3 py-1.5 text-[11px]">
+                      <span className="font-bold text-[#9E1C22]">
+                        {t('هل أنت متأكد من الحذف؟', 'Delete item image?')}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteImageFromR2(item.image);
+                            updateMenuItem(item.id, { image: '' });
+                            if (editingItem?.id === item.id) setItemImage('');
+                            setConfirmDeleteItemImgId(null);
+                          }}
+                          className="rounded bg-[#9E1C22] px-2.5 py-0.5 font-bold text-white"
+                        >
+                          {t('حذف', 'Delete')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteItemImgId(null)}
+                          className="rounded border border-[#12100E]/15 px-2.5 py-0.5 font-bold"
+                        >
+                          {t('إلغاء', 'Cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
-                    <button
-                      type="button"
-                      onClick={() => toggleItemPinnedBestSeller(item.id)}
-                      title={t('تثبيت بالأكثر مبيعاً', 'Pin Best Seller')}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
-                        item.pinnedBestSeller
-                          ? 'border-[#D4A43A] bg-[#0D0C0B] text-[#D4A43A]'
-                          : 'border-[#12100E]/15 bg-white text-[#12100E]/65'
-                      }`}
-                    >
-                      <Pin className="h-3 w-3" />
-                      <span>{t('تثبيت', 'Pin')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => toggleItemBogoOffer(item.id)}
-                      className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${
-                        item.bogoOffer
-                          ? 'border-[#9E1C22] bg-[#9E1C22] text-white'
-                          : 'border-[#12100E]/15 bg-white text-[#12100E]/65'
-                      }`}
-                    >
-                      1+1
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingItem(item);
-                        setItemName(item.name);
-                        setItemNameEn(item.nameEn || '');
-                        setItemDesc(item.desc);
-                        setItemDescEn(item.descEn || '');
-                        setItemPrice(String(item.price));
-                        setItemCost(typeof item.cost === 'number' ? String(item.cost) : '');
-                        setItemUnit(item.unit);
-                        setItemCategory(item.category);
-                        setItemStock(String(item.stockQuantity));
-                        setItemAvailable(item.isAvailable);
-                        setItemPinned(Boolean(item.pinnedBestSeller));
-                        setItemBogo(Boolean(item.bogoOffer));
-                        setItemImage(item.image || '');
-                      }}
-                      className="rounded-lg border border-[#12100E]/15 bg-white p-1.5"
-                      aria-label={t('تعديل', 'Edit')}
-                    >
-                      <Edit3 className="h-3.5 w-3.5 text-[#9C6F14]" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteMenuItem(item.id)}
-                      className="rounded-lg border border-[#12100E]/15 bg-white p-1.5"
-                      aria-label={t('حذف', 'Delete')}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-[#9E1C22]" />
-                    </button>
-                  </div>
+                  {confirmDeleteItemId === item.id && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#9E1C22]/30 bg-white px-3 py-1.5 text-[11px]">
+                      <span className="font-bold text-[#9E1C22]">
+                        {t('هل أنت متأكد من الحذف؟', 'Delete menu item?')}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (item.image?.startsWith('/api/images/')) {
+                              await deleteImageFromR2(item.image);
+                            }
+                            deleteMenuItem(item.id);
+                            setConfirmDeleteItemId(null);
+                          }}
+                          className="rounded bg-[#9E1C22] px-2.5 py-0.5 font-bold text-white"
+                        >
+                          {t('نعم', 'Yes')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteItemId(null)}
+                          className="rounded border border-[#12100E]/15 px-2.5 py-0.5 font-bold"
+                        >
+                          {t('إلغاء', 'Cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -696,6 +1013,7 @@ export function AdminHomepagePanel() {
     branches,
     updateRestaurantSettings,
     saveBrandingToServer,
+    deleteBrandingLogo,
     saveWelcomeMessageToServer,
   } = useStore();
   const { t } = useLanguage();
@@ -711,8 +1029,10 @@ export function AdminHomepagePanel() {
     restaurantSettings.welcomeMessageAr || 'أهلا بيك في مطعم النمر'
   );
   const [logoUrl, setLogoUrl] = useState<string>(restaurantSettings.logoUrl || '');
-  const [logoRestored, setLogoRestored] = useState(false);
+  const [logoUploading, setLogoUploading] = useState(false);
   const [logoMsg, setLogoMsg] = useState('');
+  const [logoErr, setLogoErr] = useState('');
+  const [confirmDeleteLogo, setConfirmDeleteLogo] = useState(false);
 
   const [hotlineVal, setHotlineVal] = useState(restaurantSettings.hotline || '12554');
   const [showHotlineVal, setShowHotlineVal] = useState(restaurantSettings.showHotline !== false);
@@ -730,22 +1050,69 @@ export function AdminHomepagePanel() {
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setLogoMsg('');
+    setLogoErr('');
+    setConfirmDeleteLogo(false);
+
+    const validation = validateImageFile(file, MAX_LOGO_BYTES);
+    if (!validation.ok) {
+      setLogoErr(validation.error);
+      return;
+    }
+
+    setLogoUploading(true);
     try {
-      const { dataUrl, sizeBytes, originalSizeBytes } = await compressUploadedImage(file, 500, 100 * 1024);
-      setLogoUrl(dataUrl);
-      setLogoRestored(false);
-      setLogoMsg(
-        `${t('تم تجهيز الشعار بنجاح', 'Logo ready')} (${formatCompressedKB(originalSizeBytes)} → ${formatCompressedKB(sizeBytes)})`
-      );
-    } catch (err) {
-      setLogoMsg(err instanceof Error ? err.message : t('تعذر تحميل صورة الشعار.', 'Could not load logo.'));
+      const brandRes = await saveBrandingToServer({
+        restaurantName: heroTitleAr.trim() || restaurantSettings.heroTitleAr,
+        restaurantNameEn: heroTitleEn.trim() || restaurantSettings.heroTitleEn,
+        logoFile: file,
+      });
+
+      if (!brandRes.ok) {
+        setLogoErr(brandRes.error || t('تعذر رفع الشعار.', 'Could not upload logo.'));
+        return;
+      }
+
+      if (brandRes.logoUrl) {
+        setLogoUrl(brandRes.logoUrl);
+      }
+      setLogoMsg(t('تم رفع الشعار الجديد وتحديث جميع الشاشات بنجاح!', 'New logo uploaded & applied!'));
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 350);
+    } catch {
+      setLogoErr(t('تعذر تحميل صورة الشعار.', 'Could not upload logo.'));
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleConfirmDeleteLogo = async () => {
+    setLogoErr('');
+    setLogoMsg('');
+    setLogoUploading(true);
+    try {
+      const delRes = await deleteBrandingLogo();
+      if (!delRes.ok) {
+        setLogoErr(delRes.error || t('تعذر حذف الشعار.', 'Failed to delete logo.'));
+        return;
+      }
+      setLogoUrl('');
+      setConfirmDeleteLogo(false);
+      setLogoMsg(t('تم حذف الشعار والعودة للشعار الافتراضي.', 'Logo deleted & reset to default.'));
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 350);
+    } finally {
+      setLogoUploading(false);
     }
   };
 
   const handleUploadSlide = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || slides.length >= 10) return;
     try {
       const { dataUrl } = await compressUploadedImage(file, 1200, 180 * 1024);
@@ -798,11 +1165,9 @@ export function AdminHomepagePanel() {
     setSavedMsg('');
 
     try {
-      const brandingChanged =
+      const nameChanged =
         heroTitleAr.trim() !== (restaurantSettings.heroTitleAr || '') ||
-        heroTitleEn.trim() !== (restaurantSettings.heroTitleEn || '') ||
-        (logoUrl.trim() || '') !== (restaurantSettings.logoUrl || '') ||
-        logoRestored;
+        heroTitleEn.trim() !== (restaurantSettings.heroTitleEn || '');
 
       const res = updateRestaurantSettings({
         homeBranchesCount: Math.max(1, Number(branchesCount) || 1),
@@ -825,18 +1190,13 @@ export function AdminHomepagePanel() {
       await saveWelcomeMessageToServer(welcomeMessageAr);
 
       let syncedBrandingOk = false;
-      if (brandingChanged) {
+      if (nameChanged) {
         const brandRes = await saveBrandingToServer({
           restaurantName: heroTitleAr.trim(),
           restaurantNameEn: heroTitleEn.trim(),
           logoUrl: logoUrl.trim() || undefined,
-          restoreDefault: logoRestored,
         });
         syncedBrandingOk = brandRes.ok;
-        if (brandRes.ok && brandRes.logoUrl !== undefined) {
-          setLogoUrl(brandRes.logoUrl || '');
-          setLogoRestored(false);
-        }
       }
 
       if (res.ok) {
@@ -846,7 +1206,7 @@ export function AdminHomepagePanel() {
             'Restaurant name, logo, welcome message & homepage settings saved!'
           )
         );
-        if (brandingChanged && syncedBrandingOk) {
+        if (nameChanged && syncedBrandingOk) {
           window.setTimeout(() => {
             window.location.reload();
           }, 400);
@@ -868,41 +1228,87 @@ export function AdminHomepagePanel() {
             <span>{t('اسم المطعم والشعار ونصوص البانر', 'Restaurant Name, Logo & Hero Text')}</span>
           </h2>
 
-          {/* Logo Upload & Live Preview */}
-          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3.5">
-            <img
-              src={logoUrl || BRAND_LOGO}
-              alt={heroTitleAr || t('شعار المطعم', 'Restaurant Logo')}
-              className="h-16 w-16 shrink-0 rounded-2xl border-2 border-[#D4A43A]/60 bg-white object-cover"
-            />
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <p className="text-xs font-black text-[#12100E]">
-                {t('صورة الشعار (Logo)', 'Restaurant Logo Image')}
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A]">
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  <span>{t('اختيار صورة الشعار', 'Choose Logo')}</span>
-                  <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                </label>
-                {logoUrl && (
+          {/* Logo Upload & Delete & Large Live Preview */}
+          <div className="space-y-3 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4">
+            <div className="flex flex-wrap items-center gap-4">
+              <img
+                src={logoUrl || BRAND_LOGO}
+                alt={heroTitleAr || t('شعار المطعم', 'Restaurant Logo')}
+                className="h-24 w-24 shrink-0 rounded-2xl border-2 border-[#D4A43A]/60 bg-white object-cover shadow-md"
+              />
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-xs font-black text-[#12100E]">
+                  {t('صورة الشعار (Logo)', 'Restaurant Logo Image')}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A]">
+                    {logoUploading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ImagePlus className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {logoUploading ? t('جاري الرفع...', 'Uploading...') : t('رفع شعار جديد', 'Upload New Logo')}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={logoUploading}
+                      onChange={handleLogoUpload}
+                      className="hidden"
+                    />
+                  </label>
                   <button
                     type="button"
-                    onClick={() => {
-                      setLogoUrl('');
-                      setLogoMsg('');
-                      setLogoRestored(true);
-                    }}
-                    className="rounded-xl border border-[#12100E]/15 bg-white px-3 py-2 text-[11px] font-bold text-[#9E1C22]"
+                    disabled={!logoUrl || logoUploading}
+                    onClick={() => setConfirmDeleteLogo(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#9E1C22]/30 bg-white px-3.5 py-2 text-xs font-bold text-[#9E1C22] disabled:opacity-40"
                   >
-                    {t('استعادة الشعار الافتراضي', 'Restore Default')}
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{t('حذف الشعار', 'Delete Logo')}</span>
                   </button>
-                )}
+                </div>
+                <p className="text-[11px] text-[#12100E]/60">
+                  {t('PNG أو JPG أو WEBP (بحد أقصى 2MB). يتم التحديث فوراً على الموقع والتطبيق.', 'PNG, JPG, or WEBP (Max 2MB). Updates website & PWA immediately.')}
+                </p>
               </div>
-              <p className="text-[11px] text-[#12100E]/60">
-                {logoMsg || t('اختر صورة PNG أو JPG لتحديث الشعار في الهيدر وكود QR فوراً.', 'Choose PNG or JPG to update header & QR logos instantly.')}
-              </p>
             </div>
+
+            {confirmDeleteLogo && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9E1C22]/30 bg-[#9E1C22]/8 px-3 py-2 text-xs">
+                <span className="font-extrabold text-[#9E1C22]">
+                  {t('هل أنت متأكد من الحذف؟', 'Are you sure you want to delete?')}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={logoUploading}
+                    onClick={handleConfirmDeleteLogo}
+                    className="rounded-lg bg-[#9E1C22] px-3 py-1 text-[11px] font-bold text-white"
+                  >
+                    {t('نعم، احذف الشعار', 'Yes, Delete')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteLogo(false)}
+                    className="rounded-lg border border-[#12100E]/15 bg-white px-3 py-1 text-[11px] font-bold"
+                  >
+                    {t('إلغاء', 'Cancel')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {logoErr && (
+              <p className="rounded-lg border border-[#9E1C22]/25 bg-[#9E1C22]/8 px-3 py-1.5 text-xs font-extrabold text-[#9E1C22]">
+                {logoErr}
+              </p>
+            )}
+            {logoMsg && (
+              <p className="rounded-lg border border-[#1B6B3A]/25 bg-[#1B6B3A]/10 px-3 py-1.5 text-xs font-extrabold text-[#1B6B3A]">
+                {logoMsg}
+              </p>
+            )}
           </div>
 
           <div>

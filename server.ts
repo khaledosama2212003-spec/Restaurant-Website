@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 
@@ -12,6 +13,16 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_WELCOME_MESSAGE = 'أهلا بيك في مطعم النمر';
 const DEFAULT_NAME_AR = 'مطعم النمر';
 const DEFAULT_NAME_EN = 'Al-Nimr Restaurant';
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const MAX_MENU_IMAGE_BYTES = 5 * 1024 * 1024;
+const SAFE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_IMAGE_TYPES = new Map<string, string>([
+  ['image/png', 'png'],
+  ['image/jpeg', 'jpg'],
+  ['image/jpg', 'jpg'],
+  ['image/webp', 'webp'],
+]);
 
 interface DevUserRecord {
   id: string;
@@ -25,13 +36,20 @@ interface DevUserRecord {
   created_at: string;
 }
 
+interface DevAdminRecord {
+  id: string;
+  email: string;
+  password_hash: string; // salt:hash
+  created_at: number;
+}
+
 interface DevSettingsRecord {
   restaurant_name: string;
   restaurant_name_en: string;
-  logo_url: string | null;
-  logo_bytes?: string | null; // base64
-  icon_192_bytes?: string | null; // base64
-  icon_512_bytes?: string | null; // base64
+  logo_url: string;
+  logo_key: string;
+  icon_192_key: string;
+  icon_512_key: string;
   welcome_message: string;
   branding_version: number;
   hotline: string;
@@ -112,6 +130,18 @@ function hashPassword(password: string, salt: string): string {
   return crypto.createHash('sha256').update(`${salt}:${password}`).digest('hex');
 }
 
+function createSaltedPasswordHash(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${hashPassword(password, salt)}`;
+}
+
+function verifySaltedPasswordHash(password: string, storedValue?: string): boolean {
+  if (!storedValue || !storedValue.includes(':')) return false;
+  const [salt, expected] = storedValue.split(':');
+  if (!salt || !expected) return false;
+  return constantTimeEqual(hashPassword(password, salt), expected);
+}
+
 function toBase64Url(input: Buffer | string): string {
   return Buffer.from(input)
     .toString('base64')
@@ -152,11 +182,68 @@ function verifyJwt(token: string, secret: string): Record<string, unknown> | nul
   }
 }
 
-function parseDataUrl(dataUrl?: string): { contentType: string; base64: string } | null {
+function normalizeImageMime(mime?: string): string {
+  const clean = String(mime || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'image/jpg') return 'image/jpeg';
+  return clean;
+}
+
+function parseDataUrl(dataUrl?: string, maxBytes = MAX_LOGO_BYTES): { contentType: string; ext: string; buffer: Buffer } | null {
   if (typeof dataUrl !== 'string') return null;
-  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
   if (!match) return null;
-  return { contentType: match[1].toLowerCase(), base64: match[2] };
+  const contentType = normalizeImageMime(match[1]);
+  const ext = ALLOWED_IMAGE_TYPES.get(contentType);
+  if (!ext) return null;
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > maxBytes) return null;
+  return { contentType, ext, buffer };
+}
+
+async function readWebRequest(req: express.Request): Promise<Request> {
+  const origin = `http://${req.headers.host || 'localhost'}`;
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (Array.isArray(v)) {
+      v.forEach((item) => headers.append(k, item));
+    } else if (typeof v === 'string') {
+      headers.set(k, v);
+    }
+  }
+  return new Request(`${origin}${req.originalUrl}`, {
+    method: req.method,
+    headers,
+    body: Readable.toWeb(req) as unknown as ReadableStream,
+    // @ts-expect-error Node fetch Request requires duplex for streaming bodies
+    duplex: 'half',
+  });
+}
+
+async function extractUploadedFile(
+  file: unknown,
+  maxBytes: number
+): Promise<
+  | { ok: true; contentType: string; ext: string; buffer: Buffer }
+  | { ok: false; error: string }
+> {
+  if (!file || typeof file !== 'object' || typeof (file as Blob).arrayBuffer !== 'function') {
+    return { ok: false, error: 'لم يتم إرفاق ملف صورة صالح.' };
+  }
+  const blob = file as Blob;
+  const contentType = normalizeImageMime(blob.type);
+  const ext = ALLOWED_IMAGE_TYPES.get(contentType);
+  if (!ext) {
+    return { ok: false, error: 'نوع الملف غير مدعوم. المسموح فقط: PNG, JPG, WEBP.' };
+  }
+  const buf = Buffer.from(await blob.arrayBuffer());
+  if (buf.length === 0) {
+    return { ok: false, error: 'ملف الصورة فارغ.' };
+  }
+  if (buf.length > maxBytes) {
+    const limitMb = Math.round(maxBytes / (1024 * 1024));
+    return { ok: false, error: `حجم الصورة يتجاوز الحد الأقصى (${limitMb}MB).` };
+  }
+  return { ok: true, contentType, ext, buffer: buf };
 }
 
 async function startServer() {
@@ -171,10 +258,10 @@ async function startServer() {
   const devSettings: DevSettingsRecord = {
     restaurant_name: DEFAULT_NAME_AR,
     restaurant_name_en: DEFAULT_NAME_EN,
-    logo_url: null,
-    logo_bytes: null,
-    icon_192_bytes: null,
-    icon_512_bytes: null,
+    logo_url: '',
+    logo_key: '',
+    icon_192_key: '',
+    icon_512_key: '',
     welcome_message: DEFAULT_WELCOME_MESSAGE,
     branding_version: 1,
     hotline: '12554',
@@ -184,21 +271,21 @@ async function startServer() {
   };
 
   const devUsers = new Map<string, DevUserRecord>();
+  const devAdmins = new Map<string, DevAdminRecord>();
   const devOrders: DevOrderRecord[] = [];
   const devImages = new Map<string, { contentType: string; buffer: Buffer }>();
 
-  // Seed default owner account in dev store
-  const adminSalt = crypto.randomBytes(16).toString('hex');
-  devUsers.set('admin@elmotam.com', {
-    id: 'usr_admin_owner',
-    email: 'admin@elmotam.com',
-    password_hash: hashPassword('Elmotam@2026', adminSalt),
-    password_salt: adminSalt,
-    name: 'الإدارة — مطعم النمر',
-    role: 'admin',
-    provider: 'email',
-    created_at: new Date().toISOString(),
-  });
+  // Seed default admin in dev store strictly from environment variables (never hardcoded password)
+  const initialAdminEmail = (process.env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
+  const initialAdminToken = process.env.ADMIN_API_TOKEN?.trim() || '';
+  if (initialAdminToken) {
+    devAdmins.set('admin1', {
+      id: 'admin1',
+      email: initialAdminEmail,
+      password_hash: createSaltedPasswordHash(initialAdminToken),
+      created_at: Date.now(),
+    });
+  }
 
   const authenticate = (req: express.Request) => {
     const authHeader = req.headers.authorization || '';
@@ -207,7 +294,14 @@ async function startServer() {
     if (!token) return null;
     const configuredToken = process.env.ADMIN_API_TOKEN?.trim() || '';
     if (configuredToken && constantTimeEqual(token, configuredToken)) {
-      return { uid: 'usr_admin_token', email: 'admin@elmotam.com', name: 'Admin', role: 'admin', provider: 'token' };
+      const currentAdmin = devAdmins.get('admin1');
+      return {
+        uid: 'admin1',
+        email: currentAdmin?.email || initialAdminEmail,
+        name: 'Admin',
+        role: 'admin',
+        provider: 'token',
+      };
     }
     const payload = verifyJwt(token, jwtSecret);
     if (!payload || !payload.uid) return null;
@@ -234,6 +328,7 @@ async function startServer() {
   // Dynamic Manifest Endpoint (Never statically cached)
   app.get('/manifest.json', (_req, res) => {
     const restaurantName = devSettings.restaurant_name || DEFAULT_NAME_AR;
+    const ver = devSettings.branding_version || 1;
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.json({
@@ -248,50 +343,138 @@ async function startServer() {
       theme_color: '#000000',
       background_color: '#000000',
       icons: [
-        { src: '/api/branding/icon-192', sizes: '192x192', type: 'image/png' },
-        { src: '/api/branding/icon-512', sizes: '512x512', type: 'image/png' },
+        { src: `/api/branding/icon-192?v=${ver}`, sizes: '192x192', type: 'image/png' },
+        { src: `/api/branding/icon-512?v=${ver}`, sizes: '512x512', type: 'image/png' },
       ],
     });
   });
 
-  const serveIcon = (size: 192 | 512, res: express.Response) => {
-    res.setHeader('Content-Type', 'image/png');
+  const serveBrandingAsset = (mode: 'logo' | '192' | '512', res: express.Response) => {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
-    const b64 =
-      (size === 192 ? devSettings.icon_192_bytes : devSettings.icon_512_bytes) ||
-      devSettings.logo_bytes;
-    if (b64) {
-      res.send(Buffer.from(b64, 'base64'));
-      return;
+    const candidateKeys = [
+      mode === '192' ? devSettings.icon_192_key : '',
+      mode === '512' ? devSettings.icon_512_key : '',
+      devSettings.logo_key,
+    ].filter(Boolean);
+
+    for (const key of candidateKeys) {
+      const obj = devImages.get(key);
+      if (obj) {
+        res.setHeader('Content-Type', obj.contentType);
+        res.send(obj.buffer);
+        return;
+      }
     }
 
     const publicFile = path.resolve(
       __dirname,
       'public',
-      size === 192 ? 'pwa-192x192.png' : 'pwa-512x512.png'
+      mode === '192' ? 'pwa-192x192.png' : 'pwa-512x512.png'
     );
     if (fs.existsSync(publicFile)) {
+      res.setHeader('Content-Type', 'image/png');
       res.sendFile(publicFile);
       return;
     }
     res.status(404).end();
   };
 
-  app.get('/api/branding/icon-192', (_req, res) => serveIcon(192, res));
-  app.get('/api/branding/icon-512', (_req, res) => serveIcon(512, res));
+  app.get('/api/branding/logo', (_req, res) => serveBrandingAsset('logo', res));
+  app.get('/api/branding/icon-192', (_req, res) => serveBrandingAsset('192', res));
+  app.get('/api/branding/icon-512', (_req, res) => serveBrandingAsset('512', res));
 
   app.get('/api/images/:key', (req, res) => {
     const key = req.params.key;
+    if (!SAFE_KEY_PATTERN.test(key)) {
+      res.status(400).json({ ok: false, error: 'Invalid image key' });
+      return;
+    }
     const item = devImages.get(key);
     if (!item) {
       res.status(404).json({ ok: false, error: 'Image not found' });
       return;
     }
+    const isBrandAsset = key.startsWith('logo-') || key.startsWith('icon-');
     res.setHeader('Content-Type', item.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader(
+      'Cache-Control',
+      isBrandAsset ? 'no-cache, must-revalidate' : 'public, max-age=31536000, immutable'
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(item.buffer);
+  });
+
+  app.post('/api/images', async (req, res) => {
+    if (!isAdminAuth(req)) {
+      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    const reqContentType = (req.headers['content-type'] || '').toLowerCase();
+    let buffer: Buffer;
+    let contentType: string;
+    let ext: string;
+
+    if (reqContentType.includes('multipart/form-data')) {
+      try {
+        const webReq = await readWebRequest(req);
+        const form = await webReq.formData();
+        const uploaded = form.get('file') || form.get('image');
+        const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
+        if (!extracted.ok) {
+          res.status(400).json({ ok: false, success: false, error: extracted.error });
+          return;
+        }
+        buffer = extracted.buffer;
+        contentType = extracted.contentType;
+        ext = extracted.ext;
+      } catch {
+        res.status(400).json({ ok: false, success: false, error: 'Invalid FormData' });
+        return;
+      }
+    } else {
+      contentType = normalizeImageMime(reqContentType);
+      const foundExt = ALLOWED_IMAGE_TYPES.get(contentType);
+      if (!foundExt) {
+        res.status(400).json({
+          ok: false,
+          success: false,
+          error: 'نوع الملف غير مدعوم. المسموح فقط: PNG, JPG, WEBP.',
+        });
+        return;
+      }
+      const webReq = await readWebRequest(req);
+      const buf = Buffer.from(await webReq.arrayBuffer());
+      if (buf.length === 0 || buf.length > MAX_MENU_IMAGE_BYTES) {
+        res.status(400).json({
+          ok: false,
+          success: false,
+          error: 'حجم الصورة يجب ألا يتجاوز 5MB.',
+        });
+        return;
+      }
+      buffer = buf;
+      ext = foundExt;
+    }
+
+    const key = `img-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    devImages.set(key, { contentType, buffer });
+    res.status(201).json({ ok: true, success: true, key, url: `/api/images/${key}` });
+  });
+
+  app.delete('/api/images/:key', (req, res) => {
+    if (!isAdminAuth(req)) {
+      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    const key = req.params.key;
+    if (!SAFE_KEY_PATTERN.test(key)) {
+      res.status(400).json({ ok: false, success: false, error: 'Invalid image key' });
+      return;
+    }
+    devImages.delete(key);
+    res.json({ ok: true, success: true, deleted: key });
   });
 
   app.get('/api/settings/public', (_req, res) => {
@@ -301,40 +484,158 @@ async function startServer() {
       welcome_message: devSettings.welcome_message || DEFAULT_WELCOME_MESSAGE,
       restaurant_name: devSettings.restaurant_name || DEFAULT_NAME_AR,
       restaurant_name_en: devSettings.restaurant_name_en || DEFAULT_NAME_EN,
-      logo_url: devSettings.logo_url,
+      logo_url: devSettings.logo_url || '',
       branding_version: devSettings.branding_version,
+      hotline: devSettings.hotline,
+      whatsapp_number: devSettings.whatsapp_number,
+      address: devSettings.address,
+      updated_at: devSettings.updated_at,
     });
   });
 
-  app.post('/api/admin/branding', (req, res) => {
+  app.post('/api/admin/branding', async (req, res) => {
     if (!isAdminAuth(req)) {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
       return;
     }
-    const body = req.body || {};
-    if (body.restaurantName) devSettings.restaurant_name = String(body.restaurantName).trim();
-    if (body.restaurantNameEn) devSettings.restaurant_name_en = String(body.restaurantNameEn).trim();
+    const reqContentType = (req.headers['content-type'] || '').toLowerCase();
+    const keysToDelete: string[] = [];
 
-    if (body.restoreDefault) {
-      devSettings.logo_url = null;
-      devSettings.logo_bytes = null;
-      devSettings.icon_192_bytes = null;
-      devSettings.icon_512_bytes = null;
-    } else {
-      const parsedLogo = parseDataUrl(body.logoDataUrl);
-      if (parsedLogo) {
-        const key = `brand_logo_${Date.now()}.png`;
-        devImages.set(key, {
-          contentType: parsedLogo.contentType,
-          buffer: Buffer.from(parsedLogo.base64, 'base64'),
-        });
-        devSettings.logo_bytes = parsedLogo.base64;
-        devSettings.logo_url = `/api/images/${key}`;
+    if (reqContentType.includes('multipart/form-data')) {
+      try {
+        const webReq = await readWebRequest(req);
+        const form = await webReq.formData();
+        const formName = form.get('restaurantName');
+        const formNameEn = form.get('restaurantNameEn');
+        if (typeof formName === 'string' && formName.trim()) {
+          devSettings.restaurant_name = formName.trim();
+        }
+        if (typeof formNameEn === 'string' && formNameEn.trim()) {
+          devSettings.restaurant_name_en = formNameEn.trim();
+        }
+
+        if (form.get('restoreDefault') === 'true') {
+          if (devSettings.logo_key) keysToDelete.push(devSettings.logo_key);
+          if (devSettings.icon_192_key) keysToDelete.push(devSettings.icon_192_key);
+          if (devSettings.icon_512_key) keysToDelete.push(devSettings.icon_512_key);
+          devSettings.logo_url = '';
+          devSettings.logo_key = '';
+          devSettings.icon_192_key = '';
+          devSettings.icon_512_key = '';
+        } else {
+          const logoFile = form.get('logo');
+          if (logoFile && typeof logoFile === 'object' && typeof (logoFile as Blob).arrayBuffer === 'function') {
+            const extracted = await extractUploadedFile(logoFile, MAX_LOGO_BYTES);
+            if (!extracted.ok) {
+              res.status(400).json({ ok: false, success: false, error: extracted.error });
+              return;
+            }
+            const ts = Date.now();
+            const newLogoKey = `logo-${ts}.${extracted.ext}`;
+            devImages.set(newLogoKey, { contentType: extracted.contentType, buffer: extracted.buffer });
+            if (devSettings.logo_key && devSettings.logo_key !== newLogoKey) {
+              keysToDelete.push(devSettings.logo_key);
+            }
+            devSettings.logo_key = newLogoKey;
+            devSettings.logo_url = `/api/images/${newLogoKey}`;
+
+            const icon192File = form.get('icon192');
+            if (icon192File && typeof icon192File === 'object' && typeof (icon192File as Blob).arrayBuffer === 'function') {
+              const ext192 = await extractUploadedFile(icon192File, MAX_LOGO_BYTES);
+              if (ext192.ok) {
+                const key192 = `icon-192-${ts}.${ext192.ext}`;
+                devImages.set(key192, { contentType: ext192.contentType, buffer: ext192.buffer });
+                if (devSettings.icon_192_key && devSettings.icon_192_key !== key192) {
+                  keysToDelete.push(devSettings.icon_192_key);
+                }
+                devSettings.icon_192_key = key192;
+              }
+            } else {
+              if (devSettings.icon_192_key && devSettings.icon_192_key !== newLogoKey) {
+                keysToDelete.push(devSettings.icon_192_key);
+              }
+              devSettings.icon_192_key = newLogoKey;
+            }
+
+            const icon512File = form.get('icon512');
+            if (icon512File && typeof icon512File === 'object' && typeof (icon512File as Blob).arrayBuffer === 'function') {
+              const ext512 = await extractUploadedFile(icon512File, MAX_LOGO_BYTES);
+              if (ext512.ok) {
+                const key512 = `icon-512-${ts}.${ext512.ext}`;
+                devImages.set(key512, { contentType: ext512.contentType, buffer: ext512.buffer });
+                if (devSettings.icon_512_key && devSettings.icon_512_key !== key512) {
+                  keysToDelete.push(devSettings.icon_512_key);
+                }
+                devSettings.icon_512_key = key512;
+              }
+            } else {
+              if (devSettings.icon_512_key && devSettings.icon_512_key !== newLogoKey) {
+                keysToDelete.push(devSettings.icon_512_key);
+              }
+              devSettings.icon_512_key = newLogoKey;
+            }
+          }
+        }
+      } catch {
+        res.status(400).json({ ok: false, success: false, error: 'Invalid FormData' });
+        return;
       }
-      const parsed192 = parseDataUrl(body.icon192DataUrl);
-      if (parsed192) devSettings.icon_192_bytes = parsed192.base64;
-      const parsed512 = parseDataUrl(body.icon512DataUrl);
-      if (parsed512) devSettings.icon_512_bytes = parsed512.base64;
+    } else {
+      const body = req.body || {};
+      if (body.restaurantName) devSettings.restaurant_name = String(body.restaurantName).trim();
+      if (body.restaurantNameEn) devSettings.restaurant_name_en = String(body.restaurantNameEn).trim();
+
+      if (body.restoreDefault) {
+        if (devSettings.logo_key) keysToDelete.push(devSettings.logo_key);
+        if (devSettings.icon_192_key) keysToDelete.push(devSettings.icon_192_key);
+        if (devSettings.icon_512_key) keysToDelete.push(devSettings.icon_512_key);
+        devSettings.logo_url = '';
+        devSettings.logo_key = '';
+        devSettings.icon_192_key = '';
+        devSettings.icon_512_key = '';
+      } else {
+        const parsedLogo = body.logoDataUrl ? parseDataUrl(body.logoDataUrl, MAX_LOGO_BYTES) : null;
+        if (body.logoDataUrl && !parsedLogo) {
+          res.status(400).json({
+            ok: false,
+            success: false,
+            error: 'صورة الشعار يجب أن تكون PNG/JPG/WEBP وبحد أقصى 2MB.',
+          });
+          return;
+        }
+        const ts = Date.now();
+        if (parsedLogo) {
+          const key = `logo-${ts}.${parsedLogo.ext}`;
+          devImages.set(key, { contentType: parsedLogo.contentType, buffer: parsedLogo.buffer });
+          if (devSettings.logo_key && devSettings.logo_key !== key) keysToDelete.push(devSettings.logo_key);
+          devSettings.logo_key = key;
+          devSettings.logo_url = `/api/images/${key}`;
+          devSettings.icon_192_key = key;
+          devSettings.icon_512_key = key;
+        }
+        const parsed192 = parseDataUrl(body.icon192DataUrl, MAX_LOGO_BYTES);
+        if (parsed192) {
+          const k192 = `icon-192-${ts}.png`;
+          devImages.set(k192, { contentType: 'image/png', buffer: parsed192.buffer });
+          if (devSettings.icon_192_key && devSettings.icon_192_key !== k192) {
+            keysToDelete.push(devSettings.icon_192_key);
+          }
+          devSettings.icon_192_key = k192;
+        }
+        const parsed512 = parseDataUrl(body.icon512DataUrl, MAX_LOGO_BYTES);
+        if (parsed512) {
+          const k512 = `icon-512-${ts}.png`;
+          devImages.set(k512, { contentType: 'image/png', buffer: parsed512.buffer });
+          if (devSettings.icon_512_key && devSettings.icon_512_key !== k512) {
+            keysToDelete.push(devSettings.icon_512_key);
+          }
+          devSettings.icon_512_key = k512;
+        }
+      }
+    }
+
+    for (const k of new Set(keysToDelete)) {
+      devImages.delete(k);
     }
 
     devSettings.branding_version += 1;
@@ -347,6 +648,103 @@ async function startServer() {
       restaurant_name: devSettings.restaurant_name,
       restaurant_name_en: devSettings.restaurant_name_en,
       logo_url: devSettings.logo_url,
+      logo_key: devSettings.logo_key,
+    });
+  });
+
+  app.delete('/api/admin/branding/logo', (req, res) => {
+    if (!isAdminAuth(req)) {
+      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    for (const k of [devSettings.logo_key, devSettings.icon_192_key, devSettings.icon_512_key]) {
+      if (k) devImages.delete(k);
+    }
+    devSettings.logo_url = '';
+    devSettings.logo_key = '';
+    devSettings.icon_192_key = '';
+    devSettings.icon_512_key = '';
+    devSettings.branding_version += 1;
+    devSettings.updated_at = new Date().toISOString();
+    res.json({
+      ok: true,
+      success: true,
+      logo_url: '',
+      branding_version: devSettings.branding_version,
+    });
+  });
+
+  app.get('/api/admin/credentials', (req, res) => {
+    if (!isAdminAuth(req)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const adminRec = devAdmins.get('admin1');
+    res.json({
+      ok: true,
+      email: adminRec?.email || initialAdminEmail,
+    });
+  });
+
+  app.post('/api/admin/change-credentials', (req, res) => {
+    if (!isAdminAuth(req)) {
+      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newEmail = String(req.body?.newEmail || '').trim().toLowerCase();
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+
+    if (!EMAIL_PATTERN.test(newEmail)) {
+      res.status(400).json({ ok: false, success: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'كلمة السر الجديدة يجب أن تكون 8 أحرف على الأقل.',
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'تأكيد كلمة السر الجديدة غير متطابق.',
+      });
+      return;
+    }
+    if (!currentPassword) {
+      res.status(400).json({ ok: false, success: false, error: 'يرجى إدخال كلمة السر الحالية.' });
+      return;
+    }
+
+    const existingAdmin = devAdmins.get('admin1');
+    const configuredToken = process.env.ADMIN_API_TOKEN?.trim() || '';
+    const tokenMatches = Boolean(configuredToken && constantTimeEqual(currentPassword, configuredToken));
+    const hashMatches = Boolean(
+      existingAdmin && verifySaltedPasswordHash(currentPassword, existingAdmin.password_hash)
+    );
+
+    if (!tokenMatches && !hashMatches) {
+      res.status(401).json({ ok: false, success: false, error: 'كلمة السر الحالية غير صحيحة.' });
+      return;
+    }
+
+    devAdmins.set('admin1', {
+      id: 'admin1',
+      email: newEmail,
+      password_hash: createSaltedPasswordHash(newPassword),
+      created_at: existingAdmin?.created_at || Date.now(),
+    });
+
+    res.json({
+      ok: true,
+      success: true,
+      email: newEmail,
+      message: 'تم تغيير بيانات الإدارة، سجل دخولك من جديد',
     });
   });
 
@@ -366,15 +764,30 @@ async function startServer() {
       devSettings.restaurant_name_en =
         String(body.restaurant_name_en).trim() || devSettings.restaurant_name_en;
     }
+    if (body.hotline !== undefined) {
+      devSettings.hotline = String(body.hotline).trim() || devSettings.hotline;
+    }
+    if (body.whatsapp_number !== undefined) {
+      devSettings.whatsapp_number = String(body.whatsapp_number).trim();
+    }
+    if (body.address !== undefined) {
+      devSettings.address = String(body.address).trim();
+    }
+    devSettings.branding_version += 1;
     devSettings.updated_at = new Date().toISOString();
-    res.json({ ok: true, welcome_message: devSettings.welcome_message, updatedAt: devSettings.updated_at });
+    res.json({
+      ok: true,
+      welcome_message: devSettings.welcome_message,
+      branding_version: devSettings.branding_version,
+      updatedAt: devSettings.updated_at,
+    });
   });
 
   app.post('/api/auth/register', (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     const name = String(req.body?.name || '').trim() || email.split('@')[0] || 'عميل';
-    if (!email || !email.includes('@') || !email.includes('.')) {
+    if (!EMAIL_PATTERN.test(email)) {
       res.status(400).json({ ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' });
       return;
     }
@@ -410,6 +823,29 @@ async function startServer() {
   app.post('/api/auth/login', (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
+    if (!email || !password) {
+      res.status(400).json({ ok: false, error: 'البريد الإلكتروني وكلمة المرور مطلوبان.' });
+      return;
+    }
+
+    const adminRec = devAdmins.get('admin1');
+    if (adminRec && adminRec.email === email) {
+      if (!verifySaltedPasswordHash(password, adminRec.password_hash)) {
+        res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+        return;
+      }
+      const userObj = {
+        uid: adminRec.id,
+        email: adminRec.email,
+        name: 'الإدارة',
+        role: 'admin',
+        provider: 'email',
+      };
+      const token = signJwt(userObj, jwtSecret);
+      res.json({ ok: true, token, user: userObj });
+      return;
+    }
+
     const row = devUsers.get(email);
     if (!row || !row.password_hash || !row.password_salt) {
       res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
