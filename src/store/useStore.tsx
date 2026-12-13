@@ -367,7 +367,7 @@ interface StoreContextValue {
   setBranchTablesCount: (branchId: string, count: number) => { ok: boolean; error?: string };
   updateTableDetails: (
     tableId: string,
-    updates: Partial<Pick<RestaurantTable, 'seats' | 'status'>>
+    updates: Partial<Pick<RestaurantTable, 'status'>>
   ) => { ok: boolean; error?: string };
   createTableReservation: (
     input: CreateReservationInput
@@ -1550,11 +1550,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const bootstrapSessionAndSettings = async () => {
       try {
-        const [settingsRes, configRes, reviewsRes] = await Promise.all([
+        const [settingsRes, configRes, reviewsRes, tablesRes] = await Promise.all([
           fetch('/api/settings/public', { cache: 'no-store' }),
           fetch('/api/config/public', { cache: 'no-store' }),
           fetch('/api/reviews', { cache: 'no-store' }),
+          fetch('/api/tables', { cache: 'no-store' }),
         ]);
+
+        if (configRes.ok && active) {
+          const cfgData = (await configRes.json()) as { ok?: boolean; config?: Record<string, unknown> };
+          if (cfgData.ok && cfgData.config) {
+            const c = cfgData.config;
+            setState((prev) => ({
+              ...prev,
+              loyaltySettings: c.loyaltySettings
+                ? { ...prev.loyaltySettings, ...(c.loyaltySettings as Partial<LoyaltySettings>) }
+                : prev.loyaltySettings,
+              restaurantSettings: {
+                ...prev.restaurantSettings,
+                ...(c as Partial<RestaurantSettings>),
+                socialLinks: {
+                  ...prev.restaurantSettings.socialLinks,
+                  ...((c.socialLinks as Partial<RestaurantSettings['socialLinks']>) || {}),
+                },
+              },
+            }));
+          }
+        }
 
         if (settingsRes.ok && active) {
           const data = (await settingsRes.json()) as {
@@ -1566,6 +1588,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             branding_version?: number;
             hotline?: string;
             whatsapp_number?: string;
+            facebook_enabled?: number | boolean;
+            facebook_url?: string;
+            instagram_enabled?: number | boolean;
+            instagram_url?: string;
+            tiktok_enabled?: number | boolean;
+            tiktok_url?: string;
+            youtube_enabled?: number | boolean;
+            youtube_url?: string;
+            telegram_enabled?: number | boolean;
+            telegram_url?: string;
           };
           if (data.ok) {
             const ver = Number(data.branding_version || 1);
@@ -1586,28 +1618,77 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 brandingVersion: ver,
                 hotline: data.hotline || prev.restaurantSettings.hotline,
                 whatsappNumber: data.whatsapp_number || prev.restaurantSettings.whatsappNumber,
+                socialLinks: {
+                  ...prev.restaurantSettings.socialLinks,
+                  facebookEnabled:
+                    data.facebook_enabled !== undefined
+                      ? Boolean(Number(data.facebook_enabled))
+                      : prev.restaurantSettings.socialLinks.facebookEnabled,
+                  facebook:
+                    data.facebook_url !== undefined
+                      ? String(data.facebook_url)
+                      : prev.restaurantSettings.socialLinks.facebook,
+                  instagramEnabled:
+                    data.instagram_enabled !== undefined
+                      ? Boolean(Number(data.instagram_enabled))
+                      : prev.restaurantSettings.socialLinks.instagramEnabled,
+                  instagram:
+                    data.instagram_url !== undefined
+                      ? String(data.instagram_url)
+                      : prev.restaurantSettings.socialLinks.instagram,
+                  tiktokEnabled:
+                    data.tiktok_enabled !== undefined
+                      ? Boolean(Number(data.tiktok_enabled))
+                      : prev.restaurantSettings.socialLinks.tiktokEnabled,
+                  tiktok:
+                    data.tiktok_url !== undefined
+                      ? String(data.tiktok_url)
+                      : prev.restaurantSettings.socialLinks.tiktok,
+                  youtubeEnabled:
+                    data.youtube_enabled !== undefined
+                      ? Boolean(Number(data.youtube_enabled))
+                      : prev.restaurantSettings.socialLinks.youtubeEnabled,
+                  youtube:
+                    data.youtube_url !== undefined
+                      ? String(data.youtube_url)
+                      : prev.restaurantSettings.socialLinks.youtube,
+                  telegramEnabled:
+                    data.telegram_enabled !== undefined
+                      ? Boolean(Number(data.telegram_enabled))
+                      : prev.restaurantSettings.socialLinks.telegramEnabled,
+                  telegram:
+                    data.telegram_url !== undefined
+                      ? String(data.telegram_url)
+                      : prev.restaurantSettings.socialLinks.telegram,
+                },
               },
             }));
           }
         }
 
-        if (configRes.ok && active) {
-          const cfgData = (await configRes.json()) as { ok?: boolean; config?: Record<string, unknown> };
-          if (cfgData.ok && cfgData.config) {
-            const c = cfgData.config;
+        if (tablesRes.ok && active) {
+          const tblData = (await tablesRes.json()) as {
+            ok?: boolean;
+            tables?: Array<{ id: string; branch_id: string; table_number: number; status: string }>;
+          };
+          if (tblData.ok && Array.isArray(tblData.tables) && tblData.tables.length > 0) {
+            const byBranch = new Map<string, RestaurantTable[]>();
+            for (const row of tblData.tables) {
+              const list = byBranch.get(row.branch_id) || [];
+              list.push({
+                id: row.id,
+                branchId: row.branch_id,
+                tableNumber: Number(row.table_number),
+                status: row.status === 'reserved' ? 'reserved' : 'available',
+              });
+              byBranch.set(row.branch_id, list);
+            }
             setState((prev) => ({
               ...prev,
-              loyaltySettings: c.loyaltySettings
-                ? { ...prev.loyaltySettings, ...(c.loyaltySettings as Partial<LoyaltySettings>) }
-                : prev.loyaltySettings,
-              restaurantSettings: {
-                ...prev.restaurantSettings,
-                ...(c as Partial<RestaurantSettings>),
-                socialLinks: {
-                  ...prev.restaurantSettings.socialLinks,
-                  ...((c.socialLinks as Partial<RestaurantSettings['socialLinks']>) || {}),
-                },
-              },
+              tables: [
+                ...prev.tables.filter((t) => !byBranch.has(t.branchId)),
+                ...Array.from(byBranch.values()).flat(),
+              ],
             }));
           }
         }
@@ -3924,28 +4005,44 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
-    const safeCount = Math.max(1, Math.min(60, Math.round(count)));
+    const rounded = Math.round(Number(count));
+    if (!Number.isFinite(rounded) || rounded < 1 || rounded > 1000) {
+      return { ok: false, error: 'عدد الطاولات يجب أن يكون بين 1 و 1000.' };
+    }
+    const safeCount = rounded;
     persistAndBroadcast((prev) => {
       const others = prev.tables.filter((t) => t.branchId !== branchId);
-      const existing = prev.tables.filter((t) => t.branchId === branchId);
+      const existingMap = new Map(
+        prev.tables.filter((t) => t.branchId === branchId).map((t) => [t.tableNumber, t])
+      );
       const updatedBranchTables: RestaurantTable[] = [];
       for (let i = 1; i <= safeCount; i++) {
-        const found = existing.find((t) => t.tableNumber === i);
+        const found = existingMap.get(i);
         if (found) {
-          updatedBranchTables.push(found);
+          updatedBranchTables.push({
+            id: found.id,
+            branchId: found.branchId,
+            tableNumber: found.tableNumber,
+            status: found.status,
+          });
         } else {
-          const seats: 2 | 4 | 6 = i % 5 === 0 ? 6 : i % 3 === 0 ? 2 : 4;
           updatedBranchTables.push({
             id: `tbl_${branchId}_${i}`,
             branchId,
             tableNumber: i,
-            seats,
             status: 'available',
           });
         }
       }
       return { ...prev, tables: [...others, ...updatedBranchTables] };
     });
+
+    void apiFetch('/api/admin/tables-count', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branchId, tables_count: safeCount }),
+    }).catch(() => {});
+
     return { ok: true };
   };
 
@@ -3974,7 +4071,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const depositAmount = reqDeposit ? state.restaurantSettings.tableDepositAmount : 0;
     const now = new Date().toISOString();
     const partySize = Math.max(1, Math.min(1000, Math.round(Number(input.partySize) || 1)));
-    const tableCount = Math.max(1, Math.min(100, Math.round(Number(input.tableCount) || 1)));
+    const tableCount = Math.max(1, Math.min(1000, Math.round(Number(input.tableCount) || 1)));
 
     const reservation: TableReservation = {
       id: `res_${Date.now()}`,
@@ -3988,11 +4085,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       branchName: branch.name,
       tableId: table?.id || `tbl_${branch.id}_1`,
       tableNumber: table?.tableNumber || 1,
-      seats: partySize,
       tableCount,
       date: input.date,
       time: input.time,
       partySize,
+      guestsCount: partySize,
       lat: input.lat,
       lng: input.lng,
       requireDeposit: reqDeposit,

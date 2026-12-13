@@ -85,8 +85,11 @@ const DEFAULT_APP_CONFIG = {
   showBestSellersFirst: true,
   socialLinks: {
     facebook: '',
+    facebookEnabled: false,
     instagram: '',
+    instagramEnabled: false,
     tiktok: '',
+    tiktokEnabled: false,
     youtube: '',
     youtubeEnabled: false,
     telegram: '',
@@ -192,6 +195,17 @@ interface DevSettingsRecord {
   hotline: string;
   whatsapp_number: string;
   address: string;
+  tables_count: number;
+  facebook_enabled: number;
+  facebook_url: string;
+  instagram_enabled: number;
+  instagram_url: string;
+  tiktok_enabled: number;
+  tiktok_url: string;
+  youtube_enabled: number;
+  youtube_url: string;
+  telegram_enabled: number;
+  telegram_url: string;
   updated_at: string;
 }
 
@@ -240,6 +254,7 @@ interface DevReservationRecord {
   date: string;
   time: string;
   party_size: number;
+  guests_count: number;
   lat?: number | null;
   lng?: number | null;
   require_deposit: number;
@@ -497,6 +512,17 @@ async function startServer() {
     hotline: '12554',
     whatsapp_number: '+201012345678',
     address: '',
+    tables_count: 15,
+    facebook_enabled: 0,
+    facebook_url: '',
+    instagram_enabled: 0,
+    instagram_url: '',
+    tiktok_enabled: 0,
+    tiktok_url: '',
+    youtube_enabled: 0,
+    youtube_url: '',
+    telegram_enabled: 0,
+    telegram_url: '',
     updated_at: new Date().toISOString(),
   };
 
@@ -507,6 +533,7 @@ async function startServer() {
   const devOrders: DevOrderRecord[] = [];
   const devReservations: DevReservationRecord[] = [];
   const devReviews: DevReviewRecord[] = [];
+  const devTables: Array<{ id: string; branch_id: string; table_number: number; status: string; updated_at: string }> = [];
   const devImages = new Map<string, { contentType: string; buffer: Buffer }>();
 
   const initialAdminEmail = (process.env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
@@ -774,13 +801,42 @@ async function startServer() {
       hotline: devSettings.hotline,
       whatsapp_number: devSettings.whatsapp_number,
       address: devSettings.address,
+      tables_count: devSettings.tables_count,
+      facebook_enabled: devSettings.facebook_enabled,
+      facebook_url: devSettings.facebook_url,
+      instagram_enabled: devSettings.instagram_enabled,
+      instagram_url: devSettings.instagram_url,
+      tiktok_enabled: devSettings.tiktok_enabled,
+      tiktok_url: devSettings.tiktok_url,
+      youtube_enabled: devSettings.youtube_enabled,
+      youtube_url: devSettings.youtube_url,
+      telegram_enabled: devSettings.telegram_enabled,
+      telegram_url: devSettings.telegram_url,
       updated_at: devSettings.updated_at,
     });
   });
 
   app.get('/api/config/public', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    res.json({ ok: true, config: devAppConfig });
+    res.json({
+      ok: true,
+      config: {
+        ...devAppConfig,
+        socialLinks: {
+          ...devAppConfig.socialLinks,
+          facebookEnabled: devSettings.facebook_enabled === 1,
+          facebook: devSettings.facebook_url,
+          instagramEnabled: devSettings.instagram_enabled === 1,
+          instagram: devSettings.instagram_url,
+          tiktokEnabled: devSettings.tiktok_enabled === 1,
+          tiktok: devSettings.tiktok_url,
+          youtubeEnabled: devSettings.youtube_enabled === 1,
+          youtube: devSettings.youtube_url,
+          telegramEnabled: devSettings.telegram_enabled === 1,
+          telegram: devSettings.telegram_url,
+        },
+      },
+    });
   });
 
   app.post('/api/admin/config', (req, res) => {
@@ -794,6 +850,13 @@ async function startServer() {
       return;
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (body.availableTablesToShow !== undefined) {
+      const av = Number(body.availableTablesToShow);
+      if (!Number.isFinite(av) || av < 1 || av > 1000) {
+        res.status(400).json({ ok: false, error: 'عدد الطاولات المعروض للعملاء يجب أن يكون بين 1 و 1000' });
+        return;
+      }
+    }
     devAppConfig = {
       ...devAppConfig,
       ...body,
@@ -819,6 +882,20 @@ async function startServer() {
         ? body.notificationTemplates
         : devAppConfig.notificationTemplates,
     };
+    if (body.socialLinks && typeof body.socialLinks === 'object') {
+      const sl = devAppConfig.socialLinks;
+      devSettings.facebook_enabled = sl.facebookEnabled ? 1 : 0;
+      devSettings.facebook_url = String(sl.facebook || '').trim();
+      devSettings.instagram_enabled = sl.instagramEnabled ? 1 : 0;
+      devSettings.instagram_url = String(sl.instagram || '').trim();
+      devSettings.tiktok_enabled = sl.tiktokEnabled ? 1 : 0;
+      devSettings.tiktok_url = String(sl.tiktok || '').trim();
+      devSettings.youtube_enabled = sl.youtubeEnabled ? 1 : 0;
+      devSettings.youtube_url = String(sl.youtube || '').trim();
+      devSettings.telegram_enabled = sl.telegramEnabled ? 1 : 0;
+      devSettings.telegram_url = String(sl.telegram || '').trim();
+      devSettings.updated_at = new Date().toISOString();
+    }
     res.json({ ok: true, config: devAppConfig });
   });
 
@@ -1229,12 +1306,46 @@ async function startServer() {
     if (body.address !== undefined) {
       devSettings.address = String(body.address).trim();
     }
+    if (body.facebook_enabled !== undefined) devSettings.facebook_enabled = body.facebook_enabled ? 1 : 0;
+    if (body.facebook_url !== undefined) devSettings.facebook_url = String(body.facebook_url).trim();
+    if (body.instagram_enabled !== undefined) devSettings.instagram_enabled = body.instagram_enabled ? 1 : 0;
+    if (body.instagram_url !== undefined) devSettings.instagram_url = String(body.instagram_url).trim();
+    if (body.tiktok_enabled !== undefined) devSettings.tiktok_enabled = body.tiktok_enabled ? 1 : 0;
+    if (body.tiktok_url !== undefined) devSettings.tiktok_url = String(body.tiktok_url).trim();
+    if (body.youtube_enabled !== undefined) devSettings.youtube_enabled = body.youtube_enabled ? 1 : 0;
+    if (body.youtube_url !== undefined) devSettings.youtube_url = String(body.youtube_url).trim();
+    if (body.telegram_enabled !== undefined) devSettings.telegram_enabled = body.telegram_enabled ? 1 : 0;
+    if (body.telegram_url !== undefined) devSettings.telegram_url = String(body.telegram_url).trim();
+
+    devAppConfig.socialLinks = {
+      facebookEnabled: devSettings.facebook_enabled === 1,
+      facebook: devSettings.facebook_url,
+      instagramEnabled: devSettings.instagram_enabled === 1,
+      instagram: devSettings.instagram_url,
+      tiktokEnabled: devSettings.tiktok_enabled === 1,
+      tiktok: devSettings.tiktok_url,
+      youtubeEnabled: devSettings.youtube_enabled === 1,
+      youtube: devSettings.youtube_url,
+      telegramEnabled: devSettings.telegram_enabled === 1,
+      telegram: devSettings.telegram_url,
+    };
+
     devSettings.branding_version += 1;
     devSettings.updated_at = new Date().toISOString();
     res.json({
       ok: true,
       welcome_message: devSettings.welcome_message,
       branding_version: devSettings.branding_version,
+      facebook_enabled: devSettings.facebook_enabled,
+      facebook_url: devSettings.facebook_url,
+      instagram_enabled: devSettings.instagram_enabled,
+      instagram_url: devSettings.instagram_url,
+      tiktok_enabled: devSettings.tiktok_enabled,
+      tiktok_url: devSettings.tiktok_url,
+      youtube_enabled: devSettings.youtube_enabled,
+      youtube_url: devSettings.youtube_url,
+      telegram_enabled: devSettings.telegram_enabled,
+      telegram_url: devSettings.telegram_url,
       updatedAt: devSettings.updated_at,
     });
   });
@@ -1699,6 +1810,53 @@ async function startServer() {
     res.json({ ok: true, id: order.id, status: order.status, updatedAt: order.updated_at });
   });
 
+  app.get('/api/tables', (req, res) => {
+    const branchFilter = typeof req.query.branchId === 'string' ? req.query.branchId : '';
+    const filtered = branchFilter ? devTables.filter((tb) => tb.branch_id === branchFilter) : devTables;
+    res.json({ ok: true, tables: filtered });
+  });
+
+  app.post('/api/admin/tables-count', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'reservations') && !checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const branchId = String(req.body?.branchId || req.body?.branch_id || 'downtown').trim() || 'downtown';
+    const parsedCount = Math.round(Number(req.body?.tables_count ?? req.body?.count));
+    if (!Number.isFinite(parsedCount) || parsedCount < 1 || parsedCount > 1000) {
+      res.status(400).json({ ok: false, error: 'عدد الطاولات يجب أن يكون بين 1 و 1000' });
+      return;
+    }
+    const now = new Date().toISOString();
+    devSettings.tables_count = parsedCount;
+    devSettings.updated_at = now;
+
+    const existingMap = new Map(
+      devTables.filter((tb) => tb.branch_id === branchId).map((tb) => [tb.table_number, tb])
+    );
+    for (let idx = devTables.length - 1; idx >= 0; idx -= 1) {
+      if (devTables[idx].branch_id === branchId) devTables.splice(idx, 1);
+    }
+    for (let i = 1; i <= parsedCount; i += 1) {
+      const prev = existingMap.get(i);
+      devTables.push(
+        prev || {
+          id: `tbl_${branchId}_${i}`,
+          branch_id: branchId,
+          table_number: i,
+          status: 'available',
+          updated_at: now,
+        }
+      );
+    }
+    res.json({ ok: true, branchId, tables_count: parsedCount });
+  });
+
   // Reservations CRUD with Customer Isolation (403)
   app.get('/api/reservations', (req, res) => {
     const authUser = authenticate(req);
@@ -1733,8 +1891,11 @@ async function startServer() {
     const branchName = String(body.branchName || branchId).trim();
     const date = String(body.date || '').trim();
     const time = String(body.time || '').trim();
-    const partySize = Math.max(1, Math.min(1000, Math.round(Number(body.partySize) || 1)));
-    const tableCount = Math.max(1, Math.min(100, Math.round(Number(body.tableCount) || 1)));
+    const guestsCount = Math.max(
+      1,
+      Math.min(1000, Math.round(Number(body.guestsCount ?? body.guests_count ?? body.partySize) || 1))
+    );
+    const tableCount = Math.max(1, Math.min(1000, Math.round(Number(body.tableCount) || 1)));
 
     if (!customerName || !customerPhone || !branchId || !date || !time) {
       res.status(400).json({ ok: false, error: 'Missing required reservation fields' });
@@ -1759,11 +1920,12 @@ async function startServer() {
       branch_name: branchName,
       table_id: body.tableId ? String(body.tableId) : null,
       table_number: Number(body.tableNumber || 1),
-      seats: partySize,
+      seats: guestsCount,
       table_count: tableCount,
       date,
       time,
-      party_size: partySize,
+      party_size: guestsCount,
+      guests_count: guestsCount,
       lat: typeof body.lat === 'number' ? body.lat : null,
       lng: typeof body.lng === 'number' ? body.lng : null,
       require_deposit: requireDeposit,
@@ -1779,7 +1941,7 @@ async function startServer() {
       updated_at: now,
     });
 
-    res.status(201).json({ ok: true, id, code, status, createdAt: now });
+    res.status(201).json({ ok: true, id, code, guests_count: guestsCount, status, createdAt: now });
   });
 
   app.get('/api/reservations/:id', (req, res) => {

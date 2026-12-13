@@ -32,7 +32,7 @@ export default function TableBookingPage() {
   const [branchId, setBranchId] = useState(branches[0]?.id || 'downtown');
   const [date, setDate] = useState(today);
   const [time, setTime] = useState('19:00');
-  const [partySize, setPartySize] = useState<string>('4');
+  const [partySize, setPartySize] = useState<string>('');
   const [tableCount, setTableCount] = useState<string>('1');
   const [selectedTableId, setSelectedTableId] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -71,7 +71,7 @@ export default function TableBookingPage() {
     [branches, branchId]
   );
 
-  const maxTablesLimit = Math.max(1, Math.min(100, restaurantSettings.availableTablesToShow || 10));
+  const maxTablesLimit = Math.max(1, Math.min(1000, restaurantSettings.availableTablesToShow || 10));
 
   const branchTables = useMemo(
     () =>
@@ -157,7 +157,7 @@ export default function TableBookingPage() {
     setError('');
 
     const parsedParty = Math.max(1, Math.min(1000, Math.round(Number(partySize) || 1)));
-    const parsedTables = Math.max(1, Math.min(100, Math.round(Number(tableCount) || 1)));
+    const parsedTables = Math.max(1, Math.min(1000, Math.round(Number(tableCount) || 1)));
 
     if (!selectedTableId && branchTables.length > 0 && availableBranchTables.length === 0) {
       setError(
@@ -323,7 +323,7 @@ export default function TableBookingPage() {
                   required
                   value={partySize}
                   onChange={(e) => setPartySize(e.target.value)}
-                  placeholder="4"
+                  placeholder={t('اكتب أي عدد', 'Type any number')}
                   className="gb-input font-mono-num"
                 />
               </div>
@@ -336,7 +336,7 @@ export default function TableBookingPage() {
               <input
                 type="number"
                 min={1}
-                max={100}
+                max={1000}
                 required
                 value={tableCount}
                 onChange={(e) => setTableCount(e.target.value)}
@@ -461,7 +461,7 @@ export default function TableBookingPage() {
             </div>
 
             {branchTables.length > 0 && (
-              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
+              <div className="grid max-h-[420px] grid-cols-3 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-5">
                 {branchTables.map((tb) => {
                   const isBooked = bookedTableIds.has(tb.id);
                   const selected = !isBooked && tb.id === selectedTableId;
@@ -475,10 +475,10 @@ export default function TableBookingPage() {
                         aria-disabled="true"
                         className="cursor-not-allowed rounded-xl border border-[#9E1C22]/25 bg-[#12100E]/8 p-2.5 text-center opacity-55"
                       >
-                        <p className="font-mono-num text-sm font-black text-[#12100E]/60">
-                          #{tb.tableNumber}
+                        <p className="font-mono-num text-xs font-black text-[#12100E]/60">
+                          {t(`طاولة ${tb.tableNumber}`, `Table ${tb.tableNumber}`)}
                         </p>
-                        <p className="text-[10px] font-extrabold text-[#9E1C22]">
+                        <p className="mt-1 text-[10px] font-extrabold text-[#9E1C22]">
                           {t('محجوزة', 'Booked')}
                         </p>
                       </button>
@@ -490,14 +490,25 @@ export default function TableBookingPage() {
                       key={tb.id}
                       type="button"
                       onClick={() => setSelectedTableId(tb.id)}
-                      className={`rounded-xl border p-2.5 text-center transition ${
+                      className={`flex flex-col items-center justify-between gap-1 rounded-xl border p-2.5 text-center transition ${
                         selected
                           ? 'border-[#D4A43A] bg-[#0D0C0B] text-[#D4A43A]'
                           : 'border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E] hover:border-[#D4A43A]'
                       }`}
                     >
-                      <p className="font-mono-num text-sm font-black">#{tb.tableNumber}</p>
+                      <p className="font-mono-num text-xs font-black">
+                        {t(`طاولة ${tb.tableNumber}`, `Table ${tb.tableNumber}`)}
+                      </p>
                       <p className="text-[10px] font-bold">{t('متاحة', 'Available')}</p>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-black ${
+                          selected
+                            ? 'bg-[#D4A43A] text-[#0D0C0B]'
+                            : 'bg-[#0D0C0B] text-[#D4A43A]'
+                        }`}
+                      >
+                        {selected ? t('محددة', 'Selected') : t('حجز', 'Book')}
+                      </span>
                     </button>
                   );
                 })}

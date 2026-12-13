@@ -108,8 +108,11 @@ export interface HeroSlide {
 
 export interface SocialLinks {
   facebook: string;
+  facebookEnabled?: boolean;
   instagram: string;
+  instagramEnabled?: boolean;
   tiktok: string;
+  tiktokEnabled?: boolean;
   youtube?: string;
   youtubeEnabled?: boolean;
   telegram?: string;
@@ -409,7 +412,6 @@ export interface RestaurantTable {
   id: string;
   branchId: string;
   tableNumber: number;
-  seats: 2 | 4 | 6;
   status: 'available' | 'reserved';
 }
 
@@ -427,11 +429,12 @@ export interface TableReservation {
   branchName: string;
   tableId: string;
   tableNumber: number;
-  seats: number;
+  seats?: number;
   tableCount?: number;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   partySize: number;
+  guestsCount?: number;
   lat?: number;
   lng?: number;
   requireDeposit: boolean;

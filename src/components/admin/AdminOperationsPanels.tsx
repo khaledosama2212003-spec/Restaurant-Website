@@ -37,6 +37,7 @@ import {
 } from '../../types';
 import { apiFetch } from '../../utils/apiAuth';
 import { downloadReservationsReportExcel } from '../../utils/excelExport';
+import { AdminSocialLinksCard } from './AdminSocialLinksCard';
 
 /* ==================== 1. TABLES & DEPOSIT MANAGER ==================== */
 export function AdminTablesPanel() {
@@ -70,6 +71,7 @@ export function AdminTablesPanel() {
   );
   const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState('');
+  const [tablesError, setTablesError] = useState('');
 
   const handleBranchSwitch = (id: string) => {
     setSelectedBranchId(id);
@@ -105,21 +107,34 @@ export function AdminTablesPanel() {
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <label className="mb-1 block text-xs font-bold">
-                {t('عدد الطاولات في الفرع (1 - 100)', 'Tables Count in Branch (1 - 100)')}
+                {t('عدد الطاولات في الفرع (1 - 1000)', 'Tables Count in Branch (1 - 1000)')}
               </label>
               <input
                 type="number"
                 min={1}
-                max={100}
+                max={1000}
                 value={countInput}
-                onChange={(e) => setCountInput(e.target.value)}
+                onChange={(e) => {
+                  setCountInput(e.target.value);
+                  setTablesError('');
+                }}
                 className="gb-input font-mono-num"
               />
             </div>
             <button
               type="button"
               onClick={() => {
-                setBranchTablesCount(selectedBranchId, Math.min(100, Math.max(1, Number(countInput) || 10)));
+                setTablesError('');
+                const num = Math.round(Number(countInput));
+                if (!Number.isFinite(num) || num < 1 || num > 1000) {
+                  setTablesError(t('عدد الطاولات يجب أن يكون بين 1 و 1000', 'Tables count must be between 1 and 1000'));
+                  return;
+                }
+                const res = setBranchTablesCount(selectedBranchId, num);
+                if (!res.ok) {
+                  setTablesError(res.error || t('تعذر تحديث عدد الطاولات.', 'Failed to update tables count.'));
+                  return;
+                }
                 setSavedMsg(t('تم تحديث عدد الطاولات.', 'Tables count updated.'));
                 window.setTimeout(() => setSavedMsg(''), 2500);
               }}
@@ -132,23 +147,37 @@ export function AdminTablesPanel() {
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <label className="mb-1 block text-xs font-bold">
-                {t('عدد الطاولات المتاح للعرض للعملاء (1 - 100)', 'Available Tables Shown to Customers (1 - 100)')}
+                {t('عدد الطاولات المتاح للعرض للعملاء (1 - 1000)', 'Available Tables Shown to Customers (1 - 1000)')}
               </label>
               <input
                 type="number"
                 min={1}
-                max={100}
+                max={1000}
                 value={availableTablesInput}
-                onChange={(e) => setAvailableTablesInput(e.target.value)}
+                onChange={(e) => {
+                  setAvailableTablesInput(e.target.value);
+                  setTablesError('');
+                }}
                 className="gb-input font-mono-num"
               />
             </div>
             <button
               type="button"
               onClick={async () => {
-                const val = Math.min(100, Math.max(1, Number(availableTablesInput) || 10));
+                setTablesError('');
+                const val = Math.round(Number(availableTablesInput));
+                if (!Number.isFinite(val) || val < 1 || val > 1000) {
+                  setTablesError(
+                    t('عدد الطاولات المعروض للعملاء يجب أن يكون بين 1 و 1000', 'Displayed tables must be between 1 and 1000')
+                  );
+                  return;
+                }
                 updateRestaurantSettings({ availableTablesToShow: val });
-                await saveConfigToServer({ availableTablesToShow: val });
+                const saveRes = await saveConfigToServer({ availableTablesToShow: val });
+                if (!saveRes.ok) {
+                  setTablesError(saveRes.error || t('تعذر الحفظ على الخادم.', 'Failed to save to server.'));
+                  return;
+                }
                 setSavedMsg(t('تم حفظ عدد الطاولات المعروض.', 'Displayed tables limit saved.'));
                 window.setTimeout(() => setSavedMsg(''), 2500);
               }}
@@ -217,55 +246,43 @@ export function AdminTablesPanel() {
             </button>
           </div>
 
+          {tablesError && <p className="text-xs font-bold text-[#9E1C22]">{tablesError}</p>}
           {savedMsg && <p className="text-xs font-bold text-[#1B6B3A]">{savedMsg}</p>}
         </div>
 
         {/* Tables Grid Editor */}
         <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-7">
           <h3 className="text-base font-black text-[#12100E]">
-            {t('خريطة الطاولات وعدد الكراسي', 'Branch Tables & Seating')} ({branchTables.length})
+            {t('خريطة الطاولات', 'Branch Tables')} ({branchTables.length})
           </h3>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div className="grid max-h-[480px] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
             {branchTables.map((tb) => {
               const isAvail = tb.status === 'available';
               return (
                 <div
                   key={tb.id}
-                  className={`space-y-2 rounded-xl border p-3 text-xs ${
+                  className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-xs ${
                     isAvail
                       ? 'border-[#1B6B3A]/30 bg-[#1B6B3A]/6'
                       : 'border-[#9E1C22]/30 bg-[#9E1C22]/8'
                   }`}
                 >
-                  <div className="flex items-center justify-between font-black">
-                    <span className="font-mono-num">
-                      {t(`طاولة ${tb.tableNumber}`, `Table #${tb.tableNumber}`)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTableDetails(tb.id, {
-                          status: isAvail ? 'reserved' : 'available',
-                        })
-                      }
-                      className={`rounded px-2 py-0.5 text-[10px] font-black text-white ${
-                        isAvail ? 'bg-[#1B6B3A]' : 'bg-[#9E1C22]'
-                      }`}
-                    >
-                      {isAvail ? t('متاحة', 'Free') : t('محجوزة', 'Busy')}
-                    </button>
-                  </div>
-                  <select
-                    value={tb.seats}
-                    onChange={(e) =>
-                      updateTableDetails(tb.id, { seats: Number(e.target.value) as 2 | 4 | 6 })
+                  <span className="font-mono-num font-black">
+                    {t(`طاولة ${tb.tableNumber}`, `Table #${tb.tableNumber}`)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateTableDetails(tb.id, {
+                        status: isAvail ? 'reserved' : 'available',
+                      })
                     }
-                    className="gb-input !min-h-[34px] !py-1 text-xs"
+                    className={`rounded-lg px-2.5 py-1 text-[10px] font-black text-white ${
+                      isAvail ? 'bg-[#1B6B3A]' : 'bg-[#9E1C22]'
+                    }`}
                   >
-                    <option value={2}>2 {t('أشخاص', 'seats')}</option>
-                    <option value={4}>4 {t('أشخاص', 'seats')}</option>
-                    <option value={6}>6 {t('أشخاص', 'seats')}</option>
-                  </select>
+                    {isAvail ? t('متاحة', 'Free') : t('محجوزة', 'Busy')}
+                  </button>
                 </div>
               );
             })}
@@ -920,6 +937,9 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
           </button>
         </div>
       </form>
+
+      {/* Social Media Links & Toggles (Admin > الإعدادات > التواصل الاجتماعي) */}
+      <AdminSocialLinksCard />
 
       {/* Delivery Zones Manager */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

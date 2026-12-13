@@ -13,6 +13,17 @@ CREATE TABLE IF NOT EXISTS settings (
   hotline TEXT NOT NULL DEFAULT '12554',
   whatsapp_number TEXT NOT NULL DEFAULT '+201000000000',
   address TEXT NOT NULL DEFAULT '',
+  tables_count INTEGER NOT NULL DEFAULT 15,
+  facebook_enabled INTEGER NOT NULL DEFAULT 0,
+  facebook_url TEXT NOT NULL DEFAULT '',
+  instagram_enabled INTEGER NOT NULL DEFAULT 0,
+  instagram_url TEXT NOT NULL DEFAULT '',
+  tiktok_enabled INTEGER NOT NULL DEFAULT 0,
+  tiktok_url TEXT NOT NULL DEFAULT '',
+  youtube_enabled INTEGER NOT NULL DEFAULT 0,
+  youtube_url TEXT NOT NULL DEFAULT '',
+  telegram_enabled INTEGER NOT NULL DEFAULT 0,
+  telegram_url TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 
@@ -105,6 +116,7 @@ CREATE TABLE IF NOT EXISTS reservations (
   date TEXT NOT NULL,
   time TEXT NOT NULL,
   party_size INTEGER NOT NULL,
+  guests_count INTEGER,
   lat REAL,
   lng REAL,
   require_deposit INTEGER NOT NULL DEFAULT 0,
@@ -153,6 +165,14 @@ CREATE TABLE IF NOT EXISTS admins (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tables (
+  id TEXT PRIMARY KEY,
+  branch_id TEXT NOT NULL,
+  table_number INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'available',
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status);
 CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders (customer_uid);
@@ -160,3 +180,4 @@ CREATE INDEX IF NOT EXISTS idx_reservations_customer ON reservations (customer_u
 CREATE INDEX IF NOT EXISTS idx_reviews_branch ON reviews (branch_id);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_admins_email ON admins (email);
+CREATE INDEX IF NOT EXISTS idx_tables_branch ON tables (branch_id, table_number);

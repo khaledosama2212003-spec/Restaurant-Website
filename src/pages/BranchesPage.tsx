@@ -7,6 +7,7 @@ import {
   Phone,
   ShoppingBag,
 } from 'lucide-react';
+import { SocialIconsRow } from '../components/SocialIconsRow';
 import { BRAND, getWhatsAppUrl } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useStore } from '../store/useStore';
@@ -147,6 +148,37 @@ export default function BranchesPage({ onNavigate }: BranchesPageProps) {
             </div>
           );
         })}
+      </div>
+
+      {/* Contact & Toggleable Social Icons */}
+      <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <h2 className="text-base font-black text-[#12100E]">
+          {t('تواصل معنا — التواصل الاجتماعي', 'Contact Us & Social Media')}
+        </h2>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {restaurantSettings.showHotline !== false && (
+            <a
+              href={`tel:${hotline}`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A]"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              <span className="font-mono-num">{hotline}</span>
+            </a>
+          )}
+          <a
+            href={getWhatsAppUrl(
+              t('مرحباً، أرغب في التواصل', 'Hello, I would like to connect'),
+              restaurantSettings.whatsappNumber
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3.5 py-2 text-xs font-extrabold text-[#12100E]"
+          >
+            <MessageCircle className="h-4 w-4 text-[#25D366]" />
+            <span>{t('واتساب', 'WhatsApp')}</span>
+          </a>
+          <SocialIconsRow social={restaurantSettings.socialLinks} />
+        </div>
       </div>
     </div>
   );

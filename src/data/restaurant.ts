@@ -207,9 +207,12 @@ export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
     },
   ],
   socialLinks: {
-    facebook: 'https://facebook.com',
-    instagram: 'https://instagram.com',
-    tiktok: 'https://tiktok.com',
+    facebook: '',
+    facebookEnabled: false,
+    instagram: '',
+    instagramEnabled: false,
+    tiktok: '',
+    tiktokEnabled: false,
     youtube: '',
     youtubeEnabled: false,
     telegram: '',
@@ -779,15 +782,13 @@ export const INITIAL_COUPONS: Coupon[] = [
 ];
 
 export function generateTablesForBranch(branchId: string, count: number): RestaurantTable[] {
-  const safeCount = Math.max(0, Math.min(100, Math.round(count)));
+  const safeCount = Math.max(0, Math.min(1000, Math.round(count)));
   const tables: RestaurantTable[] = [];
   for (let i = 1; i <= safeCount; i++) {
-    const seats: 2 | 4 | 6 = i % 5 === 0 ? 6 : i % 3 === 0 ? 2 : 4;
     tables.push({
       id: `tbl_${branchId}_${i}`,
       branchId,
       tableNumber: i,
-      seats,
       status: 'available',
     });
   }

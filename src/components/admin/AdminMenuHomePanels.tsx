@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,6 +21,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { useStore } from '../../store/useStore';
 import { CategoryId, HeroSlide, MenuCategory, MenuItem } from '../../types';
 import {
+  apiFetch,
   deleteImageFromR2,
   MAX_LOGO_BYTES,
   MAX_MENU_IMAGE_BYTES,
@@ -1150,12 +1151,28 @@ export function AdminHomepagePanel() {
   const [hotlineError, setHotlineError] = useState('');
 
   const [fbLink, setFbLink] = useState(restaurantSettings.socialLinks?.facebook || '');
+  const [fbEnabled, setFbEnabled] = useState(Boolean(restaurantSettings.socialLinks?.facebookEnabled));
   const [igLink, setIgLink] = useState(restaurantSettings.socialLinks?.instagram || '');
+  const [igEnabled, setIgEnabled] = useState(Boolean(restaurantSettings.socialLinks?.instagramEnabled));
   const [ttLink, setTtLink] = useState(restaurantSettings.socialLinks?.tiktok || '');
+  const [ttEnabled, setTtEnabled] = useState(Boolean(restaurantSettings.socialLinks?.tiktokEnabled));
   const [ytLink, setYtLink] = useState(restaurantSettings.socialLinks?.youtube || '');
   const [ytEnabled, setYtEnabled] = useState(Boolean(restaurantSettings.socialLinks?.youtubeEnabled));
   const [tgLink, setTgLink] = useState(restaurantSettings.socialLinks?.telegram || '');
   const [tgEnabled, setTgEnabled] = useState(Boolean(restaurantSettings.socialLinks?.telegramEnabled));
+
+  useEffect(() => {
+    setFbLink(restaurantSettings.socialLinks?.facebook || '');
+    setFbEnabled(Boolean(restaurantSettings.socialLinks?.facebookEnabled));
+    setIgLink(restaurantSettings.socialLinks?.instagram || '');
+    setIgEnabled(Boolean(restaurantSettings.socialLinks?.instagramEnabled));
+    setTtLink(restaurantSettings.socialLinks?.tiktok || '');
+    setTtEnabled(Boolean(restaurantSettings.socialLinks?.tiktokEnabled));
+    setYtLink(restaurantSettings.socialLinks?.youtube || '');
+    setYtEnabled(Boolean(restaurantSettings.socialLinks?.youtubeEnabled));
+    setTgLink(restaurantSettings.socialLinks?.telegram || '');
+    setTgEnabled(Boolean(restaurantSettings.socialLinks?.telegramEnabled));
+  }, [restaurantSettings.socialLinks]);
 
   const [slides, setSlides] = useState<HeroSlide[]>(restaurantSettings.heroSlides || []);
   const [newSlideUrl, setNewSlideUrl] = useState('');
@@ -1300,8 +1317,11 @@ export function AdminHomepagePanel() {
         showHotline: showHotlineVal,
         socialLinks: {
           facebook: fbLink.trim(),
+          facebookEnabled: fbEnabled,
           instagram: igLink.trim(),
+          instagramEnabled: igEnabled,
           tiktok: ttLink.trim(),
+          tiktokEnabled: ttEnabled,
           youtube: ytLink.trim(),
           youtubeEnabled: ytEnabled,
           telegram: tgLink.trim(),
@@ -1312,7 +1332,24 @@ export function AdminHomepagePanel() {
 
       const res = updateRestaurantSettings(updatedPartial);
 
-      await saveWelcomeMessageToServer(welcomeMessageAr);
+      await apiFetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          welcome_message: updatedPartial.welcomeMessageAr,
+          hotline: updatedPartial.hotline,
+          facebook_enabled: fbEnabled ? 1 : 0,
+          facebook_url: fbLink.trim(),
+          instagram_enabled: igEnabled ? 1 : 0,
+          instagram_url: igLink.trim(),
+          tiktok_enabled: ttEnabled ? 1 : 0,
+          tiktok_url: ttLink.trim(),
+          youtube_enabled: ytEnabled ? 1 : 0,
+          youtube_url: ytLink.trim(),
+          telegram_enabled: tgEnabled ? 1 : 0,
+          telegram_url: tgLink.trim(),
+        }),
+      });
       await saveConfigToServer(updatedPartial);
 
       let syncedBrandingOk = false;
@@ -1622,83 +1659,91 @@ export function AdminHomepagePanel() {
               {t('روابط التواصل الاجتماعي', 'Social Media Links')}
             </h3>
             <div className="grid grid-cols-1 gap-2.5">
-              <div>
-                <label className="mb-1 block text-[11px] font-bold">Facebook</label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={fbLink}
-                  onChange={(e) => setFbLink(e.target.value)}
-                  placeholder="https://facebook.com/..."
-                  className="gb-input text-left"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-bold">Instagram</label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={igLink}
-                  onChange={(e) => setIgLink(e.target.value)}
-                  placeholder="https://instagram.com/..."
-                  className="gb-input text-left"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-bold">TikTok</label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={ttLink}
-                  onChange={(e) => setTtLink(e.target.value)}
-                  placeholder="https://tiktok.com/..."
-                  className="gb-input text-left"
-                />
-              </div>
-              <div className="space-y-1.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold">YouTube</label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-extrabold">
-                    <input
-                      type="checkbox"
-                      checked={ytEnabled}
-                      onChange={(e) => setYtEnabled(e.target.checked)}
-                      className="accent-[#0D0C0B]"
-                    />
-                    <span>{t('تفعيل الأيقونة', 'Enable Icon')}</span>
-                  </label>
+              {[
+                {
+                  key: 'facebook',
+                  label: 'Facebook',
+                  enabled: fbEnabled,
+                  setEnabled: setFbEnabled,
+                  val: fbLink,
+                  setVal: setFbLink,
+                  placeholder: 'https://facebook.com/...',
+                  badgeClass: 'bg-[#1877F2] text-white',
+                },
+                {
+                  key: 'instagram',
+                  label: 'Instagram',
+                  enabled: igEnabled,
+                  setEnabled: setIgEnabled,
+                  val: igLink,
+                  setVal: setIgLink,
+                  placeholder: 'https://instagram.com/...',
+                  badgeClass: 'bg-gradient-to-tr from-[#F58529] via-[#DD2A7B] to-[#8134AF] text-white',
+                },
+                {
+                  key: 'tiktok',
+                  label: 'TikTok',
+                  enabled: ttEnabled,
+                  setEnabled: setTtEnabled,
+                  val: ttLink,
+                  setVal: setTtLink,
+                  placeholder: 'https://tiktok.com/@...',
+                  badgeClass: 'bg-black text-white',
+                },
+                {
+                  key: 'youtube',
+                  label: 'YouTube',
+                  enabled: ytEnabled,
+                  setEnabled: setYtEnabled,
+                  val: ytLink,
+                  setVal: setYtLink,
+                  placeholder: 'https://youtube.com/...',
+                  badgeClass: 'bg-[#FF0000] text-white',
+                },
+                {
+                  key: 'telegram',
+                  label: 'Telegram',
+                  enabled: tgEnabled,
+                  setEnabled: setTgEnabled,
+                  val: tgLink,
+                  setVal: setTgLink,
+                  placeholder: 'https://t.me/...',
+                  badgeClass: 'bg-[#26A5E4] text-white',
+                },
+              ].map((item) => (
+                <div key={item.key} className="space-y-1.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className={`inline-block h-3 w-3 rounded-full ${item.badgeClass}`} />
+                      <label className="text-[11px] font-bold">{item.label}</label>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-extrabold">
+                      <input
+                        type="checkbox"
+                        checked={item.enabled}
+                        onChange={(e) => item.setEnabled(e.target.checked)}
+                        className="accent-[#0D0C0B]"
+                      />
+                      <span className={item.enabled ? 'text-[#1B6B3A]' : 'text-[#12100E]/55'}>
+                        {item.enabled ? t('مفعّل', 'ON') : t('معطّل', 'OFF')}
+                      </span>
+                    </label>
+                  </div>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={item.val}
+                    onChange={(e) => item.setVal(e.target.value)}
+                    placeholder={item.placeholder}
+                    className="gb-input text-left"
+                  />
+                  {item.enabled && !item.val.trim() && (
+                    <p className="text-[11px] font-extrabold text-[#9E1C22]">
+                      {t('حط اللينك الأول', 'Add link first')}
+                    </p>
+                  )}
                 </div>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={ytLink}
-                  onChange={(e) => setYtLink(e.target.value)}
-                  placeholder="https://youtube.com/..."
-                  className="gb-input text-left"
-                />
-              </div>
-              <div className="space-y-1.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold">Telegram</label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-extrabold">
-                    <input
-                      type="checkbox"
-                      checked={tgEnabled}
-                      onChange={(e) => setTgEnabled(e.target.checked)}
-                      className="accent-[#0D0C0B]"
-                    />
-                    <span>{t('تفعيل الأيقونة', 'Enable Icon')}</span>
-                  </label>
-                </div>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={tgLink}
-                  onChange={(e) => setTgLink(e.target.value)}
-                  placeholder="https://t.me/..."
-                  className="gb-input text-left"
-                />
-              </div>
+              ))}
             </div>
           </div>
         </div>

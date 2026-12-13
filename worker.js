@@ -89,8 +89,11 @@ const DEFAULT_APP_CONFIG = {
   showBestSellersFirst: true,
   socialLinks: {
     facebook: '',
+    facebookEnabled: false,
     instagram: '',
+    instagramEnabled: false,
     tiktok: '',
+    tiktokEnabled: false,
     youtube: '',
     youtubeEnabled: false,
     telegram: '',
@@ -457,6 +460,32 @@ async function ensureExtendedSchema(db) {
       )
       .run();
 
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS tables (
+          id TEXT PRIMARY KEY,
+          branch_id TEXT NOT NULL,
+          table_number INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'available',
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run();
+
+    await safeAlter(db, 'ALTER TABLE settings ADD COLUMN tables_count INTEGER NOT NULL DEFAULT 15');
+    await safeAlter(db, 'ALTER TABLE settings ADD COLUMN facebook_enabled INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN facebook_url TEXT NOT NULL DEFAULT ''");
+    await safeAlter(db, 'ALTER TABLE settings ADD COLUMN instagram_enabled INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN instagram_url TEXT NOT NULL DEFAULT ''");
+    await safeAlter(db, 'ALTER TABLE settings ADD COLUMN tiktok_enabled INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN tiktok_url TEXT NOT NULL DEFAULT ''");
+    await safeAlter(db, 'ALTER TABLE settings ADD COLUMN youtube_enabled INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN youtube_url TEXT NOT NULL DEFAULT ''");
+    await safeAlter(db, 'ALTER TABLE settings ADD COLUMN telegram_enabled INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN telegram_url TEXT NOT NULL DEFAULT ''");
+
+    await safeAlter(db, 'ALTER TABLE reservations ADD COLUMN guests_count INTEGER');
+
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN display_name TEXT');
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN display_name_set INTEGER NOT NULL DEFAULT 0');
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN whatsapp_number TEXT');
@@ -616,6 +645,17 @@ const DEFAULT_SETTINGS_FALLBACK = {
   hotline: '12554',
   whatsapp_number: '+201000000000',
   address: '',
+  tables_count: 15,
+  facebook_enabled: 0,
+  facebook_url: '',
+  instagram_enabled: 0,
+  instagram_url: '',
+  tiktok_enabled: 0,
+  tiktok_url: '',
+  youtube_enabled: 0,
+  youtube_url: '',
+  telegram_enabled: 0,
+  telegram_url: '',
   updated_at: '',
 };
 
@@ -623,15 +663,19 @@ async function readSettingsRow(db) {
   if (!db) {
     return { ...DEFAULT_SETTINGS_FALLBACK, updated_at: new Date().toISOString() };
   }
+  await ensureExtendedSchema(db);
   try {
     const row = await db
       .prepare(
         `SELECT restaurant_name, restaurant_name_en, logo_url, logo_key, icon_192_key, icon_512_key,
-                welcome_message, branding_version, hotline, whatsapp_number, address, updated_at
+                welcome_message, branding_version, hotline, whatsapp_number, address, tables_count,
+                facebook_enabled, facebook_url, instagram_enabled, instagram_url,
+                tiktok_enabled, tiktok_url, youtube_enabled, youtube_url,
+                telegram_enabled, telegram_url, updated_at
          FROM settings WHERE id = 1`
       )
       .first();
-    return row || { ...DEFAULT_SETTINGS_FALLBACK, updated_at: new Date().toISOString() };
+    return row ? { ...DEFAULT_SETTINGS_FALLBACK, ...row } : { ...DEFAULT_SETTINGS_FALLBACK, updated_at: new Date().toISOString() };
   } catch {
     return { ...DEFAULT_SETTINGS_FALLBACK, updated_at: new Date().toISOString() };
   }
@@ -825,6 +869,17 @@ export default {
             hotline: s.hotline || '12554',
             whatsapp_number: s.whatsapp_number || '+201000000000',
             address: s.address || '',
+            tables_count: Number(s.tables_count || 15),
+            facebook_enabled: Number(s.facebook_enabled || 0) === 1 ? 1 : 0,
+            facebook_url: s.facebook_url || '',
+            instagram_enabled: Number(s.instagram_enabled || 0) === 1 ? 1 : 0,
+            instagram_url: s.instagram_url || '',
+            tiktok_enabled: Number(s.tiktok_enabled || 0) === 1 ? 1 : 0,
+            tiktok_url: s.tiktok_url || '',
+            youtube_enabled: Number(s.youtube_enabled || 0) === 1 ? 1 : 0,
+            youtube_url: s.youtube_url || '',
+            telegram_enabled: Number(s.telegram_enabled || 0) === 1 ? 1 : 0,
+            telegram_url: s.telegram_url || '',
             updated_at: s.updated_at || null,
           },
           200,
@@ -833,11 +888,24 @@ export default {
       }
 
       if (pathname === '/api/config/public' && request.method === 'GET') {
-        const config = await readAppConfig(env.DB);
+        const [config, s] = await Promise.all([readAppConfig(env.DB), readSettingsRow(env.DB)]);
+        const syncedSocial = {
+          ...config.socialLinks,
+          facebookEnabled: Number(s.facebook_enabled || 0) === 1,
+          facebook: s.facebook_url ?? config.socialLinks.facebook ?? '',
+          instagramEnabled: Number(s.instagram_enabled || 0) === 1,
+          instagram: s.instagram_url ?? config.socialLinks.instagram ?? '',
+          tiktokEnabled: Number(s.tiktok_enabled || 0) === 1,
+          tiktok: s.tiktok_url ?? config.socialLinks.tiktok ?? '',
+          youtubeEnabled: Number(s.youtube_enabled || 0) === 1,
+          youtube: s.youtube_url ?? config.socialLinks.youtube ?? '',
+          telegramEnabled: Number(s.telegram_enabled || 0) === 1,
+          telegram: s.telegram_url ?? config.socialLinks.telegram ?? '',
+        };
         return jsonResponse(
           {
             ok: true,
-            config,
+            config: { ...config, socialLinks: syncedSocial },
           },
           200,
           { 'Cache-Control': 'no-cache, must-revalidate' }
@@ -856,6 +924,16 @@ export default {
           body = await request.json();
         } catch {
           return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        if (body?.availableTablesToShow !== undefined) {
+          const av = Number(body.availableTablesToShow);
+          if (!Number.isFinite(av) || av < 1 || av > 1000) {
+            return jsonResponse(
+              { ok: false, error: 'عدد الطاولات المعروض للعملاء يجب أن يكون بين 1 و 1000' },
+              400
+            );
+          }
         }
 
         const current = await readAppConfig(env.DB);
@@ -892,6 +970,40 @@ export default {
         };
 
         await saveAppConfig(env.DB, merged);
+
+        if (body?.socialLinks && typeof body.socialLinks === 'object') {
+          const sl = merged.socialLinks;
+          await env.DB.prepare(`
+            UPDATE settings SET
+              facebook_enabled = ?,
+              facebook_url = ?,
+              instagram_enabled = ?,
+              instagram_url = ?,
+              tiktok_enabled = ?,
+              tiktok_url = ?,
+              youtube_enabled = ?,
+              youtube_url = ?,
+              telegram_enabled = ?,
+              telegram_url = ?,
+              updated_at = ?
+            WHERE id = 1
+          `)
+            .bind(
+              sl.facebookEnabled ? 1 : 0,
+              String(sl.facebook || '').trim(),
+              sl.instagramEnabled ? 1 : 0,
+              String(sl.instagram || '').trim(),
+              sl.tiktokEnabled ? 1 : 0,
+              String(sl.tiktok || '').trim(),
+              sl.youtubeEnabled ? 1 : 0,
+              String(sl.youtube || '').trim(),
+              sl.telegramEnabled ? 1 : 0,
+              String(sl.telegram || '').trim(),
+              new Date().toISOString()
+            )
+            .run();
+        }
+
         return jsonResponse({ ok: true, config: merged });
       }
 
@@ -1669,6 +1781,38 @@ export default {
             ? String(body.whatsapp_number).trim()
             : existing.whatsapp_number;
         const address = body.address !== undefined ? String(body.address).trim() : existing.address || '';
+
+        const facebookEnabled =
+          body.facebook_enabled !== undefined
+            ? (body.facebook_enabled ? 1 : 0)
+            : Number(existing.facebook_enabled || 0);
+        const facebookUrl =
+          body.facebook_url !== undefined ? String(body.facebook_url).trim() : existing.facebook_url || '';
+        const instagramEnabled =
+          body.instagram_enabled !== undefined
+            ? (body.instagram_enabled ? 1 : 0)
+            : Number(existing.instagram_enabled || 0);
+        const instagramUrl =
+          body.instagram_url !== undefined ? String(body.instagram_url).trim() : existing.instagram_url || '';
+        const tiktokEnabled =
+          body.tiktok_enabled !== undefined
+            ? (body.tiktok_enabled ? 1 : 0)
+            : Number(existing.tiktok_enabled || 0);
+        const tiktokUrl =
+          body.tiktok_url !== undefined ? String(body.tiktok_url).trim() : existing.tiktok_url || '';
+        const youtubeEnabled =
+          body.youtube_enabled !== undefined
+            ? (body.youtube_enabled ? 1 : 0)
+            : Number(existing.youtube_enabled || 0);
+        const youtubeUrl =
+          body.youtube_url !== undefined ? String(body.youtube_url).trim() : existing.youtube_url || '';
+        const telegramEnabled =
+          body.telegram_enabled !== undefined
+            ? (body.telegram_enabled ? 1 : 0)
+            : Number(existing.telegram_enabled || 0);
+        const telegramUrl =
+          body.telegram_url !== undefined ? String(body.telegram_url).trim() : existing.telegram_url || '';
+
         const now = new Date().toISOString();
 
         await env.DB.prepare(`
@@ -1679,12 +1823,57 @@ export default {
             hotline = ?,
             whatsapp_number = ?,
             address = ?,
+            facebook_enabled = ?,
+            facebook_url = ?,
+            instagram_enabled = ?,
+            instagram_url = ?,
+            tiktok_enabled = ?,
+            tiktok_url = ?,
+            youtube_enabled = ?,
+            youtube_url = ?,
+            telegram_enabled = ?,
+            telegram_url = ?,
             branding_version = COALESCE(branding_version, 1) + 1,
             updated_at = ?
           WHERE id = 1
         `)
-          .bind(welcomeMessage, restaurantName, restaurantNameEn, hotline, whatsapp, address, now)
+          .bind(
+            welcomeMessage,
+            restaurantName,
+            restaurantNameEn,
+            hotline,
+            whatsapp,
+            address,
+            facebookEnabled,
+            facebookUrl,
+            instagramEnabled,
+            instagramUrl,
+            tiktokEnabled,
+            tiktokUrl,
+            youtubeEnabled,
+            youtubeUrl,
+            telegramEnabled,
+            telegramUrl,
+            now
+          )
           .run();
+
+        const currentCfg = await readAppConfig(env.DB);
+        await saveAppConfig(env.DB, {
+          ...currentCfg,
+          socialLinks: {
+            facebookEnabled: facebookEnabled === 1,
+            facebook: facebookUrl,
+            instagramEnabled: instagramEnabled === 1,
+            instagram: instagramUrl,
+            tiktokEnabled: tiktokEnabled === 1,
+            tiktok: tiktokUrl,
+            youtubeEnabled: youtubeEnabled === 1,
+            youtube: youtubeUrl,
+            telegramEnabled: telegramEnabled === 1,
+            telegram: telegramUrl,
+          },
+        });
 
         const updatedRow = await env.DB.prepare(
           'SELECT branding_version FROM settings WHERE id = 1'
@@ -1694,6 +1883,16 @@ export default {
           ok: true,
           welcome_message: welcomeMessage,
           branding_version: Number(updatedRow?.branding_version || Number(existing.branding_version || 1) + 1),
+          facebook_enabled: facebookEnabled,
+          facebook_url: facebookUrl,
+          instagram_enabled: instagramEnabled,
+          instagram_url: instagramUrl,
+          tiktok_enabled: tiktokEnabled,
+          tiktok_url: tiktokUrl,
+          youtube_enabled: youtubeEnabled,
+          youtube_url: youtubeUrl,
+          telegram_enabled: telegramEnabled,
+          telegram_url: telegramUrl,
           updatedAt: now,
         });
       }
@@ -2316,6 +2515,76 @@ export default {
         return jsonResponse({ ok: true, id: orderId, status: nextStatus, updatedAt: now });
       }
 
+      // 12b. Dynamic Tables Count (1..1000) & Tables Read/Write
+      if (pathname === '/api/tables' && request.method === 'GET') {
+        if (!env.DB) return jsonResponse({ ok: true, tables: [] });
+        const branchFilter = url.searchParams.get('branchId');
+        const rows = branchFilter
+          ? await env.DB.prepare(
+              'SELECT id, branch_id, table_number, status, updated_at FROM tables WHERE branch_id = ? ORDER BY table_number ASC'
+            )
+              .bind(branchFilter)
+              .all()
+          : await env.DB.prepare(
+              'SELECT id, branch_id, table_number, status, updated_at FROM tables ORDER BY branch_id ASC, table_number ASC'
+            ).all();
+        return jsonResponse({ ok: true, tables: rows.results || [] });
+      }
+
+      if (pathname === '/api/admin/tables-count' && (request.method === 'POST' || request.method === 'PUT')) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        const canManageTables =
+          (await checkRolePermission(env.DB, authUser, 'reservations')) ||
+          (await checkRolePermission(env.DB, authUser, 'settings'));
+        if (!canManageTables) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        const branchId = String(body.branchId || body.branch_id || 'downtown').trim() || 'downtown';
+        const rawCount = body.tables_count ?? body.count;
+        const parsedCount = Math.round(Number(rawCount));
+        if (!Number.isFinite(parsedCount) || parsedCount < 1 || parsedCount > 1000) {
+          return jsonResponse(
+            { ok: false, error: 'عدد الطاولات يجب أن يكون بين 1 و 1000' },
+            400
+          );
+        }
+
+        const now = new Date().toISOString();
+        await env.DB.prepare('UPDATE settings SET tables_count = ?, updated_at = ? WHERE id = 1')
+          .bind(parsedCount, now)
+          .run();
+
+        await env.DB.prepare('DELETE FROM tables WHERE branch_id = ? AND table_number > ?')
+          .bind(branchId, parsedCount)
+          .run();
+
+        const chunkSize = 200;
+        for (let start = 1; start <= parsedCount; start += chunkSize) {
+          const end = Math.min(parsedCount, start + chunkSize - 1);
+          const placeholders = [];
+          const bindings = [];
+          for (let i = start; i <= end; i += 1) {
+            placeholders.push('(?, ?, ?, ?, ?)');
+            bindings.push(`tbl_${branchId}_${i}`, branchId, i, 'available', now);
+          }
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO tables (id, branch_id, table_number, status, updated_at) VALUES ${placeholders.join(', ')}`
+          )
+            .bind(...bindings)
+            .run();
+        }
+
+        return jsonResponse({ ok: true, branchId, tables_count: parsedCount });
+      }
+
       // 13. Reservations CRUD with Customer Isolation (403)
       if (pathname === '/api/reservations' && request.method === 'GET') {
         const authUser = await authenticateRequest(request, env);
@@ -2360,8 +2629,11 @@ export default {
         const branchName = String(body.branchName || branchId).trim();
         const date = String(body.date || '').trim();
         const time = String(body.time || '').trim();
-        const partySize = Math.max(1, Math.min(1000, Math.round(Number(body.partySize) || 1)));
-        const tableCount = Math.max(1, Math.min(100, Math.round(Number(body.tableCount) || 1)));
+        const guestsCount = Math.max(
+          1,
+          Math.min(1000, Math.round(Number(body.guestsCount ?? body.guests_count ?? body.partySize) || 1))
+        );
+        const tableCount = Math.max(1, Math.min(1000, Math.round(Number(body.tableCount) || 1)));
 
         if (!customerName || !customerPhone || !branchId || !date || !time) {
           return jsonResponse({ ok: false, error: 'Missing required reservation fields' }, 400);
@@ -2377,11 +2649,11 @@ export default {
           INSERT INTO reservations (
             id, code, customer_uid, customer_name, customer_phone, extra_phone, whatsapp_number,
             branch_id, branch_name, table_id, table_number, seats, table_count, date, time,
-            party_size, lat, lng, require_deposit, deposit_amount, deposit_payment_method,
+            party_size, guests_count, lat, lng, require_deposit, deposit_amount, deposit_payment_method,
             deposit_sender_phone, deposit_sender_name, deposit_proof_url, deposit_ref,
             status, notes, created_at, updated_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
           .bind(
             id,
@@ -2395,11 +2667,12 @@ export default {
             branchName,
             body.tableId ? String(body.tableId) : null,
             Number(body.tableNumber || 1),
-            partySize,
+            guestsCount,
             tableCount,
             date,
             time,
-            partySize,
+            guestsCount,
+            guestsCount,
             typeof body.lat === 'number' ? body.lat : null,
             typeof body.lng === 'number' ? body.lng : null,
             requireDeposit,
@@ -2416,7 +2689,7 @@ export default {
           )
           .run();
 
-        return jsonResponse({ ok: true, id, code, status, createdAt: now }, 201);
+        return jsonResponse({ ok: true, id, code, guests_count: guestsCount, status, createdAt: now }, 201);
       }
 
       if (
