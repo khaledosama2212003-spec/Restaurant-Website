@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Check, CheckCircle2, Copy, MessageCircle, Users } from 'lucide-react';
+import {
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  MessageCircle,
+  Upload,
+  Users,
+} from 'lucide-react';
+import DeliveryMap from '../components/DeliveryMap';
 import { BRAND, formatEgp, getWhatsAppUrl } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useStore } from '../store/useStore';
 import { TableReservation } from '../types';
+import { uploadProofImageToR2 } from '../utils/apiAuth';
 
 export default function TableBookingPage() {
   const {
@@ -21,11 +32,23 @@ export default function TableBookingPage() {
   const [branchId, setBranchId] = useState(branches[0]?.id || 'downtown');
   const [date, setDate] = useState(today);
   const [time, setTime] = useState('19:00');
-  const [partySize, setPartySize] = useState(4);
+  const [partySize, setPartySize] = useState<string>('4');
+  const [tableCount, setTableCount] = useState<string>('1');
   const [selectedTableId, setSelectedTableId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [depositMethod, setDepositMethod] = useState<'vodafone_cash' | 'instapay'>('vodafone_cash');
+  const [extraPhone, setExtraPhone] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [lat, setLat] = useState<number | undefined>(undefined);
+  const [lng, setLng] = useState<number | undefined>(undefined);
+
+  const [depositMethod, setDepositMethod] = useState<'vodafone_cash' | 'instapay' | 'visa'>(
+    'vodafone_cash'
+  );
+  const [depositSenderPhone, setDepositSenderPhone] = useState('');
+  const [depositSenderName, setDepositSenderName] = useState('');
+  const [depositProofUrl, setDepositProofUrl] = useState('');
+  const [depositProofUploading, setDepositProofUploading] = useState(false);
   const [depositRef, setDepositRef] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
@@ -35,16 +58,28 @@ export default function TableBookingPage() {
   useEffect(() => {
     const srcName = savedCustomerProfile?.name || currentUser?.name || '';
     const srcPhone = savedCustomerProfile?.phone || currentUser?.phone || '';
+    const srcExtra = savedCustomerProfile?.additionalPhone || currentUser?.additionalPhone || '';
+    const srcWa = savedCustomerProfile?.whatsappNumber || currentUser?.whatsappNumber || '';
     if (srcName) setCustomerName((p) => p || srcName);
     if (srcPhone) setCustomerPhone((p) => p || srcPhone);
+    if (srcExtra) setExtraPhone((p) => p || srcExtra);
+    if (srcWa) setWhatsappNumber((p) => p || srcWa);
   }, [currentUser, savedCustomerProfile]);
+
+  const selectedBranch = useMemo(
+    () => branches.find((b) => b.id === branchId) || branches[0],
+    [branches, branchId]
+  );
+
+  const maxTablesLimit = Math.max(1, Math.min(100, restaurantSettings.availableTablesToShow || 10));
 
   const branchTables = useMemo(
     () =>
       tables
         .filter((tb) => tb.branchId === branchId)
-        .sort((a, b) => a.tableNumber - b.tableNumber),
-    [tables, branchId]
+        .sort((a, b) => a.tableNumber - b.tableNumber)
+        .slice(0, maxTablesLimit),
+    [tables, branchId, maxTablesLimit]
   );
 
   const bookedTableIds = useMemo(() => {
@@ -74,11 +109,9 @@ export default function TableBookingPage() {
 
   useEffect(() => {
     if (!availableBranchTables.some((tb) => tb.id === selectedTableId)) {
-      const bestMatch =
-        availableBranchTables.find((tb) => tb.seats >= partySize) || availableBranchTables[0];
-      setSelectedTableId(bestMatch?.id || '');
+      setSelectedTableId(availableBranchTables[0]?.id || branchTables[0]?.id || '');
     }
-  }, [availableBranchTables, selectedTableId, partySize]);
+  }, [availableBranchTables, branchTables, selectedTableId]);
 
   const handleCopy = async (val: string, key: string) => {
     try {
@@ -90,38 +123,69 @@ export default function TableBookingPage() {
     }
   };
 
+  const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setDepositProofUploading(true);
+    const res = await uploadProofImageToR2(file);
+    setDepositProofUploading(false);
+    if (!res.ok) {
+      setError(res.error || t('تعذر رفع صورة التحويل.', 'Failed to upload deposit proof.'));
+      return;
+    }
+    if (!res.url) {
+      setError(t('تعذر رفع صورة التحويل.', 'Failed to upload deposit proof.'));
+      return;
+    }
+    setDepositProofUrl(res.url);
+  };
+
   const buildBookingWhatsAppText = (res: TableReservation) => {
     const bName =
       lang === 'en'
         ? branches.find((b) => b.id === res.branchId)?.nameEn || res.branchName
         : res.branchName;
     if (lang === 'en') {
-      return `New Table Reservation: ${res.customerName}, Branch: ${bName}, Table #${res.tableNumber}, Date: ${res.date}, Time: ${res.time}, Guests: ${res.partySize}`;
+      return `New Table Reservation (${res.code}): ${res.customerName}, Phone: ${res.customerPhone}, Branch: ${bName}, Table #${res.tableNumber}, Tables: ${res.tableCount || 1}, Guests: ${res.partySize}, Date: ${res.date}, Time: ${res.time}`;
     }
-    return `حجز طاولة جديد: ${res.customerName}، ${bName}، طاولة رقم ${res.tableNumber}، التاريخ ${res.date}، الوقت ${res.time}، عدد الأفراد ${res.partySize}`;
+    return `حجز طاولة جديد (${res.code}): ${res.customerName}، الهاتف: ${res.customerPhone}، ${bName}، طاولة رقم ${res.tableNumber}، عدد الطاولات: ${res.tableCount || 1}، عدد الأفراد: ${res.partySize}، التاريخ: ${res.date}، الوقت: ${res.time}`;
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!selectedTableId || bookedTableIds.has(selectedTableId)) {
+
+    const parsedParty = Math.max(1, Math.min(1000, Math.round(Number(partySize) || 1)));
+    const parsedTables = Math.max(1, Math.min(100, Math.round(Number(tableCount) || 1)));
+
+    if (!selectedTableId && branchTables.length > 0 && availableBranchTables.length === 0) {
       setError(
         t(
-          'يرجى اختيار طاولة متاحة (الطاولات المحجوزة غير متاحة للاختيار).',
-          'Please select an available table.'
+          'لا توجد طاولات متاحة في هذا الموعد، اختر موعداً أو فرعاً آخر.',
+          'No tables available for this slot. Please try another time or branch.'
         )
       );
       return;
     }
+
     const res = createTableReservation({
       customerName,
       customerPhone,
+      extraPhone: extraPhone.trim() || undefined,
+      whatsappNumber: whatsappNumber.trim() || undefined,
       branchId,
-      tableId: selectedTableId,
+      tableId: selectedTableId || `tbl_${branchId}_1`,
+      tableCount: parsedTables,
       date,
       time,
-      partySize,
+      partySize: parsedParty,
+      lat,
+      lng,
       depositPaymentMethod: restaurantSettings.requireTableDeposit ? depositMethod : undefined,
+      depositSenderPhone: restaurantSettings.requireTableDeposit ? depositSenderPhone : undefined,
+      depositSenderName: restaurantSettings.requireTableDeposit ? depositSenderName : undefined,
+      depositProofUrl: restaurantSettings.requireTableDeposit ? depositProofUrl : undefined,
       depositRef: restaurantSettings.requireTableDeposit ? depositRef : undefined,
       notes,
     });
@@ -174,9 +238,11 @@ export default function TableBookingPage() {
             </div>
             <div className="flex justify-between">
               <span className="text-[#12100E]/60">{t('عدد الأفراد:', 'Party Size:')}</span>
-              <strong className="font-mono-num">
-                {confirmedReservation.partySize} ({confirmedReservation.seats} {t('مقاعد', 'seats')})
-              </strong>
+              <strong className="font-mono-num">{confirmedReservation.partySize}</strong>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#12100E]/60">{t('عدد الطاولات:', 'Tables:')}</span>
+              <strong className="font-mono-num">{confirmedReservation.tableCount || 1}</strong>
             </div>
           </div>
 
@@ -211,15 +277,15 @@ export default function TableBookingPage() {
       <div>
         <p className="flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
           <CalendarClock className="h-4 w-4" />
-          <span>{t('طاولات مجهزة للعائلات والأفراد', 'Dine-in Seating Reservations')}</span>
+          <span>{t('حجوزات الصالة والعائلات والمجموعات', 'Dine-in & Group Reservations')}</span>
         </p>
         <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">
           {t('حجز طاولة — Book a Table', 'Book a Table')}
         </h1>
         <p className="mt-1 text-sm text-[#12100E]/65">
           {t(
-            'اختر الفرع والتاريخ وعدد الأفراد، وتظهر لك الطاولات المتاحة فقط للحجز الفوري.',
-            'Select branch, date, time, and party size — only currently available tables are displayed.'
+            'اكتب عدد الأفراد وعدد الطاولات المطلوبة بحرية كاملة، واختر الفرع والتاريخ.',
+            'Type any party size and table count freely, then choose branch, date, and time.'
           )}
         </p>
       </div>
@@ -246,16 +312,18 @@ export default function TableBookingPage() {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                {t('عدد الأفراد', 'Party Size')} *
+                {t('عدد الأفراد', 'Number of Guests')} *
               </label>
               <div className="relative">
                 <Users className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#9C6F14]" />
                 <input
                   type="number"
                   min={1}
-                  max={12}
+                  max={1000}
+                  required
                   value={partySize}
-                  onChange={(e) => setPartySize(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+                  onChange={(e) => setPartySize(e.target.value)}
+                  placeholder="4"
                   className="gb-input font-mono-num"
                 />
               </div>
@@ -263,7 +331,23 @@ export default function TableBookingPage() {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                {t('التاريخ', 'Date')} *
+                {t('عدد الطاولات', 'Number of Tables')} *
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                required
+                value={tableCount}
+                onChange={(e) => setTableCount(e.target.value)}
+                placeholder="1"
+                className="gb-input font-mono-num"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                {t('تاريخ الحجز', 'Reservation Date')} *
               </label>
               <input
                 type="date"
@@ -277,7 +361,7 @@ export default function TableBookingPage() {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                {t('الوقت', 'Time')} *
+                {t('وقت الحجز', 'Reservation Time')} *
               </label>
               <input
                 type="time"
@@ -304,7 +388,7 @@ export default function TableBookingPage() {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                {t('رقم الموبايل', 'Mobile Number')} *
+                {t('رقم الهاتف', 'Phone Number')} *
               </label>
               <input
                 type="tel"
@@ -316,50 +400,71 @@ export default function TableBookingPage() {
                 className="gb-input text-left font-mono-num"
               />
             </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                {t('رقم إضافي آخر (اختياري)', 'Additional Phone (Optional)')}
+              </label>
+              <input
+                type="tel"
+                dir="ltr"
+                value={extraPhone}
+                onChange={(e) => setExtraPhone(e.target.value)}
+                placeholder="01XXXXXXXXX"
+                className="gb-input text-left font-mono-num"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                {t('رقم الواتساب (اختياري)', 'WhatsApp Number (Optional)')}
+              </label>
+              <input
+                type="tel"
+                dir="ltr"
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                placeholder="01XXXXXXXXX"
+                className="gb-input text-left font-mono-num"
+              />
+            </div>
           </div>
 
           <div>
             <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-              {t('ملاحظات (اختياري)', 'Special Requests (Optional)')}
+              {t('الملاحظات (اختياري)', 'Notes (Optional)')}
             </label>
-            <input
-              type="text"
+            <textarea
+              rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder={t('مثال: كرسي أطفال أو طاولة بعيدة عن التكييف', 'e.g., Baby chair or quiet corner')}
-              className="gb-input"
+              placeholder={t(
+                'مثال: كرسي أطفال، مناسبة عائلية، طاولة هادئة...',
+                'e.g., Baby chair, family celebration, quiet corner...'
+              )}
+              className="gb-input resize-none"
             />
           </div>
 
-          {/* Available & Booked Tables Grid (booked tables disabled; only available count shown) */}
+          {/* Available & Booked Tables Grid (NO "seats" text) */}
           <div className="space-y-2.5 border-t border-[#12100E]/10 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black text-[#12100E]">
-                {t('اختر طاولة من المتاح حالياً:', 'Select an Available Table:')}
+                {t('اختر الطاولة المفضلة:', 'Select Preferred Table:')}
               </h2>
               <span className="font-mono-num text-xs font-bold text-[#9C6F14]">
                 {t(
-                  `عدد الطاولات المتاحة: ${availableBranchTables.length}`,
-                  `Available Tables: ${availableBranchTables.length}`
+                  `الطاولات المتاحة: ${availableBranchTables.length}`,
+                  `Available: ${availableBranchTables.length}`
                 )}
               </span>
             </div>
-
-            {availableBranchTables.length === 0 && (
-              <p className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-4 text-center text-xs font-bold text-[#9E1C22]">
-                {t(
-                  'لا توجد طاولات متاحة في هذا الفرع حالياً. جرّب فرعاً آخر أو اتصل بالخط الساخن.',
-                  'No tables available at this branch currently. Try another branch.'
-                )}
-              </p>
-            )}
 
             {branchTables.length > 0 && (
               <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
                 {branchTables.map((tb) => {
                   const isBooked = bookedTableIds.has(tb.id);
                   const selected = !isBooked && tb.id === selectedTableId;
-                  const fitsParty = tb.seats >= partySize;
 
                   if (isBooked) {
                     return (
@@ -388,20 +493,38 @@ export default function TableBookingPage() {
                       className={`rounded-xl border p-2.5 text-center transition ${
                         selected
                           ? 'border-[#D4A43A] bg-[#0D0C0B] text-[#D4A43A]'
-                          : fitsParty
-                          ? 'border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E] hover:border-[#D4A43A]'
-                          : 'border-[#12100E]/10 bg-[#FAF6EE]/60 text-[#12100E]/60 hover:border-[#D4A43A]'
+                          : 'border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E] hover:border-[#D4A43A]'
                       }`}
                     >
                       <p className="font-mono-num text-sm font-black">#{tb.tableNumber}</p>
-                      <p className="text-[10px] font-bold">
-                        {tb.seats} {t('أفراد', 'seats')}
-                      </p>
+                      <p className="text-[10px] font-bold">{t('متاحة', 'Available')}</p>
                     </button>
                   );
                 })}
               </div>
             )}
+          </div>
+
+          {/* Map showing Branch Location & Customer Pin (#6) */}
+          <div className="space-y-2 border-t border-[#12100E]/10 pt-4">
+            <h2 className="text-sm font-black text-[#12100E]">
+              {t('موقع الفرع وتحديد موقعك على الخريطة (اختياري)', 'Branch & Location Map (Optional)')}
+            </h2>
+            <DeliveryMap
+              lat={lat}
+              lng={lng}
+              branchLat={selectedBranch?.branch_lat}
+              branchLng={selectedBranch?.branch_lng}
+              branchName={lang === 'en' ? selectedBranch?.nameEn || selectedBranch?.name : selectedBranch?.name}
+              onChangeLocation={(la, ln) => {
+                setLat(la);
+                setLng(ln);
+              }}
+              onClearLocation={() => {
+                setLat(undefined);
+                setLng(undefined);
+              }}
+            />
           </div>
         </div>
 
@@ -410,16 +533,11 @@ export default function TableBookingPage() {
           {restaurantSettings.requireTableDeposit && (
             <div className="space-y-3 rounded-3xl border border-[#D4A43A]/45 bg-[#0D0C0B] p-5 text-[#FAF6EE]">
               <p className="text-sm font-black text-[#D4A43A]">
-                {t(
-                  `ادفع عربون ${restaurantSettings.tableDepositAmount} ج لتأكيد الحجز`,
-                  `Pay a ${formatEgp(restaurantSettings.tableDepositAmount, 'en')} deposit to confirm booking`
-                )}
-              </p>
-              <p className="text-xs leading-relaxed text-[#FAF6EE]/75">
-                {t(
-                  'حول مبلغ العربون على أحد الأرقام التالية وسيتم تأكيد حجزك فور مراجعته من الإدارة أو الكاشير:',
-                  'Transfer the deposit to one of the numbers below; staff will confirm shortly:'
-                )}
+                {restaurantSettings.depositCustomMessage?.trim() ||
+                  t(
+                    `ادفع عربون ${restaurantSettings.tableDepositAmount} ج لتأكيد الحجز`,
+                    `Pay a ${formatEgp(restaurantSettings.tableDepositAmount, 'en')} deposit to confirm booking`
+                  )}
               </p>
 
               <div className="space-y-2 text-xs">
@@ -468,11 +586,11 @@ export default function TableBookingPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-3 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setDepositMethod('vodafone_cash')}
-                  className={`rounded-xl py-2 text-xs font-extrabold ${
+                  className={`rounded-xl py-2 text-[11px] font-extrabold ${
                     depositMethod === 'vodafone_cash'
                       ? 'bg-[#D4A43A] text-[#0D0C0B]'
                       : 'border border-[#FAF6EE]/20 text-[#FAF6EE]'
@@ -483,7 +601,7 @@ export default function TableBookingPage() {
                 <button
                   type="button"
                   onClick={() => setDepositMethod('instapay')}
-                  className={`rounded-xl py-2 text-xs font-extrabold ${
+                  className={`rounded-xl py-2 text-[11px] font-extrabold ${
                     depositMethod === 'instapay'
                       ? 'bg-[#D4A43A] text-[#0D0C0B]'
                       : 'border border-[#FAF6EE]/20 text-[#FAF6EE]'
@@ -491,15 +609,70 @@ export default function TableBookingPage() {
                 >
                   {t('إنستا باي', 'InstaPay')}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setDepositMethod('visa')}
+                  className={`rounded-xl py-2 text-[11px] font-extrabold ${
+                    depositMethod === 'visa'
+                      ? 'bg-[#D4A43A] text-[#0D0C0B]'
+                      : 'border border-[#FAF6EE]/20 text-[#FAF6EE]'
+                  }`}
+                >
+                  {t('فيزا', 'Visa')}
+                </button>
               </div>
 
-              <input
-                type="text"
-                value={depositRef}
-                onChange={(e) => setDepositRef(e.target.value)}
-                placeholder={t('رقم مرجع التحويل أو رقمك المحول منه', 'Transfer reference or sender phone')}
-                className="w-full rounded-xl border border-[#FAF6EE]/20 bg-[#171513] px-3 py-2.5 text-xs font-bold text-[#FAF6EE] placeholder:text-[#FAF6EE]/45"
-              />
+              <div className="space-y-2">
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={depositSenderPhone}
+                  onChange={(e) => setDepositSenderPhone(e.target.value)}
+                  placeholder={t('رقم الهاتف المحول منه', 'Sender phone number')}
+                  className="w-full rounded-xl border border-[#FAF6EE]/20 bg-[#171513] px-3 py-2.5 text-left text-xs font-bold text-[#FAF6EE] placeholder:text-[#FAF6EE]/45 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={depositSenderName}
+                  onChange={(e) => setDepositSenderName(e.target.value)}
+                  placeholder={t('الاسم على التحويل', 'Sender name on transfer')}
+                  className="w-full rounded-xl border border-[#FAF6EE]/20 bg-[#171513] px-3 py-2.5 text-xs font-bold text-[#FAF6EE] placeholder:text-[#FAF6EE]/45"
+                />
+                <input
+                  type="text"
+                  value={depositRef}
+                  onChange={(e) => setDepositRef(e.target.value)}
+                  placeholder={t('رقم العملية / المرجع (اختياري)', 'Reference ID (optional)')}
+                  className="w-full rounded-xl border border-[#FAF6EE]/20 bg-[#171513] px-3 py-2.5 text-xs font-bold text-[#FAF6EE] placeholder:text-[#FAF6EE]/45"
+                />
+
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#D4A43A]/50 bg-[#171513] px-3 py-2.5 text-xs font-bold text-[#D4A43A] transition hover:bg-[#1E1A16]">
+                  {depositProofUploading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  <span>
+                    {depositProofUrl
+                      ? t('تم رفع إثبات التحويل ✓', 'Transfer Proof Uploaded ✓')
+                      : t('رفع صورة إثبات التحويل', 'Upload Deposit Proof Screenshot')}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleProofUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                {depositProofUrl && (
+                  <img
+                    src={depositProofUrl}
+                    alt="Deposit proof"
+                    className="h-24 w-full rounded-xl border border-[#FAF6EE]/15 object-cover"
+                  />
+                )}
+              </div>
             </div>
           )}
 
@@ -514,8 +687,7 @@ export default function TableBookingPage() {
             )}
             <button
               type="submit"
-              disabled={!selectedTableId}
-              className="w-full rounded-xl bg-[#0D0C0B] py-3.5 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16] disabled:cursor-not-allowed disabled:opacity-45"
+              className="w-full rounded-xl bg-[#0D0C0B] py-3.5 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16]"
             >
               {t('تأكيد حجز الطاولة الآن', 'Confirm Table Reservation')}
             </button>

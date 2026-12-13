@@ -12,7 +12,7 @@ export default function QrPage() {
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://elmotam.pages.dev';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://restaurant.local';
   const menuUrl = buildMenuLinkUrl(origin, 'all', undefined, false);
   const qrUrl = buildMenuLinkUrl(origin, 'all', undefined, true);
   const siteLogo = restaurantSettings.logoUrl || BRAND_LOGO;

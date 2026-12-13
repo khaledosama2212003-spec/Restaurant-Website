@@ -1,0 +1,17 @@
+{
+  "home": "Home",
+  "menu": "Menu",
+  "bookTable": "Book Table",
+  "cart": "Cart",
+  "orders": "Orders",
+  "branches": "Branches",
+  "account": "Account",
+  "orderNow": "Order Now",
+  "pickup": "Restaurant Pickup",
+  "delivery": "Delivery",
+  "waitingRestaurantConfirm": "Awaiting restaurant confirmation - we will contact you when open",
+  "outsideZoneHint": "Outside delivery zone - you can pick up from restaurant",
+  "rateOnGoogle": "Rate Us on Google Maps",
+  "installApp": "Install App",
+  "loggedInAs": "Signed in as"
+}

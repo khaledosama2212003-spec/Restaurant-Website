@@ -80,6 +80,8 @@ export default function HomePage({
   }, [slides.length]);
 
   const [revRating, setRevRating] = useState(5);
+  const [revBranchId, setRevBranchId] = useState<string>(branches[0]?.id || 'downtown');
+  const [filterReviewBranchId, setFilterReviewBranchId] = useState<string>('all');
   const [revComment, setRevComment] = useState('');
   const [revError, setRevError] = useState('');
   const [revSuccess, setRevSuccess] = useState('');
@@ -90,9 +92,19 @@ export default function HomePage({
     1,
     Math.min(branches.length, restaurantSettings.homeBranchesCount || branches.length)
   );
-  const orderingLocked = !openStatus.isOpen && !restaurantSettings.workingHours.allowPreOrders;
+  const showFounding = restaurantSettings.showFoundingText !== false;
+  const foundingText = restaurantSettings.foundingText || `منذ ${BRAND.since}`;
+  const hasLoyaltyTarget =
+    Boolean(loyaltySettings.is_active) &&
+    typeof loyaltySettings.orders_needed === 'number' &&
+    loyaltySettings.orders_needed > 0;
+  void openStatus;
 
   const sortedCategories = [...categories].sort((a, b) => a.sort - b.sort);
+  const filteredReviews =
+    filterReviewBranchId === 'all'
+      ? reviews
+      : reviews.filter((r) => r.branchId === filterReviewBranchId);
 
   const handleReviewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,7 +114,7 @@ export default function HomePage({
       onOpenAuth();
       return;
     }
-    const res = addCustomerReview(revRating, revComment);
+    const res = addCustomerReview(revRating, revComment, revBranchId);
     if (!res.ok) {
       setRevError(res.error || t('تعذر إرسال التقييم.', 'Failed to submit review.'));
       return;
@@ -140,12 +152,14 @@ export default function HomePage({
         <div className="grid grid-cols-1 items-stretch lg:grid-cols-12">
           <div className="relative z-10 flex flex-col justify-between p-5 text-center sm:p-8 md:text-start lg:col-span-6 lg:p-10">
             <div>
-              <p className="text-xs font-bold tracking-wide text-[#D4A43A]">
-                {t(
-                  `منذ ${BRAND.since} · ملوك الشاورما السورية`,
-                  `Since ${BRAND.since} · Kings of Syrian Shawarma`
-                )}
-              </p>
+              {showFounding && (
+                <p className="text-xs font-bold tracking-wide text-[#D4A43A]">
+                  {foundingText} ·{' '}
+                  {lang === 'en'
+                    ? restaurantSettings.splashSubtitleEn || BRAND.taglineEn
+                    : restaurantSettings.splashSubtitleAr || 'ملوك الطعم الأصيل'}
+                </p>
+              )}
               <h1 className="font-display mt-3 text-3xl leading-tight text-[#FAF6EE] sm:text-5xl lg:text-6xl">
                 {lang === 'en'
                   ? restaurantSettings.heroTitleEn || BRAND.englishName
@@ -160,15 +174,10 @@ export default function HomePage({
               <div className="mt-6 flex flex-col items-stretch gap-3 md:flex-row md:flex-wrap md:items-center">
                 <button
                   type="button"
-                  disabled={orderingLocked}
                   onClick={() => onNavigate('menu', 'all')}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A43A] px-6 py-3 text-sm font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B] disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4A43A] px-6 py-3 text-sm font-extrabold text-[#0D0C0B] transition hover:bg-[#E5B84B] md:w-auto"
                 >
-                  <span>
-                    {orderingLocked
-                      ? t('المطعم مغلق حالياً', 'Currently Closed')
-                      : t('اطلب الآن من المنيو', 'Order Now from Menu')}
-                  </span>
+                  <span>{t('اطلب الآن من المنيو', 'Order Now from Menu')}</span>
                   <ArrowIcon className="h-4 w-4" />
                 </button>
 
@@ -357,7 +366,7 @@ export default function HomePage({
               const displayName = lang === 'en' ? item.nameEn || item.name : item.name;
               const displayDesc = lang === 'en' ? item.descEn || item.desc : item.desc;
               const displayUnit = lang === 'en' ? item.unitEn || item.unit : item.unit;
-              const isSoldOut = !item.isAvailable || item.stockQuantity === 0;
+              const isSoldOut = !item.isAvailable;
               const { avg, count } = getItemAverageRating(item.id);
               const discountInfo = getItemDiscountInfo(item, coupons);
 
@@ -455,10 +464,15 @@ export default function HomePage({
                 {t('كارت الولاء — Loyalty Card', 'Loyalty Card Rewards')}
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#FAF6EE]/75">
-                {t(
-                  `اجمع ${loyaltySettings.orders_needed} أختام مع كل طلب مكتمل برقم موبايلك، والطلب التالي هديته تنزل أوتوماتيك بدون كوبون.`,
-                  `Collect ${loyaltySettings.orders_needed} stamps on delivered orders with your phone number and get an automatic reward on your next order.`
-                )}
+                {hasLoyaltyTarget
+                  ? t(
+                      `اجمع ${loyaltySettings.orders_needed} أختام مع كل طلب مكتمل برقم موبايلك، والطلب التالي هديته تنزل أوتوماتيك بدون كوبون.`,
+                      `Collect ${loyaltySettings.orders_needed} stamps on delivered orders with your phone number and get an automatic reward on your next order.`
+                    )
+                  : t(
+                      'تابع طلباتك واستمتع بعروضنا الدائمة.',
+                      'Track your orders and enjoy our ongoing offers.'
+                    )}
               </p>
             </div>
           </div>
@@ -638,20 +652,49 @@ export default function HomePage({
           </a>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFilterReviewBranchId('all')}
+            className={`rounded-xl px-3 py-1.5 text-xs font-extrabold transition ${
+              filterReviewBranchId === 'all'
+                ? 'bg-[#0D0C0B] text-[#D4A43A]'
+                : 'border border-[#12100E]/12 bg-[#FAF6EE] text-[#12100E]/75'
+            }`}
+          >
+            {t('كل الفروع', 'All Branches')}
+          </button>
+          {branches.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => setFilterReviewBranchId(b.id)}
+              className={`rounded-xl px-3 py-1.5 text-xs font-extrabold transition ${
+                filterReviewBranchId === b.id
+                  ? 'bg-[#0D0C0B] text-[#D4A43A]'
+                  : 'border border-[#12100E]/12 bg-[#FAF6EE] text-[#12100E]/75'
+              }`}
+            >
+              {lang === 'en' ? b.nameEn || b.name : b.name}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {reviews.slice(0, 6).map((rev) => (
+          {filteredReviews.slice(0, 6).map((rev) => (
             <div
               key={rev.id}
               className="flex flex-col justify-between rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4"
             >
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1 text-[#D4A43A]">
                     {Array.from({ length: rev.rating }).map((_, i) => (
                       <Star key={i} className="h-3.5 w-3.5 fill-[#D4A43A]" />
                     ))}
                   </div>
                   <span className="text-[11px] font-bold text-[#12100E]/55">
+                    {rev.branchName ? `${rev.branchName} · ` : ''}
                     {rev.source === 'google_maps'
                       ? t('خرائط جوجل', 'Google Maps')
                       : t('عميل الموقع', 'Website Customer')}
@@ -705,6 +748,18 @@ export default function HomePage({
           </div>
 
           <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <select
+              value={revBranchId}
+              onChange={(e) => setRevBranchId(e.target.value)}
+              className="gb-input sm:w-44 bg-[#FFFDF9]"
+              aria-label={t('الفرع', 'Branch')}
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {lang === 'en' ? b.nameEn || b.name : b.name}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               value={revComment}
@@ -733,15 +788,15 @@ export default function HomePage({
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div className="space-y-1">
             <p className="text-sm font-black text-[#D4A43A]">
-              {t(
-                `${restaurantSettings.heroTitleAr || BRAND.name} · منذ ${BRAND.since}`,
-                `${restaurantSettings.heroTitleEn || BRAND.englishName} · Since ${BRAND.since}`
-              )}
+              {lang === 'en'
+                ? restaurantSettings.heroTitleEn || BRAND.englishName
+                : restaurantSettings.heroTitleAr || BRAND.name}
+              {showFounding && foundingText ? ` · ${foundingText}` : ''}
             </p>
             <p className="max-w-lg leading-relaxed text-[#FAF6EE]/75">
               {t(
-                `من نحن: نقدم أشهى الشاورما الدمشقية الأصيلة والوجبات السورية الطازجة منذ ${BRAND.since} عبر ${visibleBranchesCount} فروع وبأعلى معايير الجودة.`,
-                `About Us: Serving authentic Damascene charcoal shawarma and fresh Syrian meals since ${BRAND.since} across ${visibleBranchesCount} branches.`
+                `من نحن: نقدم أشهى المأكولات الطازجة يومياً عبر ${visibleBranchesCount} فروع وبأعلى معايير الجودة.`,
+                `About Us: Serving fresh dishes daily across ${visibleBranchesCount} branches with the highest quality standards.`
               )}
             </p>
           </div>
@@ -800,6 +855,34 @@ export default function HomePage({
                   <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15a6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.81a8.23 8.23 0 0 0 4.76 1.5v-3.4a4.85 4.85 0 0 1-1-.22z" />
                 </svg>
                 <span>TikTok</span>
+              </a>
+            )}
+            {social?.youtubeEnabled && social?.youtube?.trim() && (
+              <a
+                href={social.youtube}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="YouTube"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-extrabold text-[#FAF6EE] transition hover:border-[#D4A43A]"
+              >
+                <svg className="h-4 w-4 text-[#FF0000]" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.52 3.56 12 3.56 12 3.56s-7.52 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.07 0 12 0 12s0 3.93.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.86.51 9.38.51 9.38.51s7.52 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13c.5-1.87.5-5.8.5-5.8s0-3.93-.5-5.8zM9.6 15.56V8.44L15.82 12 9.6 15.56z" />
+                </svg>
+                <span>YouTube</span>
+              </a>
+            )}
+            {social?.telegramEnabled && social?.telegram?.trim() && (
+              <a
+                href={social.telegram}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Telegram"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-extrabold text-[#FAF6EE] transition hover:border-[#D4A43A]"
+              >
+                <svg className="h-4 w-4 text-[#26A5E4]" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
+                </svg>
+                <span>Telegram</span>
               </a>
             )}
           </div>

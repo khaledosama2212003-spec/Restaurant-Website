@@ -66,12 +66,14 @@ import { showBrowserNotification } from '../utils/notifications';
 import { applyDocumentTheme, DEFAULT_THEME } from '../utils/theme';
 import { isRestaurantOpenNow } from '../utils/workingHours';
 
-const STORAGE_KEY = 'getboatk_app_state_v3';
-const LEGACY_STORAGE_KEY = 'getboatk_app_state_v2';
-const CHANNEL_NAME = 'getboatk_realtime_sync_v3';
-const SAVED_PROFILE_KEY = 'gb_saved_customer_profile_v1';
-const SAVED_PROFILES_BY_PHONE_KEY = 'gb_saved_customers_by_phone_v1';
-const SAVE_PREF_KEY = 'gb_save_customer_pref_v1';
+const STORAGE_KEY = 'alnimr_app_state_v3';
+const LEGACY_STORAGE_KEY = 'getboatk_app_state_v3';
+const LEGACY_STORAGE_KEY_V2 = 'getboatk_app_state_v2';
+const CHANNEL_NAME = 'alnimr_realtime_sync_v3';
+const SAVED_PROFILE_KEY = 'alnimr_saved_customer_profile_v1';
+const SAVED_PROFILES_BY_PHONE_KEY = 'alnimr_saved_customers_by_phone_v1';
+const SAVE_PREF_KEY = 'alnimr_save_customer_pref_v1';
+const PROMPTED_RATING_IDS_KEY = 'alnimr_prompted_rating_ids_v1';
 
 interface PersistedState {
   currentUid: string | null;
@@ -112,11 +114,15 @@ export interface PlaceOrderInput {
   customerName: string;
   phone: string;
   additionalPhone?: string;
+  whatsappNumber?: string;
   landline?: string;
+  orderType?: 'delivery' | 'pickup';
+  pickupTime?: string;
   writtenAddress: string;
   deliveryLat?: number;
   deliveryLng?: number;
   deliveryZoneId?: string;
+  deliveryEta?: string;
   branchId: string;
   paymentMethod: PaymentMethod;
   paymentRefNumber?: string;
@@ -174,12 +180,20 @@ export interface CategoryInput {
 export interface CreateReservationInput {
   customerName: string;
   customerPhone: string;
+  extraPhone?: string;
+  whatsappNumber?: string;
   branchId: string;
   tableId: string;
+  tableCount?: number;
   date: string;
   time: string;
   partySize: number;
-  depositPaymentMethod?: 'vodafone_cash' | 'instapay';
+  lat?: number;
+  lng?: number;
+  depositPaymentMethod?: 'vodafone_cash' | 'instapay' | 'visa';
+  depositSenderPhone?: string;
+  depositSenderName?: string;
+  depositProofUrl?: string;
   depositRef?: string;
   notes?: string;
 }
@@ -243,6 +257,11 @@ interface StoreContextValue {
   authToken: string | null;
   isGuestSession: boolean;
   authReady: boolean;
+  needsNameCompletion: boolean;
+  completeProfileName: (
+    displayName: string,
+    whatsappNumber?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   signInWithCredentials: (
     email: string,
     password: string
@@ -254,7 +273,8 @@ interface StoreContextValue {
   registerWithServer: (
     email: string,
     password: string,
-    name?: string
+    name?: string,
+    whatsappNumber?: string
   ) => Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }>;
   enterAsGuest: () => Promise<void>;
   signInWithEmail: (
@@ -277,6 +297,7 @@ interface StoreContextValue {
     name: string;
     phone: string;
     additionalPhone: string;
+    whatsappNumber?: string;
     landline?: string;
     savedAddress: string;
     preferredBranchId: string;
@@ -296,18 +317,26 @@ interface StoreContextValue {
     orderId: string,
     nextStatus: Exclude<OrderStatus, 'cancelled'>
   ) => { ok: boolean; error?: string };
+  confirmClosedOrder: (orderId: string) => { ok: boolean; error?: string };
   assignOrderToDelivery: (orderId: string, deliveryUid: string) => { ok: boolean; error?: string };
   confirmOrderWhatsapp: (orderId: string) => void;
   autoCancelExpiredWhatsappOrders: () => { count: number };
   cancelOrder: (orderId: string, reason: string) => { ok: boolean; error?: string };
   verifyOrderPayment: (orderId: string, note?: string) => { ok: boolean; error?: string };
   rejectOrderPayment: (orderId: string, reason: string) => { ok: boolean; error?: string };
-  addCustomerReview: (rating: number, comment: string) => { ok: boolean; error?: string };
+  addCustomerReview: (
+    rating: number,
+    comment: string,
+    branchId?: string
+  ) => { ok: boolean; error?: string };
+  deleteCustomerReview: (reviewId: string) => Promise<{ ok: boolean; error?: string }>;
   submitOrderFoodRating: (
     orderId: string,
     rating: number,
     comment: string
   ) => { ok: boolean; error?: string };
+  promptedRatingIds: string[];
+  markOrderRatingPrompted: (orderId: string) => void;
 
   // Categories & Menu CRUD
   addCategory: (input: CategoryInput) => { ok: boolean; error?: string };
@@ -381,6 +410,9 @@ interface StoreContextValue {
   updateRestaurantSettings: (
     updates: Partial<RestaurantSettings>
   ) => { ok: boolean; error?: string };
+  saveConfigToServer: (
+    partialConfig: Partial<RestaurantSettings> & { loyaltySettings?: LoyaltySettings }
+  ) => Promise<{ ok: boolean; error?: string }>;
   saveBrandingToServer: (payload: {
     restaurantName: string;
     restaurantNameEn: string;
@@ -432,7 +464,7 @@ function buildInitialState(): PersistedState {
     },
     [cashierUid]: {
       uid: cashierUid,
-      email: 'cashier@getboatk.eg',
+      email: 'cashier@alnimr.eg',
       name: 'محمود الكاشير',
       phone: '01112223334',
       additionalPhone: '',
@@ -445,7 +477,7 @@ function buildInitialState(): PersistedState {
     },
     [deliveryUid]: {
       uid: deliveryUid,
-      email: 'delivery@getboatk.eg',
+      email: 'delivery@alnimr.eg',
       name: 'كابتن كريم (دليفري)',
       phone: '01234567890',
       additionalPhone: '',
@@ -474,10 +506,11 @@ function buildInitialState(): PersistedState {
   const sampleOrders: Order[] = [
     {
       id: 'ord-seed-1',
-      code: '#GB-1041',
+      code: 'NIMR_1001',
       customerUid: sampleCustomerUid,
       customerEmail: 'ahmed.guest@example.com',
       customerName: 'أحمد محمود',
+      orderType: 'delivery',
       phone: '01098765432',
       additionalPhone: '01223344556',
       writtenAddress: '١٤ شارع قصر النيل، الدور الثالث شقة ٦، بجوار بنك مصر',
@@ -573,10 +606,11 @@ function buildInitialState(): PersistedState {
     },
     {
       id: 'ord-seed-2',
-      code: '#GB-1042',
+      code: 'NIMR_1002',
       customerUid: adminUid,
       customerEmail: BRAND.adminOwnerEmail,
       customerName: 'خالد النمر',
+      orderType: 'delivery',
       phone: '01001234567',
       additionalPhone: '01551234567',
       writtenAddress: '٢٢ شارع عباس العقاد، الدور الخامس، أمام كوك دور، مدينة نصر',
@@ -653,10 +687,11 @@ function buildInitialState(): PersistedState {
     },
     {
       id: 'ord-seed-3',
-      code: '#GB-1039',
+      code: 'NIMR_1003',
       customerUid: sampleCustomerUid,
       customerEmail: 'ahmed.guest@example.com',
       customerName: 'أحمد محمود',
+      orderType: 'delivery',
       phone: '01098765432',
       writtenAddress: 'شارع الحجاز، روكسي، مصر الجديدة',
       deliveryLat: 30.0915,
@@ -798,7 +833,7 @@ function buildInitialState(): PersistedState {
 function loadState(): PersistedState {
   const initial = buildInitialState();
   try {
-    const rawV3 = localStorage.getItem(STORAGE_KEY);
+    const rawV3 = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (rawV3) {
       const parsed = JSON.parse(rawV3) as Partial<PersistedState>;
       if (parsed && parsed.users && Array.isArray(parsed.orders)) {
@@ -810,10 +845,10 @@ function loadState(): PersistedState {
           };
         }
         const mergedUsersAll = { ...initial.users, ...usersMerged };
-        const hasAdminElmotam = Object.values(mergedUsersAll).some(
+        const hasAdminOwner = Object.values(mergedUsersAll).some(
           (u) => u.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase()
         );
-        if (!hasAdminElmotam) {
+        if (!hasAdminOwner) {
           mergedUsersAll.usr_admin_owner = initial.users.usr_admin_owner;
         }
         const rawRest = parsed.restaurantSettings ?? ({} as Partial<RestaurantSettings>);
@@ -867,6 +902,10 @@ function loadState(): PersistedState {
               ...initial.restaurantSettings.workingHours,
               ...(rawRest.workingHours ?? {}),
             },
+            rolePermissions: rawRest.rolePermissions || initial.restaurantSettings.rolePermissions,
+            paymentGateways: rawRest.paymentGateways || initial.restaurantSettings.paymentGateways,
+            notificationTemplates:
+              rawRest.notificationTemplates || initial.restaurantSettings.notificationTemplates,
             themeCustomizedV2: Boolean(rawRest.themeCustomizedV2),
             globalTheme:
               rawRest.themeCustomizedV2 && rawRest.globalTheme
@@ -879,8 +918,7 @@ function loadState(): PersistedState {
       }
     }
 
-    // Attempt migration from legacy v2
-    const rawV2 = localStorage.getItem(LEGACY_STORAGE_KEY);
+    const rawV2 = localStorage.getItem(LEGACY_STORAGE_KEY_V2);
     if (rawV2) {
       const p2 = JSON.parse(rawV2) as Record<string, unknown>;
       const legacyCustom = Array.isArray(p2.customMenuItems) ? (p2.customMenuItems as MenuItem[]) : [];
@@ -1022,6 +1060,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [authToken, setAuthTokenState] = useState<string | null>(() => getAuthToken());
   const [isGuestSession, setIsGuestSession] = useState<boolean>(() => getGuestEntered());
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [needsNameCompletion, setNeedsNameCompletion] = useState<boolean>(false);
+  const [promptedRatingIds, setPromptedRatingIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(PROMPTED_RATING_IDS_KEY);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const channelRef = useRef<BroadcastChannel | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const clientIdRef = useRef<string>(
@@ -1497,21 +1544,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     document.title = `${arName} — ${enName}`;
   }, [state.restaurantSettings.heroTitleAr, state.restaurantSettings.heroTitleEn]);
 
-  // Hydrate public settings (welcome_message, logo, name, branding_version) + URL ?token= & /api/auth/me
+  // Hydrate public settings + extended config + reviews + ?token= & silent /api/auth/refresh
   useEffect(() => {
     let active = true;
 
     const bootstrapSessionAndSettings = async () => {
       try {
-        const res = await fetch('/api/settings/public', { cache: 'no-store' });
-        if (res.ok && active) {
-          const data = (await res.json()) as {
+        const [settingsRes, configRes, reviewsRes] = await Promise.all([
+          fetch('/api/settings/public', { cache: 'no-store' }),
+          fetch('/api/config/public', { cache: 'no-store' }),
+          fetch('/api/reviews', { cache: 'no-store' }),
+        ]);
+
+        if (settingsRes.ok && active) {
+          const data = (await settingsRes.json()) as {
             ok?: boolean;
             welcome_message?: string;
             restaurant_name?: string;
             restaurant_name_en?: string;
             logo_url?: string | null;
             branding_version?: number;
+            hotline?: string;
+            whatsapp_number?: string;
           };
           if (data.ok) {
             const ver = Number(data.branding_version || 1);
@@ -1530,24 +1584,90 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 heroTitleEn: data.restaurant_name_en || prev.restaurantSettings.heroTitleEn,
                 logoUrl: serverLogoUrl,
                 brandingVersion: ver,
+                hotline: data.hotline || prev.restaurantSettings.hotline,
+                whatsappNumber: data.whatsapp_number || prev.restaurantSettings.whatsappNumber,
               },
             }));
+          }
+        }
+
+        if (configRes.ok && active) {
+          const cfgData = (await configRes.json()) as { ok?: boolean; config?: Record<string, unknown> };
+          if (cfgData.ok && cfgData.config) {
+            const c = cfgData.config;
+            setState((prev) => ({
+              ...prev,
+              loyaltySettings: c.loyaltySettings
+                ? { ...prev.loyaltySettings, ...(c.loyaltySettings as Partial<LoyaltySettings>) }
+                : prev.loyaltySettings,
+              restaurantSettings: {
+                ...prev.restaurantSettings,
+                ...(c as Partial<RestaurantSettings>),
+                socialLinks: {
+                  ...prev.restaurantSettings.socialLinks,
+                  ...((c.socialLinks as Partial<RestaurantSettings['socialLinks']>) || {}),
+                },
+              },
+            }));
+          }
+        }
+
+        if (reviewsRes.ok && active) {
+          const revData = (await reviewsRes.json()) as {
+            ok?: boolean;
+            reviews?: Array<{
+              id: string;
+              author_name: string;
+              branch_id?: string;
+              branch_name?: string;
+              rating: number;
+              comment: string;
+              google_link?: string;
+              order_id?: string;
+              source: string;
+              created_at: string;
+            }>;
+          };
+          if (revData.ok && Array.isArray(revData.reviews) && revData.reviews.length > 0) {
+            const serverReviews: CustomerReview[] = revData.reviews.map((r) => ({
+              id: r.id,
+              authorName: r.author_name,
+              branchId: r.branch_id || undefined,
+              branchName: r.branch_name || undefined,
+              rating: r.rating,
+              comment: r.comment,
+              orderId: r.order_id || undefined,
+              googleLink: r.google_link || undefined,
+              source: (r.source as CustomerReview['source']) || 'website',
+              createdAt: r.created_at,
+            }));
+            setState((prev) => {
+              const existingIds = new Set(serverReviews.map((r) => r.id));
+              const merged = [
+                ...serverReviews,
+                ...prev.reviews.filter((r) => !existingIds.has(r.id)),
+              ];
+              return { ...prev, reviews: merged };
+            });
           }
         }
       } catch {
         // Keep local defaults if offline
       }
 
-      // Check URL ?token= from Google OAuth redirect
+      // Check URL ?token= & ?needs_name=1 from Google OAuth redirect
       let tokenToVerify = getAuthToken();
+      let urlNeedsName = false;
       try {
         const urlObj = new URL(window.location.href);
         const tokenParam = urlObj.searchParams.get('token');
+        urlNeedsName = urlObj.searchParams.get('needs_name') === '1';
         if (tokenParam) {
           setAuthToken(tokenParam);
           setAuthTokenState(tokenParam);
           tokenToVerify = tokenParam;
           urlObj.searchParams.delete('token');
+          urlObj.searchParams.delete('needs_name');
           window.history.replaceState({}, '', `${urlObj.pathname}${urlObj.search}${urlObj.hash}`);
         }
       } catch {
@@ -1556,63 +1676,97 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       if (tokenToVerify) {
         try {
-          const meRes = await fetch('/api/auth/me', {
+          let meRes = await fetch('/api/auth/me', {
             headers: { Authorization: `Bearer ${tokenToVerify}` },
           });
-          if (meRes.ok && active) {
-            const meData = (await meRes.json()) as {
-              ok?: boolean;
-              user?: { uid: string; email: string; name: string; role: string; provider?: string };
+          type MeResponsePayload = {
+            ok?: boolean;
+            token?: string;
+            user?: {
+              uid: string;
+              email: string;
+              name: string;
+              role: string;
+              provider?: string;
+              whatsappNumber?: string;
+              displayNameSet?: boolean;
             };
-            if (meData.ok && meData.user) {
-              if (meData.user.role === 'guest') {
-                setGuestEntered(true);
-                setIsGuestSession(true);
-              } else {
-                const role = (['admin', 'cashier', 'delivery', 'customer'].includes(meData.user.role)
-                  ? meData.user.role
-                  : 'customer') as UserRole;
-                const now = new Date().toISOString();
-                setState((prev) => {
-                  const existing = prev.users[meData.user!.uid];
-                  const mergedUser: UserAccount = existing
-                    ? {
-                        ...existing,
-                        name: meData.user!.name || existing.name,
-                        email: meData.user!.email || existing.email,
-                        role,
-                        authProvider: meData.user!.provider === 'google' ? 'google' : 'email',
-                        lastLoginAt: now,
-                      }
-                    : {
-                        uid: meData.user!.uid,
-                        email: meData.user!.email,
-                        name: meData.user!.name || meData.user!.email.split('@')[0] || 'عميل',
-                        phone: savedProfileRef.current?.phone || '',
-                        additionalPhone: '',
-                        savedAddress: savedProfileRef.current?.writtenAddress || '',
-                        preferredBranchId: savedProfileRef.current?.preferredBranchId || 'downtown',
-                        role,
-                        permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
-                        authProvider: meData.user!.provider === 'google' ? 'google' : 'email',
-                        createdAt: now,
-                        lastLoginAt: now,
-                      };
-                  const next = {
-                    ...prev,
-                    currentUid: mergedUser.uid,
-                    users: { ...prev.users, [mergedUser.uid]: mergedUser },
-                  };
-                  try {
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-                  } catch {
-                    // ignore
-                  }
-                  return next;
-                });
+          };
+          let meData: MeResponsePayload | null = null;
+
+          if (meRes.ok) {
+            meData = (await meRes.json()) as MeResponsePayload;
+          } else if (meRes.status === 401) {
+            // Silent refresh with grace period so session persists
+            const refRes = await fetch('/api/auth/refresh', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${tokenToVerify}` },
+            });
+            if (refRes.ok) {
+              meData = (await refRes.json()) as MeResponsePayload;
+              if (meData?.token) {
+                setAuthToken(meData.token);
+                setAuthTokenState(meData.token);
               }
             }
-          } else if (meRes.status === 401 && active) {
+          }
+
+          if (meData?.ok && meData.user && active) {
+            const serverUser = meData.user;
+            if (serverUser.role === 'guest') {
+              setGuestEntered(true);
+              setIsGuestSession(true);
+            } else {
+              const role = (['admin', 'cashier', 'delivery', 'customer'].includes(serverUser.role)
+                ? serverUser.role
+                : 'customer') as UserRole;
+              if (role === 'customer' && (urlNeedsName || serverUser.displayNameSet === false)) {
+                setNeedsNameCompletion(true);
+              }
+              const now = new Date().toISOString();
+              setState((prev) => {
+                const existing = prev.users[serverUser.uid];
+                const mergedUser: UserAccount = existing
+                  ? {
+                      ...existing,
+                      name: serverUser.name || existing.name,
+                      email: serverUser.email || existing.email,
+                      whatsappNumber: serverUser.whatsappNumber || existing.whatsappNumber || '',
+                      displayNameSet: serverUser.displayNameSet !== false,
+                      role,
+                      authProvider: serverUser.provider === 'google' ? 'google' : 'email',
+                      lastLoginAt: now,
+                    }
+                  : {
+                      uid: serverUser.uid,
+                      email: serverUser.email,
+                      name: serverUser.name || serverUser.email.split('@')[0] || 'عميل',
+                      displayNameSet: serverUser.displayNameSet !== false,
+                      phone: savedProfileRef.current?.phone || '',
+                      additionalPhone: '',
+                      whatsappNumber: serverUser.whatsappNumber || savedProfileRef.current?.whatsappNumber || '',
+                      savedAddress: savedProfileRef.current?.writtenAddress || '',
+                      preferredBranchId: savedProfileRef.current?.preferredBranchId || 'downtown',
+                      role,
+                      permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+                      authProvider: serverUser.provider === 'google' ? 'google' : 'email',
+                      createdAt: now,
+                      lastLoginAt: now,
+                    };
+                const next = {
+                  ...prev,
+                  currentUid: mergedUser.uid,
+                  users: { ...prev.users, [mergedUser.uid]: mergedUser },
+                };
+                try {
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }
+          } else if (active && meRes.status === 401) {
             clearAuthToken();
             setAuthTokenState(null);
           }
@@ -1779,7 +1933,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const canApplyLoyaltyRewardForPhone = (rawPhone: string): boolean => {
-    if (!state.loyaltySettings.is_active) return false;
+    if (
+      !state.loyaltySettings.is_active ||
+      !state.loyaltySettings.orders_needed ||
+      state.loyaltySettings.orders_needed <= 0
+    ) {
+      return false;
+    }
     const key = normalizePhoneKey(rawPhone);
     if (!key) return false;
     const card = state.loyaltyCards[key];
@@ -2105,21 +2265,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const registerWithServer: StoreContextValue['registerWithServer'] = async (
     rawEmail,
     rawPassword,
-    rawName
+    rawName,
+    rawWhatsapp
   ) => {
     const email = rawEmail.trim().toLowerCase();
     const password = rawPassword;
-    const name = rawName?.trim() || savedCustomerProfile?.name || email.split('@')[0] || 'عميل';
+    const name = rawName?.trim() || '';
+    const whatsappNumber = rawWhatsapp?.trim() || '';
+    if (!name || name.length < 2) {
+      return { ok: false, error: 'يرجى كتابة اسمك بالكامل (حرفين على الأقل).' };
+    }
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, name }),
+        body: JSON.stringify({ email, password, name, whatsappNumber }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
         token?: string;
-        user?: { uid: string; email: string; name: string; role: string; provider?: string };
+        user?: {
+          uid: string;
+          email: string;
+          name: string;
+          role: string;
+          provider?: string;
+          whatsappNumber?: string;
+        };
         error?: string;
       };
       if (res.ok && data.ok && data.token && data.user) {
@@ -2127,13 +2299,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setAuthTokenState(data.token);
         setGuestEntered(false);
         setIsGuestSession(false);
+        setNeedsNameCompletion(false);
         const now = new Date().toISOString();
         const newUser: UserAccount = {
           uid: data.user.uid,
           email: data.user.email,
           name: data.user.name,
+          displayNameSet: true,
           phone: savedCustomerProfile?.phone || '',
           additionalPhone: savedCustomerProfile?.additionalPhone || '',
+          whatsappNumber: whatsappNumber || data.user.whatsappNumber || '',
           landline: savedCustomerProfile?.landline,
           savedAddress: savedCustomerProfile?.writtenAddress || '',
           preferredBranchId:
@@ -2161,6 +2336,61 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const completeProfileName: StoreContextValue['completeProfileName'] = async (
+    displayName,
+    whatsappNumber
+  ) => {
+    const clean = displayName.trim();
+    if (clean.length < 2) {
+      return { ok: false, error: 'يرجى كتابة اسمك بالكامل (حرفين على الأقل).' };
+    }
+    try {
+      const res = await apiFetch('/api/auth/complete-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: clean,
+          whatsappNumber: whatsappNumber?.trim() || '',
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        user?: { name?: string; whatsappNumber?: string };
+        error?: string;
+      };
+      if (res.ok && data.ok) {
+        if (data.token) {
+          setAuthToken(data.token);
+          setAuthTokenState(data.token);
+        }
+      }
+    } catch {
+      // continue locally
+    }
+
+    setNeedsNameCompletion(false);
+    if (currentUser) {
+      persistAndBroadcast((prev) => {
+        const u = prev.users[currentUser.uid];
+        if (!u) return prev;
+        return {
+          ...prev,
+          users: {
+            ...prev.users,
+            [u.uid]: {
+              ...u,
+              name: clean,
+              displayNameSet: true,
+              whatsappNumber: whatsappNumber?.trim() || u.whatsappNumber || '',
+            },
+          },
+        };
+      });
+    }
+    return { ok: true };
+  };
+
   const enterAsGuest: StoreContextValue['enterAsGuest'] = async () => {
     setGuestEntered(true);
     setIsGuestSession(true);
@@ -2183,6 +2413,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAuthTokenState(null);
     setGuestEntered(false);
     setIsGuestSession(false);
+    setNeedsNameCompletion(false);
     void fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setState((prev) => {
       const next = { ...prev, currentUid: null };
@@ -2260,6 +2491,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     name: string;
     phone: string;
     additionalPhone: string;
+    whatsappNumber?: string;
     landline?: string;
     savedAddress: string;
     preferredBranchId: string;
@@ -2271,6 +2503,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       name: updates.name.trim(),
       phone: updates.phone.trim(),
       additionalPhone: updates.additionalPhone.trim() || undefined,
+      whatsappNumber: updates.whatsappNumber?.trim() || undefined,
       landline: updates.landline?.trim() || undefined,
       writtenAddress: updates.savedAddress.trim(),
       lat: updates.lat ?? savedCustomerProfile?.lat,
@@ -2279,6 +2512,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updatedAt: now,
     });
     if (!currentUser) return;
+    if (updates.name.trim().length >= 2) {
+      void apiFetch('/api/auth/complete-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: updates.name.trim(),
+          whatsappNumber: updates.whatsappNumber?.trim() || '',
+        }),
+      }).catch(() => {});
+    }
     persistAndBroadcast((prev) => {
       const user = prev.users[currentUser.uid];
       if (!user) return prev;
@@ -2289,8 +2532,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           [user.uid]: {
             ...user,
             name: updates.name.trim(),
+            displayNameSet: true,
             phone: updates.phone.trim(),
             additionalPhone: updates.additionalPhone.trim(),
+            whatsappNumber: updates.whatsappNumber?.trim() ?? user.whatsappNumber,
             landline: updates.landline?.trim() || '',
             savedAddress: updates.savedAddress.trim(),
             preferredBranchId: updates.preferredBranchId || user.preferredBranchId,
@@ -2306,21 +2551,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     note: string
   ): { ok: boolean; error?: string } => {
     const liveItem = state.menuItems.find((m) => m.id === product.id) || product;
-    if (!liveItem.isAvailable || liveItem.stockQuantity === 0) {
-      return { ok: false, error: 'عذراً، الصنف ده خلص حالياً.' };
+    if (!liveItem.isAvailable) {
+      return { ok: false, error: 'عذراً، هذا الصنف غير متاح حالياً.' };
     }
     const cleanNote = note.trim();
     const safeQty = Math.max(1, Math.floor(qty));
-    const currentInCartQty = state.cart
-      .filter((c) => c.productId === liveItem.id)
-      .reduce((s, c) => s + c.qty, 0);
-
-    if (liveItem.stockQuantity > 0 && currentInCartQty + safeQty > liveItem.stockQuantity) {
-      return {
-        ok: false,
-        error: `المتاح حالياً من ${liveItem.name} هو ${liveItem.stockQuantity} فقط.`,
-      };
-    }
 
     persistAndBroadcast((prev) => {
       const existingIndex = prev.cart.findIndex(
@@ -2398,58 +2633,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       currentUser?.uid || `guest_${normalizePhoneKey(input.phone) || Date.now()}`;
     const actorEmail = currentUser?.email || 'guest@alnimr.local';
     const actorRole: UserRole = currentUser?.role || 'customer';
-    if (!openStatus.isOpen && !state.restaurantSettings.workingHours.allowPreOrders) {
-      return {
-        ok: false,
-        error: `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}.`,
-      };
-    }
+
     const branch = state.branches.find((b) => b.id === input.branchId);
     if (!branch) {
       return { ok: false, error: 'يرجى اختيار فرع صالح.' };
     }
 
-    // Re-read fresh storage right before stock check to prevent concurrent race condition on last stock
     const latestState = loadState();
     const liveMenuMap = new Map(latestState.menuItems.map((m) => [m.id, m]));
-    const requestedPerItem: Record<string, number> = {};
     for (const line of state.cart) {
-      requestedPerItem[line.productId] = (requestedPerItem[line.productId] || 0) + line.qty;
-    }
-
-    for (const [productId, reqQty] of Object.entries(requestedPerItem)) {
-      const m = liveMenuMap.get(productId);
-      if (!m || !m.isAvailable || m.stockQuantity === 0) {
-        return { ok: false, error: `عذراً، الصنف ده خلص (${m?.name || ''})` };
-      }
-      if (m.stockQuantity > 0 && reqQty > m.stockQuantity) {
-        return {
-          ok: false,
-          error: `عذراً، الصنف ده خلص (المتاح من ${m.name}: ${m.stockQuantity} فقط)`,
-        };
+      const m = liveMenuMap.get(line.productId);
+      if (m && !m.isAvailable) {
+        return { ok: false, error: `عذراً، الصنف غير متاح حالياً (${m.name})` };
       }
     }
 
+    const orderType: 'delivery' | 'pickup' = input.orderType === 'pickup' ? 'pickup' : 'delivery';
     const subtotalRaw = Math.round(state.cart.reduce((s, c) => s + c.qty * c.price, 0));
     const couponEval = input.couponCode
       ? evaluateCoupon(input.couponCode, subtotalRaw, state.coupons, 'ar', state.cart)
       : undefined;
 
-    const selectedZone = input.deliveryZoneId
-      ? state.deliveryZones.find((z) => z.id === input.deliveryZoneId && z.isActive)
-      : undefined;
+    const selectedZone =
+      orderType === 'delivery' && input.deliveryZoneId
+        ? state.deliveryZones.find((z) => z.id === input.deliveryZoneId && z.isActive)
+        : undefined;
 
-    if (state.deliveryZones.length > 0 && !selectedZone) {
-      return { ok: false, error: 'عذراً، التوصيل غير متاح لمنطقتك حالياً.' };
-    }
-    if (selectedZone && subtotalRaw < selectedZone.minOrder) {
-      return {
-        ok: false,
-        error: 'أضف أصناف أخرى لإكمال الطلب',
-      };
-    }
-
-    const effectiveDeliveryFee = selectedZone ? selectedZone.deliveryFee : input.deliveryFee;
+    const effectiveDeliveryFee =
+      orderType === 'pickup' ? 0 : selectedZone ? selectedZone.deliveryFee : input.deliveryFee;
 
     const phoneKey = normalizePhoneKey(input.phone);
     const rewardEligible = canApplyLoyaltyRewardForPhone(phoneKey);
@@ -2464,7 +2675,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const now = new Date().toISOString();
     const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const code = `#GB-${String(Date.now()).slice(-4)}`;
+    const prefix = String(state.restaurantSettings.orderNumberPrefix || 'NIMR').trim() || 'NIMR';
+    const nextSeq = Number(state.restaurantSettings.orderSequence || 1000) + 1;
+    const code = `${prefix}_${nextSeq}`;
+    const placedWhileClosed = !openStatus.isOpen;
 
     const hasConfirmationDetails =
       Boolean(input.paymentReceiptDataUrl) ||
@@ -2496,6 +2710,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
+    const resolvedAddress =
+      orderType === 'pickup'
+        ? input.writtenAddress?.trim() || `استلام من المطعم — ${branch.name}`
+        : input.writtenAddress.trim();
+
     const newOrder: Order = {
       id: orderId,
       code,
@@ -2504,16 +2723,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       customerName: input.customerName.trim(),
       phone: input.phone.trim(),
       additionalPhone: input.additionalPhone?.trim() || undefined,
+      whatsappNumber: input.whatsappNumber?.trim() || input.phone.trim(),
       landline: input.landline?.trim() || undefined,
-      writtenAddress: input.writtenAddress.trim(),
-      deliveryLat: input.deliveryLat,
-      deliveryLng: input.deliveryLng,
+      orderType,
+      pickupTime: orderType === 'pickup' ? input.pickupTime?.trim() || undefined : undefined,
+      writtenAddress: resolvedAddress,
+      deliveryLat: orderType === 'delivery' ? input.deliveryLat : undefined,
+      deliveryLng: orderType === 'delivery' ? input.deliveryLng : undefined,
       deliveryMapLink:
-        typeof input.deliveryLat === 'number' && typeof input.deliveryLng === 'number'
+        orderType === 'delivery' &&
+        typeof input.deliveryLat === 'number' &&
+        typeof input.deliveryLng === 'number'
           ? `https://www.google.com/maps?q=${input.deliveryLat},${input.deliveryLng}`
           : undefined,
       deliveryZoneId: selectedZone?.id,
       deliveryZoneName: selectedZone?.name,
+      deliveryEta: input.deliveryEta || selectedZone?.deliveryTime,
       branchId: branch.id,
       branchName: branch.name,
       branchNameEn: branch.nameEn,
@@ -2551,6 +2776,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       gatewayTransactionRef: input.gatewayTransactionRef,
       paymentAuditLogs,
       status: 'new',
+      placedWhileClosed,
+      confirmedWhileClosed: false,
       whatsappConfirmed: false,
       statusHistory: [
         {
@@ -2571,8 +2798,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         name: input.customerName.trim(),
         phone: input.phone.trim(),
         additionalPhone: input.additionalPhone?.trim() || undefined,
+        whatsappNumber: input.whatsappNumber?.trim() || undefined,
         landline: input.landline?.trim() || undefined,
-        writtenAddress: input.writtenAddress.trim(),
+        writtenAddress: resolvedAddress,
         lat: input.deliveryLat,
         lng: input.deliveryLng,
         preferredBranchId: branch.id,
@@ -2607,8 +2835,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             name: input.customerName.trim(),
             phone: input.phone.trim(),
             additionalPhone: input.additionalPhone?.trim() || user.additionalPhone,
+            whatsappNumber: input.whatsappNumber?.trim() || user.whatsappNumber,
             landline: input.landline?.trim() || user.landline,
-            savedAddress: input.writtenAddress.trim(),
+            savedAddress: resolvedAddress,
             preferredBranchId: branch.id,
           };
         }
@@ -2623,18 +2852,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           };
         }
 
-        // Auto-decrement stock and turn OFF availability if stock reaches 0
-        const updatedMenuItems = prev.menuItems.map((m) => {
-          const deduct = requestedPerItem[m.id];
-          if (!deduct || m.stockQuantity < 0) return m;
-          const remaining = Math.max(0, m.stockQuantity - deduct);
-          return {
-            ...m,
-            stockQuantity: remaining,
-            isAvailable: remaining === 0 ? false : m.isAvailable,
-          };
-        });
-
         const updatedCoupons = totals.couponCode
           ? prev.coupons.map((cp) =>
               cp.code.toUpperCase() === totals.couponCode?.toUpperCase()
@@ -2646,9 +2863,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return {
           ...prev,
           users: updatedUsers,
-          menuItems: updatedMenuItems,
           coupons: updatedCoupons,
           loyaltyCards: updatedCards,
+          restaurantSettings: {
+            ...prev.restaurantSettings,
+            orderSequence: nextSeq,
+          },
           cart: [],
           orders: [newOrder, ...prev.orders],
         };
@@ -2664,9 +2884,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        id: newOrder.id,
         code: newOrder.code,
         customerName: newOrder.customerName,
         phone: newOrder.phone,
+        whatsappNumber: newOrder.whatsappNumber,
+        orderType: newOrder.orderType,
+        pickupTime: newOrder.pickupTime,
+        placedWhileClosed: newOrder.placedWhileClosed,
+        deliveryZoneId: newOrder.deliveryZoneId,
+        deliveryZoneName: newOrder.deliveryZoneName,
+        deliveryEta: newOrder.deliveryEta,
+        deliveryLat: newOrder.deliveryLat,
+        deliveryLng: newOrder.deliveryLng,
         writtenAddress: newOrder.writtenAddress,
         branchId: newOrder.branchId,
         items: newOrder.items,
@@ -2754,7 +2984,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     persistAndBroadcast(
       (prev) => {
         const updatedCards = { ...prev.loyaltyCards };
-        const needed = Math.max(1, prev.loyaltySettings.orders_needed || 5);
+        const rawNeeded = prev.loyaltySettings.orders_needed;
+        const loyaltyEnabled =
+          Boolean(prev.loyaltySettings.is_active) &&
+          typeof rawNeeded === 'number' &&
+          rawNeeded > 0;
+        const needed = loyaltyEnabled ? Math.max(1, rawNeeded) : 0;
 
         const updatedOrders = prev.orders.map((o) => {
           if (o.id !== orderId) return o;
@@ -2779,7 +3014,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                   updatedAt: now,
                 };
                 stampCountedNow = true;
-              } else if (prev.loyaltySettings.is_active && !o.loyaltyStampCounted) {
+              } else if (loyaltyEnabled && !o.loyaltyStampCounted) {
                 const nextStamps = Math.min(needed, existingCard.stamps_count + 1);
                 const unlocked = nextStamps >= needed;
                 updatedCards[phoneKey] = {
@@ -2922,62 +3157,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const autoCancelExpiredWhatsappOrders = (): { count: number } => {
-    if (!currentUser || currentUser.role !== 'admin') return { count: 0 };
-    const cutoff = Date.now() - 15 * 60 * 1000;
-    const expiredIds = state.orders
-      .filter(
-        (o) =>
-          o.status === 'new' &&
-          !o.whatsappConfirmed &&
-          new Date(o.createdAt).getTime() <= cutoff
-      )
-      .map((o) => o.id);
-
-    if (expiredIds.length === 0) return { count: 0 };
+  const confirmClosedOrder = (orderId: string): { ok: boolean; error?: string } => {
+    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+      return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
+    }
+    const target = state.orders.find((o) => o.id === orderId);
+    if (!target) return { ok: false, error: 'الطلب غير موجود.' };
     const now = new Date().toISOString();
+    const updated: Order = {
+      ...target,
+      placedWhileClosed: false,
+      confirmedWhileClosed: true,
+      status: target.status === 'new' ? 'preparing' : target.status,
+      updatedAt: now,
+    };
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === orderId ? updated : o)),
+    }));
+    void apiFetch(`/api/orders/${encodeURIComponent(orderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmClosedOrder: true, status: updated.status }),
+    }).catch(() => {});
+    return { ok: true };
+  };
 
-    persistAndBroadcast((prev) => {
-      const restoreMap: Record<string, number> = {};
-      const nextOrders = prev.orders.map((o) => {
-        if (!expiredIds.includes(o.id)) return o;
-        for (const it of o.items) {
-          restoreMap[it.productId] = (restoreMap[it.productId] || 0) + it.qty;
-        }
-        return {
-          ...o,
-          status: 'cancelled' as const,
-          cancelReason: 'إلغاء تلقائي: لم يتم تأكيد طلب الواتساب خلال 15 دقيقة',
-          cancelledByUid: currentUser.uid,
-          cancelledByName: currentUser.name,
-          cancelledByRole: 'admin' as const,
-          cancelledAt: now,
-          updatedAt: now,
-          statusHistory: [
-            ...o.statusHistory,
-            {
-              status: 'cancelled' as const,
-              at: now,
-              byUid: currentUser.uid,
-              byName: currentUser.name,
-              byRole: 'admin' as const,
-              note: 'تجاوز مهلة 15 دقيقة لتأكيد الواتساب',
-            },
-          ],
-        };
-      });
-
-      const nextMenu = prev.menuItems.map((m) => {
-        const restore = restoreMap[m.id];
-        if (!restore || m.stockQuantity < 0) return m;
-        const nextStock = m.stockQuantity + restore;
-        return { ...m, stockQuantity: nextStock, isAvailable: nextStock > 0 };
-      });
-
-      return { ...prev, orders: nextOrders, menuItems: nextMenu };
-    });
-
-    return { count: expiredIds.length };
+  // Auto-cancel removed per request (#8, #16): orders stay open until confirmed/cancelled manually
+  const autoCancelExpiredWhatsappOrders = (): { count: number } => {
+    return { count: 0 };
   };
 
   const cancelOrder = (orderId: string, reason: string): { ok: boolean; error?: string } => {
@@ -3165,7 +3373,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const addCustomerReview = (rating: number, comment: string): { ok: boolean; error?: string } => {
+  const markOrderRatingPrompted = (orderId: string) => {
+    setPromptedRatingIds((prev) => {
+      if (prev.includes(orderId)) return prev;
+      const next = [...prev, orderId].slice(-100);
+      try {
+        localStorage.setItem(PROMPTED_RATING_IDS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const addCustomerReview = (
+    rating: number,
+    comment: string,
+    branchId?: string
+  ): { ok: boolean; error?: string } => {
     if (!currentUser) {
       return { ok: false, error: 'يرجى تسجيل الدخول لإضافة تقييم.' };
     }
@@ -3174,9 +3399,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: 'يرجى كتابة تعليق لا يقل عن 4 أحرف.' };
     }
     const clampedRating = Math.min(5, Math.max(1, Math.round(rating)));
+    const branchObj = branchId ? state.branches.find((b) => b.id === branchId) : undefined;
     const newRev: CustomerReview = {
       id: `rev_${Date.now()}`,
       authorName: currentUser.name,
+      branchId: branchObj?.id,
+      branchName: branchObj?.name,
+      googleLink: branchObj?.branch_maps_link,
       rating: clampedRating,
       comment: cleanComment,
       source: 'website',
@@ -3186,6 +3415,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       reviews: [newRev, ...prev.reviews],
     }));
+    void apiFetch('/api/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newRev),
+    }).catch(() => {});
+    return { ok: true };
+  };
+
+  const deleteCustomerReview: StoreContextValue['deleteCustomerReview'] = async (reviewId) => {
+    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+      return { ok: false, error: 'صلاحية الإدارة أو الكاشير فقط.' };
+    }
+    persistAndBroadcast((prev) => ({
+      ...prev,
+      reviews: prev.reviews.filter((r) => r.id !== reviewId),
+    }));
+    try {
+      await apiFetch(`/api/reviews/${encodeURIComponent(reviewId)}`, { method: 'DELETE' });
+    } catch {
+      // ignore offline
+    }
     return { ok: true };
   };
 
@@ -3209,10 +3459,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const clamped = Math.min(5, Math.max(1, Math.round(rating)));
     const cleanComment = comment.trim() || 'أكل ممتاز وتوصيل سريع';
     const itemIds = Array.from(new Set(target.items.map((i) => i.productId)));
+    const branchObj = state.branches.find((b) => b.id === target.branchId);
 
     const newRev: CustomerReview = {
       id: `rev_${Date.now()}`,
       authorName: currentUser?.name || target.customerName,
+      branchId: target.branchId,
+      branchName: target.branchName,
+      googleLink: branchObj?.branch_maps_link,
       rating: clamped,
       comment: cleanComment,
       orderId,
@@ -3220,6 +3474,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       source: 'order_popup',
       createdAt: new Date().toISOString(),
     };
+
+    markOrderRatingPrompted(orderId);
 
     persistAndBroadcast((prev) => {
       const nextRatings = { ...prev.itemRatings };
@@ -3238,6 +3494,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         orders: prev.orders.map((o) => (o.id === orderId ? { ...o, isRated: true } : o)),
       };
     });
+
+    void apiFetch('/api/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newRev),
+    }).catch(() => {});
+
+    void apiFetch(`/api/orders/${encodeURIComponent(orderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isRated: true }),
+    }).catch(() => {});
 
     return { ok: true };
   };
@@ -3697,39 +3965,42 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: 'يرجى كتابة الاسم ورقم موبايل مصري صحيح (11 رقم).' };
     }
     const branch = state.branches.find((b) => b.id === input.branchId);
-    const table = state.tables.find((t) => t.id === input.tableId);
-    const hasSlotConflict = state.reservations.some(
-      (r) =>
-        r.tableId === input.tableId &&
-        r.branchId === input.branchId &&
-        r.status !== 'cancelled' &&
-        r.date === input.date &&
-        r.time === input.time
-    );
-    if (!branch || !table || table.status !== 'available' || hasSlotConflict) {
-      return { ok: false, error: 'الطاولة المختارة محجوزة أو غير متاحة حالياً.' };
+    const table = state.tables.find((t) => t.id === input.tableId) || state.tables.find((t) => t.branchId === input.branchId);
+    if (!branch) {
+      return { ok: false, error: 'يرجى اختيار الفرع أولاً.' };
     }
 
     const reqDeposit = state.restaurantSettings.requireTableDeposit;
     const depositAmount = reqDeposit ? state.restaurantSettings.tableDepositAmount : 0;
     const now = new Date().toISOString();
+    const partySize = Math.max(1, Math.min(1000, Math.round(Number(input.partySize) || 1)));
+    const tableCount = Math.max(1, Math.min(100, Math.round(Number(input.tableCount) || 1)));
+
     const reservation: TableReservation = {
       id: `res_${Date.now()}`,
-      code: `#TB-${String(Date.now()).slice(-4)}`,
+      code: `RES-${String(Date.now()).slice(-4)}`,
       customerUid: currentUser?.uid,
       customerName: input.customerName.trim(),
       customerPhone: input.customerPhone.trim(),
+      extraPhone: input.extraPhone?.trim() || undefined,
+      whatsappNumber: input.whatsappNumber?.trim() || undefined,
       branchId: branch.id,
       branchName: branch.name,
-      tableId: table.id,
-      tableNumber: table.tableNumber,
-      seats: table.seats,
+      tableId: table?.id || `tbl_${branch.id}_1`,
+      tableNumber: table?.tableNumber || 1,
+      seats: partySize,
+      tableCount,
       date: input.date,
       time: input.time,
-      partySize: Math.max(1, input.partySize),
+      partySize,
+      lat: input.lat,
+      lng: input.lng,
       requireDeposit: reqDeposit,
       depositAmount,
       depositPaymentMethod: input.depositPaymentMethod,
+      depositSenderPhone: input.depositSenderPhone?.trim() || undefined,
+      depositSenderName: input.depositSenderName?.trim() || undefined,
+      depositProofUrl: input.depositProofUrl || undefined,
       depositRef: input.depositRef?.trim() || undefined,
       status: reqDeposit ? 'awaiting_deposit' : 'confirmed',
       notes: input.notes?.trim() || undefined,
@@ -3740,9 +4011,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     persistAndBroadcast(
       (prev) => ({
         ...prev,
-        tables: prev.tables.map((t) =>
-          t.id === table.id ? { ...t, status: 'reserved' as const } : t
-        ),
+        tables: table
+          ? prev.tables.map((t) => (t.id === table.id ? { ...t, status: 'reserved' as const } : t))
+          : prev.tables,
         reservations: [reservation, ...prev.reservations],
       }),
       undefined,
@@ -3754,6 +4025,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         reservation,
       }
     );
+
+    void apiFetch('/api/reservations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reservation),
+    }).catch(() => {});
 
     return { ok: true, reservation };
   };
@@ -4021,17 +4298,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!hasPermission(currentUser, 'manageLoyalty')) {
       return { ok: false, error: 'صلاحية إدارة كارت الولاء مطلوبة.' };
     }
-    persistAndBroadcast((prev) => ({
-      ...prev,
-      loyaltySettings: {
-        ...prev.loyaltySettings,
-        ...updates,
-        orders_needed: Math.max(
-          1,
-          Math.min(20, Math.round(updates.orders_needed ?? prev.loyaltySettings.orders_needed))
-        ),
-      },
-    }));
+    persistAndBroadcast((prev) => {
+      const nextNeeded =
+        updates.orders_needed === null
+          ? null
+          : updates.orders_needed !== undefined
+          ? Math.max(1, Math.round(updates.orders_needed))
+          : prev.loyaltySettings.orders_needed;
+      return {
+        ...prev,
+        loyaltySettings: {
+          ...prev.loyaltySettings,
+          ...updates,
+          orders_needed: nextNeeded,
+        },
+      };
+    });
     return { ok: true };
   };
 
@@ -4064,6 +4346,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
     }));
     return { ok: true };
+  };
+
+  const saveConfigToServer: StoreContextValue['saveConfigToServer'] = async (partialConfig) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    try {
+      const res = await apiFetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(partialConfig),
+      });
+      if (!res.ok) {
+        return { ok: false, error: 'تعذر حفظ الإعدادات على الخادم.' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم.' };
+    }
   };
 
   const saveBrandingToServer: StoreContextValue['saveBrandingToServer'] = async ({
@@ -4347,6 +4648,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         authToken,
         isGuestSession,
         authReady,
+        needsNameCompletion,
+        completeProfileName,
         signInWithCredentials,
         loginWithServer,
         registerWithServer,
@@ -4362,6 +4665,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         clearCart,
         placeOrder,
         advanceOrderStatus,
+        confirmClosedOrder,
         assignOrderToDelivery,
         confirmOrderWhatsapp,
         autoCancelExpiredWhatsappOrders,
@@ -4369,7 +4673,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         verifyOrderPayment,
         rejectOrderPayment,
         addCustomerReview,
+        deleteCustomerReview,
         submitOrderFoodRating,
+        promptedRatingIds,
+        markOrderRatingPrompted,
         addCategory,
         updateCategory,
         deleteCategory,
@@ -4404,6 +4711,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateUserPermissions,
         updateLoyaltySettings,
         updateRestaurantSettings,
+        saveConfigToServer,
         saveBrandingToServer,
         deleteBrandingLogo,
         saveWelcomeMessageToServer,

@@ -79,12 +79,16 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [additionalPhone, setAdditionalPhone] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [landline, setLandline] = useState('');
+  const [orderType, setOrderType] = useState<'delivery' | 'pickup'>('delivery');
+  const [pickupTime, setPickupTime] = useState('');
   const [branchId, setBranchId] = useState(preselectedBranchId || branches[0]?.id || 'downtown');
   const [deliveryZoneId, setDeliveryZoneId] = useState<string>('');
   const [writtenAddress, setWrittenAddress] = useState('');
   const [deliveryLat, setDeliveryLat] = useState<number | undefined>(undefined);
   const [deliveryLng, setDeliveryLng] = useState<number | undefined>(undefined);
+  const [deliveryEta, setDeliveryEta] = useState<string>('');
   const [orderNotes, setOrderNotes] = useState('');
 
   // Coupon state
@@ -157,6 +161,12 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     const srcName = savedCustomerProfile?.name || currentUser?.name || '';
     const srcPhone = savedCustomerProfile?.phone || currentUser?.phone || '';
     const srcAdditional = savedCustomerProfile?.additionalPhone || currentUser?.additionalPhone || '';
+    const srcWhatsapp =
+      savedCustomerProfile?.whatsappNumber ||
+      currentUser?.whatsappNumber ||
+      savedCustomerProfile?.phone ||
+      currentUser?.phone ||
+      '';
     const srcLandline = savedCustomerProfile?.landline || currentUser?.landline || '';
     const srcAddress = savedCustomerProfile?.writtenAddress || currentUser?.savedAddress || '';
     const srcBranch = savedCustomerProfile?.preferredBranchId || currentUser?.preferredBranchId || '';
@@ -166,6 +176,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     if (srcName) setCustomerName((prev) => prev || srcName);
     if (srcPhone) setPhone((prev) => prev || srcPhone);
     if (srcAdditional) setAdditionalPhone((prev) => prev || srcAdditional);
+    if (srcWhatsapp) setWhatsappNumber((prev) => prev || srcWhatsapp);
     if (srcLandline) setLandline((prev) => prev || srcLandline);
     if (srcAddress) setWrittenAddress((prev) => prev || srcAddress);
     if (srcBranch && branches.some((b) => b.id === srcBranch)) {
@@ -180,7 +191,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const activePhone = phone.trim() || currentUser?.phone || '';
   const loyaltyCard = getLoyaltyCardForPhone(activePhone);
   const isRewardUnlocked = canApplyLoyaltyRewardForPhone(activePhone);
-  const totalNeeded = Math.max(1, loyaltySettings.orders_needed || 5);
+  const hasLoyaltyTarget =
+    typeof loyaltySettings.orders_needed === 'number' && loyaltySettings.orders_needed > 0;
+  const totalNeeded = hasLoyaltyTarget ? Number(loyaltySettings.orders_needed) : 0;
   const rewardDesc = describeLoyaltyReward(loyaltySettings, menuItems);
 
   const rawSubtotal = useMemo(
@@ -196,10 +209,15 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     [appliedCouponCode, rawSubtotal, coupons, lang, cart]
   );
 
+  const isPickup = orderType === 'pickup';
   const selectedZone = activeZones.find((z) => z.id === deliveryZoneId);
-  const isOutsideZone = deliveryZones.length > 0 && (deliveryZoneId === 'outside' || !selectedZone);
-  const belowMinOrder = Boolean(selectedZone && rawSubtotal < selectedZone.minOrder);
-  const deliveryFee = selectedZone ? selectedZone.deliveryFee : PAYMENT_GATEWAY_CONFIG.defaultDeliveryFee;
+  const isOutsideZone =
+    !isPickup && deliveryZones.length > 0 && (deliveryZoneId === 'outside' || !selectedZone);
+  const deliveryFee = isPickup
+    ? 0
+    : selectedZone
+    ? selectedZone.deliveryFee
+    : PAYMENT_GATEWAY_CONFIG.defaultDeliveryFee;
 
   const totals = useMemo(
     () =>
@@ -220,10 +238,17 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     ? `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`
     : '';
 
+  const brandNameAr = restaurantSettings.heroTitleAr || BRAND.name;
+  const brandNameEn = restaurantSettings.heroTitleEn || BRAND.englishName;
   const hotline = restaurantSettings.hotline || BRAND.hotline;
   const vfCashNumber = restaurantSettings.vodafoneCashNumber || BRAND.vodafoneCashNumber;
   const instaPayNumber = restaurantSettings.instaPayNumber || BRAND.instaPayNumber;
-  const isClosedBlocked = !openStatus.isOpen;
+  const gwConfig = restaurantSettings.paymentGateways;
+  const activeOnlineGateways = [
+    gwConfig?.kashier?.enabled ? { id: 'kashier', label: 'Kashier', test: gwConfig.kashier.testMode } : null,
+    gwConfig?.paymob?.enabled ? { id: 'paymob', label: 'Paymob', test: gwConfig.paymob.testMode } : null,
+    gwConfig?.fawry?.enabled ? { id: 'fawry', label: 'Fawry', test: gwConfig.fawry.testMode } : null,
+  ].filter(Boolean) as { id: string; label: string; test: boolean }[];
 
   const handleApplyCoupon = () => {
     setCouponError('');
@@ -241,7 +266,11 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     name: string;
     phoneVal: string;
     extraPhone?: string;
+    whatsappVal?: string;
     landlineVal?: string;
+    ordType?: 'delivery' | 'pickup';
+    pickTime?: string;
+    etaVal?: string;
     branch: string;
     zoneName?: string;
     address: string;
@@ -270,14 +299,18 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     if (isEn) {
       const lines = [
         opts.code
-          ? `New Order from ${BRAND.englishName} (${opts.code})`
-          : `New Order from ${BRAND.englishName}`,
+          ? `New Order from ${brandNameEn} (${opts.code})`
+          : `New Order from ${brandNameEn}`,
+        `Order Type: ${opts.ordType === 'pickup' ? 'Pickup from Restaurant' : 'Delivery'}`,
+        ...(opts.ordType === 'pickup' && opts.pickTime ? [`Pickup Time: ${opts.pickTime}`] : []),
         `Customer Name: ${opts.name || 'Not specified'}`,
         `Phone: ${opts.phoneVal || 'Not specified'}${opts.extraPhone ? ` / ${opts.extraPhone}` : ''}`,
       ];
+      if (opts.whatsappVal?.trim()) lines.push(`WhatsApp: ${opts.whatsappVal.trim()}`);
       if (opts.landlineVal?.trim()) lines.push(`Landline: ${opts.landlineVal.trim()}`);
       lines.push(`Branch: ${opts.branch}`);
-      if (opts.zoneName) lines.push(`Delivery Zone: ${opts.zoneName}`);
+      if (opts.ordType !== 'pickup' && opts.zoneName) lines.push(`Delivery Zone: ${opts.zoneName}`);
+      if (opts.ordType !== 'pickup' && opts.etaVal) lines.push(`Estimated Delivery: ${opts.etaVal}`);
       lines.push(`Items:`, ...itemLines, `Subtotal: ${formatEgp(opts.subtotalAmount, 'en')}`);
       lines.push(`Delivery Fee: ${formatEgp(opts.deliveryFeeAmount, 'en')}`);
       if (opts.couponCodeVal && (opts.couponDiscountAmount || 0) > 0) {
@@ -292,9 +325,11 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       }
       lines.push(`Total: ${formatEgp(opts.totalAmount, 'en')}`);
       lines.push(`Payment Method: ${PAYMENT_METHOD_LABELS_EN[opts.payMethod]}`);
-      lines.push(`Written Address: ${opts.address || 'Not specified'}`);
+      if (opts.ordType !== 'pickup') {
+        lines.push(`Written Address: ${opts.address || 'Not specified'}`);
+      }
       lines.push(`Customer Notes: ${opts.notes?.trim() || 'None'}`);
-      if (opts.mapLink) {
+      if (opts.ordType !== 'pickup' && opts.mapLink) {
         lines.push(`Map Location: ${opts.mapLink}`);
       }
       return lines.join('\n');
@@ -302,14 +337,18 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
 
     const lines = [
       opts.code
-        ? `طلب جديد من ${BRAND.name} (${opts.code})`
-        : `طلب جديد من ${BRAND.name}`,
+        ? `طلب جديد من ${brandNameAr} (${opts.code})`
+        : `طلب جديد من ${brandNameAr}`,
+      `نوع الطلب: ${opts.ordType === 'pickup' ? 'استلام من المطعم' : 'دليفري'}`,
+      ...(opts.ordType === 'pickup' && opts.pickTime ? [`وقت الاستلام: ${opts.pickTime}`] : []),
       `اسم العميل: ${opts.name || 'غير محدد'}`,
       `رقم التليفون: ${opts.phoneVal || 'غير محدد'}${opts.extraPhone ? ` / ${opts.extraPhone}` : ''}`,
     ];
+    if (opts.whatsappVal?.trim()) lines.push(`واتساب: ${opts.whatsappVal.trim()}`);
     if (opts.landlineVal?.trim()) lines.push(`رقم أرضي: ${opts.landlineVal.trim()}`);
     lines.push(`الفرع: ${opts.branch}`);
-    if (opts.zoneName) lines.push(`منطقة التوصيل: ${opts.zoneName}`);
+    if (opts.ordType !== 'pickup' && opts.zoneName) lines.push(`منطقة التوصيل: ${opts.zoneName}`);
+    if (opts.ordType !== 'pickup' && opts.etaVal) lines.push(`الوقت المتوقع للتوصيل: ${opts.etaVal}`);
     lines.push(`الاصناف:`, ...itemLines, `المجموع: ${formatEgp(opts.subtotalAmount, 'ar')}`);
     lines.push(`رسوم التوصيل: ${formatEgp(opts.deliveryFeeAmount, 'ar')}`);
     if (opts.couponCodeVal && (opts.couponDiscountAmount || 0) > 0) {
@@ -324,9 +363,11 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     }
     lines.push(`الإجمالي النهائي: ${formatEgp(opts.totalAmount, 'ar')}`);
     lines.push(`طريقة الدفع: ${PAYMENT_METHOD_LABELS[opts.payMethod]}`);
-    lines.push(`العنوان المكتوب: ${opts.address || 'غير محدد'}`);
+    if (opts.ordType !== 'pickup') {
+      lines.push(`العنوان المكتوب: ${opts.address || 'غير محدد'}`);
+    }
     lines.push(`ملاحظات العميل: ${opts.notes?.trim() || 'لا يوجد'}`);
-    if (opts.mapLink) {
+    if (opts.ordType !== 'pickup' && opts.mapLink) {
       lines.push(`الموقع على الخريطة: ${opts.mapLink}`);
     }
     return lines.join('\n');
@@ -445,31 +486,17 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     e.preventDefault();
     setFormError('');
 
-    if (isClosedBlocked) {
+    if (!isPickup && isOutsideZone) {
       setFormError(
         t(
-          `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}`,
-          `Restaurant is closed now, opens at ${openStatus.openTimeFormattedEn}`
+          'خارج نطاق التوصيل - يمكنك الاستلام من المطعم',
+          'Outside delivery area - you can switch to Pickup from Restaurant.'
         )
       );
       return;
     }
 
-    if (isOutsideZone) {
-      setFormError(
-        t('عذراً، التوصيل غير متاح لمنطقتك حالياً', 'Sorry, delivery is currently unavailable in your area.')
-      );
-      return;
-    }
-
-    if (belowMinOrder && selectedZone) {
-      setFormError(
-        t('أضف أصناف أخرى لإكمال الطلب', 'Add more items to complete your order')
-      );
-      return;
-    }
-
-    if (!hasMapLocation) {
+    if (!isPickup && !hasMapLocation) {
       setFormError(
         t(
           'من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة',
@@ -479,11 +506,18 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       return;
     }
 
+    const effectiveAddress = isPickup
+      ? writtenAddress.trim() || t('استلام من المطعم', 'Pickup from Restaurant')
+      : writtenAddress;
+
     const validationError = validateCheckoutForm({
       customerName,
       phone,
       additionalPhone,
-      writtenAddress,
+      whatsappNumber,
+      orderType,
+      pickupTime,
+      writtenAddress: effectiveAddress,
       branchId,
       paymentMethod,
       paymentSenderPhone,
@@ -502,11 +536,11 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     if (paymentMethod === 'online_card') {
       setSubmitPhase(t('جاري تجهيز جلسة الدفع الإلكتروني...', 'Preparing payment gateway session...'));
       const gwRes = await processOnlinePayment({
-        orderCode: `GB-${String(Date.now()).slice(-4)}`,
+        orderCode: `ORD-${String(Date.now()).slice(-4)}`,
         amount: totals.total,
         currency: 'EGP',
         customerName,
-        customerEmail: currentUser?.email || 'guest@alnimr.eg',
+        customerEmail: currentUser?.email || 'guest@restaurant.local',
         customerPhone: phone,
         branchId,
       });
@@ -518,11 +552,15 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
       customerName,
       phone,
       additionalPhone,
+      whatsappNumber: whatsappNumber.trim() || phone.trim(),
       landline: landline.trim() || undefined,
-      writtenAddress,
-      deliveryLat,
-      deliveryLng,
-      deliveryZoneId: selectedZone?.id,
+      orderType,
+      pickupTime: isPickup ? pickupTime.trim() || undefined : undefined,
+      writtenAddress: effectiveAddress,
+      deliveryLat: isPickup ? undefined : deliveryLat,
+      deliveryLng: isPickup ? undefined : deliveryLng,
+      deliveryZoneId: isPickup ? undefined : selectedZone?.id,
+      deliveryEta: isPickup ? undefined : deliveryEta || selectedZone?.deliveryTime,
       branchId,
       paymentMethod,
       paymentRefNumber,
@@ -577,21 +615,47 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
             )}
           </p>
 
+          {confirmedOrder.placedWhileClosed && (
+            <div className="mt-3 rounded-xl border border-[#D4A43A]/45 bg-[#D4A43A]/12 px-3 py-2 text-xs font-extrabold text-[#9C6F14]">
+              {t(
+                'تم إرسال طلبك أثناء الإغلاق — بانتظار تأكيد المطعم عند الافتتاح.',
+                'Sent while closed — awaiting restaurant confirmation at opening.'
+              )}
+            </div>
+          )}
+
           <div
             className={`mt-6 space-y-2 rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 ${
               lang === 'en' ? 'text-left' : 'text-right'
             } text-xs`}
           >
             <div className="flex justify-between">
+              <span className="text-[#12100E]/65">{t('نوع الطلب', 'Order Type')}</span>
+              <span className="font-bold text-[#12100E]">
+                {confirmedOrder.orderType === 'pickup'
+                  ? t('استلام من المطعم', 'Pickup from Restaurant')
+                  : t('دليفري', 'Delivery')}
+                {confirmedOrder.orderType === 'pickup' && confirmedOrder.pickupTime
+                  ? ` (${confirmedOrder.pickupTime})`
+                  : ''}
+              </span>
+            </div>
+            <div className="flex justify-between">
               <span className="text-[#12100E]/65">{t('الإجمالي النهائي', 'Final Total')}</span>
               <span className="font-mono-num font-black text-[#12100E]">
                 {formatEgp(confirmedOrder.total, lang)}
               </span>
             </div>
-            {confirmedOrder.deliveryZoneName && (
+            {confirmedOrder.orderType !== 'pickup' && confirmedOrder.deliveryZoneName && (
               <div className="flex justify-between">
                 <span className="text-[#12100E]/65">{t('منطقة التوصيل', 'Delivery Zone')}</span>
                 <span className="font-bold text-[#12100E]">{confirmedOrder.deliveryZoneName}</span>
+              </div>
+            )}
+            {confirmedOrder.orderType !== 'pickup' && confirmedOrder.deliveryEta && (
+              <div className="flex justify-between">
+                <span className="text-[#12100E]/65">{t('الوقت المتوقع للتوصيل', 'Estimated Delivery')}</span>
+                <span className="font-bold text-[#9C6F14]">{confirmedOrder.deliveryEta}</span>
               </div>
             )}
             {(confirmedOrder.couponDiscount || 0) > 0 && (
@@ -655,7 +719,11 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   name: confirmedOrder.customerName,
                   phoneVal: confirmedOrder.phone,
                   extraPhone: confirmedOrder.additionalPhone,
+                  whatsappVal: confirmedOrder.whatsappNumber,
                   landlineVal: confirmedOrder.landline,
+                  ordType: confirmedOrder.orderType,
+                  pickTime: confirmedOrder.pickupTime,
+                  etaVal: confirmedOrder.deliveryEta,
                   branch:
                     lang === 'en'
                       ? confirmedOrder.branchNameEn || confirmedOrder.branchName
@@ -723,13 +791,13 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   return (
     <form onSubmit={handleSubmitOrder} className="space-y-6 pb-10">
       {!openStatus.isOpen && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#9E1C22]/30 bg-[#9E1C22]/10 p-4 text-xs font-extrabold text-[#9E1C22]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D4A43A]/45 bg-[#D4A43A]/12 p-4 text-xs font-extrabold text-[#9C6F14]">
           <div className="flex items-center gap-2">
             <Clock className="h-4 w-4 shrink-0" />
             <span>
               {t(
-                `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}`,
-                `Restaurant is closed now, opens at ${openStatus.openTimeFormattedEn}`
+                'المطعم مغلق الآن - يمكنك إرسال طلبك وسيتم تأكيده والتواصل معك عند الافتتاح',
+                'Restaurant is closed now — you can submit your order and it will be confirmed when we open.'
               )}
             </span>
           </div>
@@ -882,6 +950,32 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               </button>
             </div>
 
+            {/* Delivery vs Pickup Toggle */}
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-1.5">
+              <button
+                type="button"
+                onClick={() => setOrderType('delivery')}
+                className={`rounded-lg py-2.5 text-xs font-black transition ${
+                  !isPickup
+                    ? 'bg-[#0D0C0B] text-[#D4A43A] shadow-sm'
+                    : 'text-[#12100E]/70 hover:text-[#12100E]'
+                }`}
+              >
+                {t('دليفري (توصيل للمنزل)', 'Delivery')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderType('pickup')}
+                className={`rounded-lg py-2.5 text-xs font-black transition ${
+                  isPickup
+                    ? 'bg-[#0D0C0B] text-[#D4A43A] shadow-sm'
+                    : 'text-[#12100E]/70 hover:text-[#12100E]'
+                }`}
+              >
+                {t('استلام من المطعم', 'Pickup from Restaurant')}
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
@@ -907,6 +1001,20 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   required
                   value={phone}
                   onChange={(e) => handlePhoneInputChange(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم الواتساب (للمتابعة)', 'WhatsApp Number')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
                   placeholder="01XXXXXXXXX"
                   className="gb-input text-left font-mono-num"
                 />
@@ -940,7 +1048,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
                   {t('الفرع الأقرب', 'Nearest Branch')} <span className="text-[#9E1C22]">*</span>
                 </label>
@@ -978,62 +1086,85 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               </div>
             )}
 
-            {/* Delivery Zone Selector */}
-            {deliveryZones.length > 0 && (
+            {isPickup ? (
               <div>
-                <label className="mb-1 block text-xs font-extrabold text-[#12100E]">
-                  {t('منطقة التوصيل', 'Delivery Zone')} <span className="text-[#9E1C22]">*</span>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('موعد الاستلام المفضل (اختياري)', 'Preferred Pickup Time (Optional)')}
                 </label>
-                <select
-                  value={deliveryZoneId}
-                  onChange={(e) => setDeliveryZoneId(e.target.value)}
+                <input
+                  type="text"
+                  value={pickupTime}
+                  onChange={(e) => setPickupTime(e.target.value)}
+                  placeholder={t('مثال: خلال 20 دقيقة أو 8:30 مساءً', 'e.g., In 20 mins or 8:30 PM')}
                   className="gb-input"
-                >
-                  {activeZones.map((z) => (
-                    <option key={z.id} value={z.id}>
-                      {lang === 'en' ? z.nameEn || z.name : z.name} —{' '}
-                      {t(
-                        `التوصيل ${z.deliveryFee} ج · ${z.deliveryTime}`,
-                        `Fee ${z.deliveryFee} EGP · ${z.deliveryTimeEn || z.deliveryTime}`
-                      )}
-                    </option>
-                  ))}
-                  <option value="outside">
-                    {t('منطقة أخرى خارج نطاق التوصيل', 'Other Area (Outside Coverage)')}
-                  </option>
-                </select>
-
-                {isOutsideZone && (
-                  <p className="mt-1.5 rounded-lg border border-[#9E1C22]/25 bg-[#9E1C22]/10 px-3 py-2 text-xs font-extrabold text-[#9E1C22]">
-                    {t('عذراً، التوصيل غير متاح لمنطقتك حالياً', 'Sorry, delivery is not available in your area.')}
-                  </p>
-                )}
-
-                {!isOutsideZone && belowMinOrder && selectedZone && (
-                  <p className="mt-1.5 rounded-lg border border-[#9E1C22]/25 bg-[#9E1C22]/10 px-3 py-2 text-xs font-extrabold text-[#9E1C22]">
-                    {t('أضف أصناف أخرى لإكمال الطلب', 'Add more items to complete your order')}
-                  </p>
-                )}
+                />
               </div>
-            )}
+            ) : (
+              <>
+                {/* Delivery Zone Selector */}
+                {deliveryZones.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-xs font-extrabold text-[#12100E]">
+                      {t('منطقة التوصيل', 'Delivery Zone')} <span className="text-[#9E1C22]">*</span>
+                    </label>
+                    <select
+                      value={deliveryZoneId}
+                      onChange={(e) => setDeliveryZoneId(e.target.value)}
+                      className="gb-input"
+                    >
+                      {activeZones.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {lang === 'en' ? z.nameEn || z.name : z.name} —{' '}
+                          {t(
+                            `التوصيل ${z.deliveryFee} ج · ${z.deliveryTime}`,
+                            `Fee ${z.deliveryFee} EGP · ${z.deliveryTimeEn || z.deliveryTime}`
+                          )}
+                        </option>
+                      ))}
+                      <option value="outside">
+                        {t('منطقة أخرى خارج نطاق التوصيل', 'Other Area (Outside Coverage)')}
+                      </option>
+                    </select>
 
-            <div>
-              <label className="mb-1 block text-xs font-extrabold text-[#12100E]">
-                {t('العنوان التفصيلي مكتوباً', 'Full Written Address')}{' '}
-                <span className="text-[#9E1C22]">*</span> {t('(إلزامي)', '(Required)')}
-              </label>
-              <textarea
-                rows={2}
-                required
-                value={writtenAddress}
-                onChange={(e) => setWrittenAddress(e.target.value)}
-                placeholder={t(
-                  'اكتب الشارع، رقم العمارة، الدور، الشقة، وأقرب علامة مميزة',
-                  'Street, building number, floor, apartment, and nearest landmark'
+                    {isOutsideZone && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/10 px-3 py-2.5 text-xs font-extrabold text-[#9E1C22]">
+                        <span>
+                          {t(
+                            'خارج نطاق التوصيل - يمكنك الاستلام من المطعم',
+                            'Outside delivery coverage - you can pick up from the restaurant'
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setOrderType('pickup')}
+                          className="rounded-lg bg-[#0D0C0B] px-3 py-1.5 text-[11px] font-black text-[#D4A43A]"
+                        >
+                          {t('التحويل للاستلام من المطعم', 'Switch to Pickup')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
-                className="gb-input resize-none"
-              />
-            </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-extrabold text-[#12100E]">
+                    {t('العنوان التفصيلي مكتوباً', 'Full Written Address')}{' '}
+                    <span className="text-[#9E1C22]">*</span> {t('(إلزامي)', '(Required)')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    required={!isPickup}
+                    value={writtenAddress}
+                    onChange={(e) => setWrittenAddress(e.target.value)}
+                    placeholder={t(
+                      'اكتب الشارع، رقم العمارة، الدور، الشقة، وأقرب علامة مميزة',
+                      'Street, building number, floor, apartment, and nearest landmark'
+                    )}
+                    className="gb-input resize-none"
+                  />
+                </div>
+              </>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
@@ -1064,34 +1195,45 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
             </label>
           </section>
 
-          {/* 3. Always-Visible Interactive OpenStreetMap Pin */}
-          <section className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-            <div>
-              <h2 className="flex items-center gap-1.5 text-base font-black text-[#12100E]">
-                <MapPin className="h-4.5 w-4.5 text-[#9C6F14]" />
-                <span>{t('موقع التوصيل على الخريطة', 'Delivery Location on Map')}</span>
-              </h2>
-              <p className="mt-0.5 text-xs text-[#12100E]/65">
-                {t(
-                  'اسحب الدبوس بإيدك أو اضغط على بيتك على الخريطة مباشرة (ويمكنك استخدام زر تحديد الموقع اختيارياً).',
-                  'Click anywhere on the map or drag the pin to your exact location (GPS button is optional).'
-                )}
-              </p>
-            </div>
+          {/* 3. Always-Visible Interactive OpenStreetMap Pin (hidden for pickup) */}
+          {!isPickup && (
+            <section className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+              <div>
+                <h2 className="flex items-center gap-1.5 text-base font-black text-[#12100E]">
+                  <MapPin className="h-4.5 w-4.5 text-[#9C6F14]" />
+                  <span>{t('موقع التوصيل على الخريطة', 'Delivery Location on Map')}</span>
+                </h2>
+                <p className="mt-0.5 text-xs text-[#12100E]/65">
+                  {t(
+                    'اسحب الدبوس بإيدك أو اضغط على بيتك على الخريطة مباشرة (ويمكنك استخدام زر تحديد الموقع اختيارياً).',
+                    'Click anywhere on the map or drag the pin to your exact location (GPS button is optional).'
+                  )}
+                </p>
+              </div>
 
-            <DeliveryMap
-              lat={deliveryLat}
-              lng={deliveryLng}
-              onChangeLocation={(lat, lng) => {
-                setDeliveryLat(lat);
-                setDeliveryLng(lng);
-              }}
-              onClearLocation={() => {
-                setDeliveryLat(undefined);
-                setDeliveryLng(undefined);
-              }}
-            />
-          </section>
+              <DeliveryMap
+                lat={deliveryLat}
+                lng={deliveryLng}
+                branchLat={selectedBranch?.branch_lat}
+                branchLng={selectedBranch?.branch_lng}
+                branchName={
+                  lang === 'en'
+                    ? selectedBranch?.nameEn || selectedBranch?.name
+                    : selectedBranch?.name
+                }
+                onEtaCalculated={(eta) => setDeliveryEta(eta)}
+                onChangeLocation={(lat, lng) => {
+                  setDeliveryLat(lat);
+                  setDeliveryLng(lng);
+                }}
+                onClearLocation={() => {
+                  setDeliveryLat(undefined);
+                  setDeliveryLng(undefined);
+                  setDeliveryEta('');
+                }}
+              />
+            </section>
+          )}
 
           {/* 4. Dynamic Payment Method Selection */}
           <section className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
@@ -1270,10 +1412,15 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   <Lock className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#9C6F14]" />
                   <div>
                     <p className="text-xs font-extrabold text-[#12100E]">
-                      {t(
-                        'بوابة الدفع الإلكتروني بالبطاقة (Paymob / Kashier / Stripe)',
-                        'Online Card Payment Gateway'
-                      )}
+                      {activeOnlineGateways.length > 0
+                        ? t(
+                            `بوابات الدفع المفعّلة: ${activeOnlineGateways.map((g) => g.label).join(' / ')}`,
+                            `Active Gateways: ${activeOnlineGateways.map((g) => g.label).join(' / ')}`
+                          )
+                        : t(
+                            'بوابة الدفع الإلكتروني بالبطاقة (Kashier / Paymob / Fawry)',
+                            'Online Card Payment Gateway (Kashier / Paymob / Fawry)'
+                          )}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-[#12100E]/70">
                       {t(
@@ -1281,6 +1428,18 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                         'For security, card numbers and CVV are never entered or stored in this app.'
                       )}
                     </p>
+                    {activeOnlineGateways.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {activeOnlineGateways.map((g) => (
+                          <span
+                            key={g.id}
+                            className="rounded-lg border border-[#D4A43A]/40 bg-white px-2.5 py-1 text-[11px] font-black text-[#12100E]"
+                          >
+                            {g.label} {g.test ? `(${t('تجريبي', 'Test')})` : `(${t('مباشر', 'Live')})`}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1325,16 +1484,20 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                   {t('كارت الولاء — Loyalty Card', 'Loyalty Card')}
                 </h2>
               </div>
-              <span className="font-mono-num text-xs font-black text-[#D4A43A]">
-                {loyaltyCard.is_reward_unlocked
-                  ? `${totalNeeded}/${totalNeeded} 🎁`
-                  : `${Math.min(totalNeeded, loyaltyCard.stamps_count)}/${totalNeeded}`}
-              </span>
+              {hasLoyaltyTarget && (
+                <span className="font-mono-num text-xs font-black text-[#D4A43A]">
+                  {loyaltyCard.is_reward_unlocked
+                    ? `${totalNeeded}/${totalNeeded} 🎁`
+                    : `${Math.min(totalNeeded, loyaltyCard.stamps_count)}/${totalNeeded}`}
+                </span>
+              )}
             </div>
 
-            {!loyaltySettings.is_active ? (
+            {!loyaltySettings.is_active || !hasLoyaltyTarget ? (
               <p className="mt-2.5 text-xs text-[#FAF6EE]/65">
-                {t('برنامج كارت الولاء متوقف مؤقتاً من الإدارة.', 'Loyalty Card is paused.')}
+                {!loyaltySettings.is_active
+                  ? t('برنامج كارت الولاء متوقف مؤقتاً من الإدارة.', 'Loyalty Card is paused.')
+                  : t('لم يتم تحديد عدد طلبات المكافأة بعد.', 'Loyalty reward target is not configured yet.')}
               </p>
             ) : totals.reward.applied ? (
               <div className="mt-3 rounded-xl border border-[#D4A43A] bg-[#D4A43A]/18 p-3.5">
@@ -1509,11 +1672,8 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
             <button
               type="submit"
               disabled={
-                !hasMapLocation ||
-                Boolean(submitPhase) ||
-                isOutsideZone ||
-                belowMinOrder ||
-                isClosedBlocked
+                (!isPickup && (!hasMapLocation || isOutsideZone)) ||
+                Boolean(submitPhase)
               }
               className="w-full rounded-xl bg-[#0D0C0B] py-3.5 text-sm font-extrabold text-[#D4A43A] transition hover:bg-[#1E1A16] disabled:cursor-not-allowed disabled:opacity-45"
             >
@@ -1522,7 +1682,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                 : t('تأكيد الطلب (Confirm Order)', 'Confirm Order')}
             </button>
 
-            {!hasMapLocation && (
+            {!isPickup && !hasMapLocation && (
               <p className="text-center text-xs font-bold text-[#DC2626]">
                 {t(
                   'من فضلك حدد موقعك على الخريطة عشان الدليفري يوصلك بسرعة',
@@ -1531,20 +1691,26 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
               </p>
             )}
 
-            {hasMapLocation && !isOutsideZone && !belowMinOrder && !isClosedBlocked && (
+            {(isPickup || (hasMapLocation && !isOutsideZone)) && (
               <a
                 href={getWhatsAppUrl(
                   buildWhatsAppOrderMessage({
                     name: customerName || currentUser?.name || '',
                     phoneVal: phone,
                     extraPhone: additionalPhone,
+                    whatsappVal: whatsappNumber,
                     landlineVal: landline,
+                    ordType: orderType,
+                    pickTime: pickupTime,
+                    etaVal: deliveryEta,
                     branch:
                       lang === 'en'
                         ? selectedBranch?.nameEn || selectedBranch?.name || ''
                         : selectedBranch?.name || '',
                     zoneName: selectedZone?.name,
-                    address: writtenAddress,
+                    address: isPickup
+                      ? writtenAddress || t('استلام من المطعم', 'Pickup')
+                      : writtenAddress,
                     itemsList: cart,
                     subtotalAmount: totals.subtotal,
                     deliveryFeeAmount: totals.deliveryFee,
@@ -1558,7 +1724,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                       : undefined,
                     totalAmount: totals.total,
                     payMethod: paymentMethod,
-                    mapLink: googleMapsLink,
+                    mapLink: isPickup ? undefined : googleMapsLink,
                     notes: orderNotes,
                   }),
                   restaurantSettings.whatsappNumber

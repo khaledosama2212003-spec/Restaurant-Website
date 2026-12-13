@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Star, X } from 'lucide-react';
+import { ExternalLink, MapPin, Star, X } from 'lucide-react';
+import { BRAND } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useStore } from '../store/useStore';
 import { Order } from '../types';
 
 interface FoodRatingModalProps {
@@ -10,12 +12,16 @@ interface FoodRatingModalProps {
 }
 
 export default function FoodRatingModal({ order, onClose, onSubmit }: FoodRatingModalProps) {
+  const { branches } = useStore();
   const { lang, t } = useLanguage();
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [error, setError] = useState('');
 
   if (!order) return null;
+
+  const branchObj = branches.find((b) => b.id === order.branchId);
+  const googleMapsLink = branchObj?.branch_maps_link || BRAND.googleMapsListingUrl;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,7 +44,7 @@ export default function FoodRatingModal({ order, onClose, onSubmit }: FoodRating
             <p className="text-xs font-bold text-[#D4A43A]">
               {t(`تم توصيل الطلب ${order.code}`, `Order ${order.code} Delivered`)}
             </p>
-            <h2 className="mt-0.5 text-lg font-black">{t('قيم الأكل', 'Rate Your Food')}</h2>
+            <h2 className="mt-0.5 text-lg font-black">{t('قيم تجربتك معنا', 'Rate Your Experience')}</h2>
           </div>
           <button
             type="button"
@@ -51,10 +57,22 @@ export default function FoodRatingModal({ order, onClose, onSubmit }: FoodRating
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          <p className="text-xs font-semibold text-[#12100E]/70">
+          {/* Primary Google Maps Review CTA linked to the branch (#13) */}
+          <a
+            href={googleMapsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#D4A43A] px-4 py-3 text-sm font-black text-[#0D0C0B] shadow-sm transition hover:bg-[#E5B84B]"
+          >
+            <MapPin className="h-4.5 w-4.5" />
+            <span>{t('قيمنا على خرائط جوجل', 'Rate Us on Google Maps')}</span>
+            <ExternalLink className="h-4 w-4" />
+          </a>
+
+          <p className="text-center text-xs font-semibold text-[#12100E]/70">
             {t(
-              'رأيك يهمنا! تقييمك بالنجوم يظهر مباشرة لعملائنا على أصناف المنيو.',
-              'Your feedback matters! Your star rating updates menu item ratings directly.'
+              `أو شاركنا تقييمك للفرع (${lang === 'en' ? order.branchNameEn || order.branchName : order.branchName}) على الموقع:`,
+              `Or leave your rating for (${order.branchNameEn || order.branchName}) right here:`
             )}
           </p>
 

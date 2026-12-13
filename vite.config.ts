@@ -48,7 +48,7 @@ export default defineConfig(() => {
                 request.destination === 'image' && !url.pathname.startsWith('/api/'),
               handler: 'CacheFirst',
               options: {
-                cacheName: 'getboatk-images-v3',
+                cacheName: 'alnimr-images-v3',
                 expiration: {
                   maxEntries: 60,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -59,7 +59,7 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'getboatk-fonts-v2',
+                cacheName: 'alnimr-fonts-v2',
                 expiration: {
                   maxEntries: 15,
                   maxAgeSeconds: 60 * 60 * 24 * 365,

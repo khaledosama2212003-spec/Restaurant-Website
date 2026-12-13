@@ -6,11 +6,14 @@ import {
   LoyaltySettings,
   MenuCategory,
   MenuItem,
+  NotificationTemplate,
   OrderStatus,
+  PaymentGatewaysConfig,
   PaymentMethod,
   PaymentStatus,
   RestaurantSettings,
   RestaurantTable,
+  RolePermissionsMatrix,
   UserPermissions,
   UserRole,
 } from '../types';
@@ -22,7 +25,7 @@ export const BRAND = {
   englishName: 'Al-Nimr Restaurant',
   tagline: 'الطعم الدمشقي الفاخر... من قلب الشام لبابك',
   taglineEn: 'Authentic Damascene Taste... From Damascus to Your Door',
-  since: '1982',
+  since: '1986',
   hotline: '12554',
   whatsappDisplay: '+201012345678',
   whatsappDigits: '+201012345678',
@@ -32,10 +35,10 @@ export const BRAND = {
   googleRating: 5.0,
   vodafoneCashNumber: '01034285561',
   instaPayNumber: '01553813697',
-  adminOwnerEmail: 'admin@elmotam.com',
+  adminOwnerEmail: 'admin@alnimr.com',
 };
 
-export const BRAND_LOGO = '/src/assets/images/logo_getboatk_1796747215991.jpg';
+export const BRAND_LOGO = '/pwa-512x512.png';
 export const HERO_IMAGE = '/src/assets/images/hero_shawarma_feast_1796747216581.jpg';
 
 export const CATEGORY_IMAGES: Record<string, string> = {
@@ -52,6 +55,109 @@ export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
   is_active: true,
   orders_needed: 5,
 };
+
+export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMatrix = {
+  delivery: {
+    menu: false,
+    orders: true,
+    reservations: false,
+    customers: false,
+    reports: false,
+    settings: false,
+    reviews: false,
+    paymentGateways: false,
+    deliveryZones: false,
+  },
+  cashier: {
+    menu: false,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: false,
+    settings: false,
+    reviews: true,
+    paymentGateways: false,
+    deliveryZones: false,
+  },
+  admin: {
+    menu: true,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: true,
+    settings: true,
+    reviews: true,
+    paymentGateways: true,
+    deliveryZones: true,
+  },
+};
+
+export const DEFAULT_PAYMENT_GATEWAYS: PaymentGatewaysConfig = {
+  cash: true,
+  vodafone_cash: true,
+  instapay: true,
+  online_card: true,
+  kashier: { enabled: false, merchantId: '', testMode: true },
+  paymob: { enabled: false, iframeId: '', integrationId: '', testMode: true },
+  fawry: { enabled: false, merchantCode: '', testMode: true },
+};
+
+export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
+  {
+    id: 'tpl-confirmed',
+    titleAr: 'تم تأكيد طلبك',
+    titleEn: 'Order Confirmed',
+    messageAr: 'تم استلام وتأكيد طلبك رقم {code} وجاري تحويله للمطبخ.',
+    messageEn: 'Your order #{code} has been confirmed and sent to kitchen.',
+    triggerType: 'confirmed',
+    active: true,
+  },
+  {
+    id: 'tpl-preparing',
+    titleAr: 'جاري تجهيز طلبك',
+    titleEn: 'Preparing Your Order',
+    messageAr: 'الشيف بدأ في تحضير طلبك رقم {code} الآن.',
+    messageEn: 'Our chef is preparing your order #{code} right now.',
+    triggerType: 'preparing',
+    active: true,
+  },
+  {
+    id: 'tpl-delivering',
+    titleAr: 'طلبك في الطريق إليك',
+    titleEn: 'Order On The Way',
+    messageAr: 'المندوب خرج بالطلب رقم {code} وفي طريقه إليك الآن.',
+    messageEn: 'Our courier is on the way with your order #{code}.',
+    triggerType: 'delivering',
+    active: true,
+  },
+  {
+    id: 'tpl-nearby',
+    titleAr: 'المندوب قريب منك',
+    titleEn: 'Courier Nearby',
+    messageAr: 'المندوب على وشك الوصول لعنوانك لتسليم الطلب رقم {code}.',
+    messageEn: 'Our courier is almost at your location for order #{code}.',
+    triggerType: 'nearby',
+    active: true,
+  },
+  {
+    id: 'tpl-delivered',
+    titleAr: 'تم تسليم طلبك بالهنا والشفا',
+    titleEn: 'Order Delivered',
+    messageAr: 'تم تسليم طلبك رقم {code} بنجاح. يسعدنا تقييمك!',
+    messageEn: 'Order #{code} has been delivered. Enjoy your meal!',
+    triggerType: 'delivered',
+    active: true,
+  },
+  {
+    id: 'tpl-rating',
+    titleAr: 'رأيك يهمنا',
+    titleEn: 'We Value Your Feedback',
+    messageAr: 'نأمل أن يكون طلبك قد نال إعجابك! قيّم تجربتك معنا على خرائط جوجل.',
+    messageEn: 'Hope you enjoyed your meal! Rate us on Google Maps.',
+    triggerType: 'rating_prompt',
+    active: true,
+  },
+];
 
 export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
   hotline: BRAND.hotline,
@@ -71,8 +177,18 @@ export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
   heroTitleEn: BRAND.englishName,
   heroSubtitleAr: `${BRAND.tagline}. شاورما دمشقية على السيخ، خبز صاج محمص، وثومية أصلية تصلك ساخنة أينما كنت.`,
   heroSubtitleEn: `${BRAND.taglineEn}. Charcoal-spit Damascene shawarma, toasted saj bread, and authentic toum delivered piping hot.`,
+  splashSubtitleAr: 'الطعم الدمشقي الفاخر',
+  splashSubtitleEn: 'Authentic Damascene Taste',
+  foundingText: 'منذ 1986',
+  showFoundingText: true,
   welcomeMessageAr: 'أهلا بيك في مطعم النمر',
   brandingVersion: 1,
+  orderNumberPrefix: 'NIMR',
+  orderSequence: 1000,
+  availableTablesToShow: 10,
+  depositCustomMessage: 'برجاء تحويل العربون لتأكيد الحجز',
+  autoTranslateEnabled: true,
+  showBestSellersFirst: true,
   heroSlides: [
     {
       id: 'slide-1',
@@ -94,6 +210,10 @@ export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
     facebook: 'https://facebook.com',
     instagram: 'https://instagram.com',
     tiktok: 'https://tiktok.com',
+    youtube: '',
+    youtubeEnabled: false,
+    telegram: '',
+    telegramEnabled: false,
   },
   workingHours: {
     openTime: '12:00',
@@ -103,6 +223,9 @@ export const DEFAULT_RESTAURANT_SETTINGS: RestaurantSettings = {
   },
   requireTableDeposit: false,
   tableDepositAmount: 100,
+  rolePermissions: DEFAULT_ROLE_PERMISSIONS,
+  paymentGateways: DEFAULT_PAYMENT_GATEWAYS,
+  notificationTemplates: DEFAULT_NOTIFICATION_TEMPLATES,
   globalTheme: DEFAULT_THEME,
 };
 
@@ -285,7 +408,7 @@ export const MENU_ITEMS: MenuItem[] = [
     unit: 'وجبة',
     unitEn: 'Meal',
     isAvailable: true,
-    stockQuantity: 2,
+    stockQuantity: -1,
     sort: 6,
   },
 
@@ -588,7 +711,7 @@ export const INITIAL_DELIVERY_ZONES: DeliveryZone[] = [
     nameEn: 'Tanta — Stadium & University',
     branchId: 'all',
     deliveryFee: 30,
-    minOrder: 100,
+    minOrder: 0,
     deliveryTime: '30-45 دقيقة',
     deliveryTimeEn: '30-45 min',
     isActive: true,
@@ -599,7 +722,7 @@ export const INITIAL_DELIVERY_ZONES: DeliveryZone[] = [
     nameEn: 'Downtown, Zamalek & Garden City',
     branchId: 'downtown',
     deliveryFee: 25,
-    minOrder: 100,
+    minOrder: 0,
     deliveryTime: '25-40 دقيقة',
     deliveryTimeEn: '25-40 min',
     isActive: true,
@@ -610,7 +733,7 @@ export const INITIAL_DELIVERY_ZONES: DeliveryZone[] = [
     nameEn: 'Nasr City & Heliopolis',
     branchId: 'all',
     deliveryFee: 30,
-    minOrder: 120,
+    minOrder: 0,
     deliveryTime: '35-50 دقيقة',
     deliveryTimeEn: '35-50 min',
     isActive: true,
@@ -621,7 +744,7 @@ export const INITIAL_DELIVERY_ZONES: DeliveryZone[] = [
     nameEn: 'Imbaba, Mohandessin & Dokki',
     branchId: 'all',
     deliveryFee: 25,
-    minOrder: 90,
+    minOrder: 0,
     deliveryTime: '30-45 دقيقة',
     deliveryTimeEn: '30-45 min',
     isActive: true,
@@ -656,7 +779,7 @@ export const INITIAL_COUPONS: Coupon[] = [
 ];
 
 export function generateTablesForBranch(branchId: string, count: number): RestaurantTable[] {
-  const safeCount = Math.max(0, Math.min(80, Math.round(count)));
+  const safeCount = Math.max(0, Math.min(100, Math.round(count)));
   const tables: RestaurantTable[] = [];
   for (let i = 1; i <= safeCount; i++) {
     const seats: 2 | 4 | 6 = i % 5 === 0 ? 6 : i % 3 === 0 ? 2 : 4;
@@ -684,6 +807,8 @@ export const INITIAL_REVIEWS: CustomerReview[] = [
   {
     id: 'rev-1',
     authorName: 'أحمد محمود',
+    branchId: 'downtown',
+    branchName: 'فرع وسط البلد',
     rating: 5,
     comment: 'أحسن شاورما سوري وماريا دجاج في وسط البلد بلا منازع، التتبيلة مظبوطة والثومية أصلية والتوصيل وصل سخن جداً.',
     source: 'google_maps',
@@ -692,6 +817,8 @@ export const INITIAL_REVIEWS: CustomerReview[] = [
   {
     id: 'rev-2',
     authorName: 'سارة عبد الرحمن',
+    branchId: 'heliopolis',
+    branchName: 'فرع مصر الجديدة',
     rating: 5,
     comment: 'طلبنا صينية اللمة السورية في العزومة وكانت مشرفة جداً، الكمية وفيرة والمخلل والعيش الصاج ممتازين.',
     source: 'google_maps',
@@ -700,6 +827,8 @@ export const INITIAL_REVIEWS: CustomerReview[] = [
   {
     id: 'rev-3',
     authorName: 'كريم طارق',
+    branchId: 'nasr-city',
+    branchName: 'فرع مدينة نصر — عباس العقاد',
     rating: 5,
     comment: 'وجبة العربي دبل مع الكريسبي طعمهم خيالي ونظافة وتغليف محترمين جداً. فرع عباس العقاد سريع في التجهيز.',
     source: 'google_maps',

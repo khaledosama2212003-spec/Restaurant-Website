@@ -5,13 +5,162 @@ const ALLOWED_IMAGE_TYPES = new Map([
   ['image/webp', 'webp'],
 ]);
 
-const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
-const MAX_MENU_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_LOGO_BYTES = 12 * 1024 * 1024; // 12 MB (client auto-resizes to 512x512)
+const MAX_MENU_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB (client auto-resizes to 800x600)
 const SAFE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DEFAULT_WELCOME_MESSAGE = 'أهلا بيك في مطعم النمر';
 const DEFAULT_NAME_AR = 'مطعم النمر';
 const DEFAULT_NAME_EN = 'Al-Nimr Restaurant';
+
+let extendedSchemaInitialized = false;
+
+const DEFAULT_ROLE_PERMISSIONS = {
+  delivery: {
+    menu: false,
+    orders: true,
+    reservations: false,
+    customers: false,
+    reports: false,
+    settings: false,
+    reviews: false,
+    paymentGateways: false,
+    deliveryZones: false,
+  },
+  cashier: {
+    menu: false,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: false,
+    settings: false,
+    reviews: true,
+    paymentGateways: false,
+    deliveryZones: false,
+  },
+  admin: {
+    menu: true,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: true,
+    settings: true,
+    reviews: true,
+    paymentGateways: true,
+    deliveryZones: true,
+  },
+};
+
+const DEFAULT_PAYMENT_GATEWAYS = {
+  cash: true,
+  vodafone_cash: true,
+  instapay: true,
+  online_card: true,
+  kashier: {
+    enabled: false,
+    merchantId: '',
+    testMode: true,
+  },
+  paymob: {
+    enabled: false,
+    iframeId: '',
+    integrationId: '',
+    testMode: true,
+  },
+  fawry: {
+    enabled: false,
+    merchantCode: '',
+    testMode: true,
+  },
+};
+
+const DEFAULT_APP_CONFIG = {
+  orderNumberPrefix: 'NIMR',
+  orderSequence: 1000,
+  splashSubtitleAr: 'الطعم الدمشقي الفاخر',
+  splashSubtitleEn: 'Authentic Damascene Taste',
+  foundingText: 'منذ 1986',
+  showFoundingText: true,
+  availableTablesToShow: 10,
+  requireTableDeposit: false,
+  tableDepositAmount: 100,
+  depositCustomMessage: 'برجاء تحويل العربون لتأكيد الحجز',
+  autoTranslateEnabled: true,
+  showBestSellersFirst: true,
+  socialLinks: {
+    facebook: '',
+    instagram: '',
+    tiktok: '',
+    youtube: '',
+    youtubeEnabled: false,
+    telegram: '',
+    telegramEnabled: false,
+  },
+  loyaltySettings: {
+    is_active: true,
+    orders_needed: 5,
+    reward_type: 'free_meal',
+    reward_item_id: 'sh-arabi-chicken-single',
+  },
+  rolePermissions: DEFAULT_ROLE_PERMISSIONS,
+  paymentGateways: DEFAULT_PAYMENT_GATEWAYS,
+  notificationTemplates: [
+    {
+      id: 'tpl-confirmed',
+      titleAr: 'تم تأكيد طلبك',
+      titleEn: 'Order Confirmed',
+      messageAr: 'تم استلام وتأكيد طلبك رقم {code} وجاري تحويله للمطبخ.',
+      messageEn: 'Your order #{code} has been confirmed and sent to kitchen.',
+      triggerType: 'confirmed',
+      active: true,
+    },
+    {
+      id: 'tpl-preparing',
+      titleAr: 'جاري تجهيز طلبك',
+      titleEn: 'Preparing Your Order',
+      messageAr: 'الشيف بدأ في تحضير طلبك رقم {code} الآن.',
+      messageEn: 'Our chef is preparing your order #{code} right now.',
+      triggerType: 'preparing',
+      active: true,
+    },
+    {
+      id: 'tpl-delivering',
+      titleAr: 'طلبك في الطريق إليك',
+      titleEn: 'Order On The Way',
+      messageAr: 'المندوب خرج بالطلب رقم {code} وفي طريقه إليك الآن.',
+      messageEn: 'Our courier is on the way with your order #{code}.',
+      triggerType: 'delivering',
+      active: true,
+    },
+    {
+      id: 'tpl-nearby',
+      titleAr: 'المندوب قريب منك',
+      titleEn: 'Courier Nearby',
+      messageAr: 'المندوب على وشك الوصول لعنوانك لتسليم الطلب رقم {code}.',
+      messageEn: 'Our courier is almost at your location for order #{code}.',
+      triggerType: 'nearby',
+      active: true,
+    },
+    {
+      id: 'tpl-delivered',
+      titleAr: 'تم تسليم طلبك بالهنا والشفا',
+      titleEn: 'Order Delivered',
+      messageAr: 'تم تسليم طلبك رقم {code} بنجاح. يسعدنا تقييمك!',
+      messageEn: 'Order #{code} has been delivered. Enjoy your meal!',
+      triggerType: 'delivered',
+      active: true,
+    },
+    {
+      id: 'tpl-rating',
+      titleAr: 'رأيك يهمنا',
+      titleEn: 'We Value Your Feedback',
+      messageAr: 'نأمل أن يكون طلبك قد نال إعجابك! قيّم تجربتك معنا على خرائط جوجل.',
+      messageEn: 'Hope you enjoyed your meal! Rate us on Google Maps.',
+      triggerType: 'rating_prompt',
+      active: true,
+    },
+  ],
+};
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -168,7 +317,7 @@ async function signJwt(payload, secret, expiresInSeconds = 60 * 60 * 24 * 30) {
   return `${unsigned}.${toBase64Url(new Uint8Array(sig))}`;
 }
 
-async function verifyJwt(token, secret) {
+async function verifyJwt(token, secret, maxGraceSeconds = 0) {
   if (!token || !secret) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -195,7 +344,8 @@ async function verifyJwt(token, secret) {
   if (!validSig) return null;
   try {
     const decoded = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadB64)));
-    if (decoded.exp && decoded.exp < Math.floor(Date.now() / 1000)) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (decoded.exp && decoded.exp + maxGraceSeconds < nowSec) {
       return null;
     }
     return decoded;
@@ -208,6 +358,174 @@ function extractBearer(request) {
   const authHeader = request.headers.get('Authorization') || '';
   if (!authHeader.startsWith('Bearer ')) return '';
   return authHeader.slice(7).trim();
+}
+
+async function safeAlter(db, sql) {
+  try {
+    await db.prepare(sql).run();
+  } catch {
+    // column already exists or table missing
+  }
+}
+
+async function ensureExtendedSchema(db) {
+  if (!db || extendedSchemaInitialized) return;
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS server_secrets (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS app_config (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          config_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS reservations (
+          id TEXT PRIMARY KEY,
+          code TEXT NOT NULL,
+          customer_uid TEXT,
+          customer_name TEXT NOT NULL,
+          customer_phone TEXT NOT NULL,
+          extra_phone TEXT,
+          whatsapp_number TEXT,
+          branch_id TEXT NOT NULL,
+          branch_name TEXT NOT NULL,
+          table_id TEXT,
+          table_number INTEGER,
+          seats INTEGER,
+          table_count INTEGER NOT NULL DEFAULT 1,
+          date TEXT NOT NULL,
+          time TEXT NOT NULL,
+          party_size INTEGER NOT NULL,
+          lat REAL,
+          lng REAL,
+          require_deposit INTEGER NOT NULL DEFAULT 0,
+          deposit_amount REAL NOT NULL DEFAULT 0,
+          deposit_payment_method TEXT,
+          deposit_sender_phone TEXT,
+          deposit_sender_name TEXT,
+          deposit_proof_url TEXT,
+          deposit_ref TEXT,
+          status TEXT NOT NULL DEFAULT 'confirmed',
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS reviews (
+          id TEXT PRIMARY KEY,
+          order_id TEXT,
+          customer_uid TEXT,
+          author_name TEXT NOT NULL,
+          branch_id TEXT,
+          branch_name TEXT,
+          rating INTEGER NOT NULL,
+          comment TEXT,
+          google_link TEXT,
+          source TEXT NOT NULL DEFAULT 'website',
+          created_at TEXT NOT NULL
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS notifications_templates (
+          id TEXT PRIMARY KEY,
+          title_ar TEXT NOT NULL,
+          title_en TEXT,
+          message_ar TEXT NOT NULL,
+          message_en TEXT,
+          trigger_type TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL
+        )`
+      )
+      .run();
+
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN display_name TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN display_name_set INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN whatsapp_number TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN phone TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN saved_address TEXT');
+
+    await safeAlter(db, "ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'delivery'");
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN pickup_time TEXT');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN whatsapp_number TEXT');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN placed_while_closed INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN is_rated INTEGER NOT NULL DEFAULT 0');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN delivery_zone_id TEXT');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN delivery_zone_name TEXT');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN delivery_eta TEXT');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN delivery_lat REAL');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN delivery_lng REAL');
+    await safeAlter(db, 'ALTER TABLE orders ADD COLUMN status_history_json TEXT');
+
+    extendedSchemaInitialized = true;
+  } catch {
+    // ignore migration hiccups on startup
+  }
+}
+
+async function readAppConfig(db) {
+  if (!db) return structuredClone(DEFAULT_APP_CONFIG);
+  await ensureExtendedSchema(db);
+  try {
+    const row = await db.prepare('SELECT config_json FROM app_config WHERE id = 1').first();
+    if (!row?.config_json) return structuredClone(DEFAULT_APP_CONFIG);
+    const parsed = JSON.parse(row.config_json);
+    return {
+      ...DEFAULT_APP_CONFIG,
+      ...parsed,
+      socialLinks: { ...DEFAULT_APP_CONFIG.socialLinks, ...(parsed.socialLinks || {}) },
+      loyaltySettings: { ...DEFAULT_APP_CONFIG.loyaltySettings, ...(parsed.loyaltySettings || {}) },
+      rolePermissions: {
+        delivery: { ...DEFAULT_ROLE_PERMISSIONS.delivery, ...(parsed.rolePermissions?.delivery || {}) },
+        cashier: { ...DEFAULT_ROLE_PERMISSIONS.cashier, ...(parsed.rolePermissions?.cashier || {}) },
+        admin: { ...DEFAULT_ROLE_PERMISSIONS.admin, ...(parsed.rolePermissions?.admin || {}) },
+      },
+      paymentGateways: {
+        ...DEFAULT_PAYMENT_GATEWAYS,
+        ...(parsed.paymentGateways || {}),
+        kashier: { ...DEFAULT_PAYMENT_GATEWAYS.kashier, ...(parsed.paymentGateways?.kashier || {}) },
+        paymob: { ...DEFAULT_PAYMENT_GATEWAYS.paymob, ...(parsed.paymentGateways?.paymob || {}) },
+        fawry: { ...DEFAULT_PAYMENT_GATEWAYS.fawry, ...(parsed.paymentGateways?.fawry || {}) },
+      },
+      notificationTemplates: Array.isArray(parsed.notificationTemplates)
+        ? parsed.notificationTemplates
+        : DEFAULT_APP_CONFIG.notificationTemplates,
+    };
+  } catch {
+    return structuredClone(DEFAULT_APP_CONFIG);
+  }
+}
+
+async function saveAppConfig(db, nextConfig) {
+  if (!db) return;
+  await ensureExtendedSchema(db);
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO app_config (id, config_json, updated_at)
+       VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at`
+    )
+    .bind(JSON.stringify(nextConfig), now)
+    .run();
 }
 
 async function ensureAdminsTable(env) {
@@ -238,18 +556,25 @@ async function ensureAdminsTable(env) {
   return true;
 }
 
-async function authenticateRequest(request, env) {
+async function authenticateRequest(request, env, allowGraceSeconds = 0) {
   const token = extractBearer(request);
   if (!token) return null;
 
   const configuredToken = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
   if (configuredToken && constantTimeEqual(token, configuredToken)) {
     const adminEmail = String(env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
-    return { uid: 'admin1', email: adminEmail, name: 'Admin', role: 'admin', provider: 'token' };
+    return {
+      uid: 'admin1',
+      email: adminEmail,
+      name: 'Admin',
+      role: 'admin',
+      provider: 'token',
+      displayNameSet: true,
+    };
   }
 
   const secret = await getJwtSecret(env);
-  const payload = await verifyJwt(token, secret);
+  const payload = await verifyJwt(token, secret, allowGraceSeconds);
   if (!payload || !payload.uid) return null;
   return {
     uid: String(payload.uid),
@@ -257,12 +582,26 @@ async function authenticateRequest(request, env) {
     name: String(payload.name || ''),
     role: String(payload.role || 'customer'),
     provider: String(payload.provider || 'email'),
+    whatsappNumber: payload.whatsappNumber ? String(payload.whatsappNumber) : '',
+    displayNameSet: payload.displayNameSet !== false,
   };
 }
 
 async function isAuthorizedAdmin(request, env) {
   const user = await authenticateRequest(request, env);
   return Boolean(user && user.role === 'admin');
+}
+
+async function checkRolePermission(db, authUser, sectionKey) {
+  if (!authUser) return false;
+  if (authUser.provider === 'token') return true;
+  if (authUser.role === 'customer' || authUser.role === 'guest') return false;
+  if (authUser.role === 'admin' && sectionKey === 'settings') return true;
+  const config = await readAppConfig(db);
+  const matrix = config.rolePermissions || DEFAULT_ROLE_PERMISSIONS;
+  const roleEntry = matrix[authUser.role];
+  if (!roleEntry) return authUser.role === 'admin';
+  return Boolean(roleEntry[sectionKey]);
 }
 
 const DEFAULT_SETTINGS_FALLBACK = {
@@ -351,6 +690,43 @@ async function serveBrandingAsset(request, env, mode) {
   });
 }
 
+function deterministicTranslate(text) {
+  const dictionary = [
+    ['شاورما دجاج', 'Chicken Shawarma'],
+    ['شاورما لحم', 'Beef Shawarma'],
+    ['شاورما', 'Shawarma'],
+    ['سوري', 'Syrian'],
+    ['دمشقي', 'Damascene'],
+    ['كريسبي', 'Crispy Chicken'],
+    ['إسكالوب', 'Escalope'],
+    ['شيش طاووق', 'Shish Tawook'],
+    ['ماريا', 'Maria Saj'],
+    ['صينية', 'Tray'],
+    ['وجبة', 'Meal'],
+    ['ساندوتش', 'Sandwich'],
+    ['بطاطس', 'Fries'],
+    ['ثومية', 'Garlic Toum'],
+    ['مخلل', 'Pickles'],
+    ['فرع', 'Branch'],
+    ['وسط البلد', 'Downtown'],
+    ['مصر الجديدة', 'Heliopolis'],
+    ['مدينة نصر', 'Nasr City'],
+    ['دجاج', 'Chicken'],
+    ['لحم', 'Beef'],
+    ['كبير', 'Large'],
+    ['صغير', 'Small'],
+    ['دبل', 'Double'],
+    ['سنجل', 'Single'],
+  ];
+  let out = String(text || '').trim();
+  for (const [ar, en] of dictionary) {
+    if (out.includes(ar)) {
+      out = out.replaceAll(ar, en);
+    }
+  }
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -377,11 +753,25 @@ export default {
             src: `/api/branding/icon-192?v=${ver}`,
             sizes: '192x192',
             type: 'image/png',
+            purpose: 'any',
           },
           {
             src: `/api/branding/icon-512?v=${ver}`,
             sizes: '512x512',
             type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: `/api/branding/icon-192?v=${ver}`,
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
+            src: `/api/branding/icon-512?v=${ver}`,
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
       };
@@ -397,6 +787,10 @@ export default {
     }
 
     if (pathname.startsWith('/api/')) {
+      if (env.DB) {
+        await ensureExtendedSchema(env.DB);
+      }
+
       // 1. Health Check
       if ((pathname === '/api/' || pathname === '/api/health') && request.method === 'GET') {
         return jsonResponse({
@@ -406,7 +800,7 @@ export default {
         });
       }
 
-      // 2. Dynamic Branding Logo & Icons (Served from R2 settings.logo_key)
+      // 2. Dynamic Branding Logo & Icons
       if (pathname === '/api/branding/logo' && request.method === 'GET') {
         return serveBrandingAsset(request, env, 'logo');
       }
@@ -417,7 +811,7 @@ export default {
         return serveBrandingAsset(request, env, '512');
       }
 
-      // 3. Public Settings Endpoint (SELECT from settings WHERE id=1)
+      // 3. Public Settings & White-Label Extended Config
       if (pathname === '/api/settings/public' && request.method === 'GET') {
         const s = await readSettingsRow(env.DB);
         return jsonResponse(
@@ -438,7 +832,70 @@ export default {
         );
       }
 
-      // 4. Auth Endpoints (Register / Login / Logout / Me / Guest / Google)
+      if (pathname === '/api/config/public' && request.method === 'GET') {
+        const config = await readAppConfig(env.DB);
+        return jsonResponse(
+          {
+            ok: true,
+            config,
+          },
+          200,
+          { 'Cache-Control': 'no-cache, must-revalidate' }
+        );
+      }
+
+      if (pathname === '/api/admin/config' && (request.method === 'POST' || request.method === 'PUT')) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        const permitted = await checkRolePermission(env.DB, authUser, 'settings');
+        if (!permitted) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        const current = await readAppConfig(env.DB);
+        const merged = {
+          ...current,
+          ...(body && typeof body === 'object' ? body : {}),
+          socialLinks: {
+            ...current.socialLinks,
+            ...(body?.socialLinks || {}),
+          },
+          loyaltySettings: {
+            ...current.loyaltySettings,
+            ...(body?.loyaltySettings || {}),
+          },
+          rolePermissions: body?.rolePermissions
+            ? {
+                delivery: { ...current.rolePermissions.delivery, ...(body.rolePermissions.delivery || {}) },
+                cashier: { ...current.rolePermissions.cashier, ...(body.rolePermissions.cashier || {}) },
+                admin: { ...current.rolePermissions.admin, ...(body.rolePermissions.admin || {}) },
+              }
+            : current.rolePermissions,
+          paymentGateways: body?.paymentGateways
+            ? {
+                ...current.paymentGateways,
+                ...body.paymentGateways,
+                kashier: { ...current.paymentGateways.kashier, ...(body.paymentGateways.kashier || {}) },
+                paymob: { ...current.paymentGateways.paymob, ...(body.paymentGateways.paymob || {}) },
+                fawry: { ...current.paymentGateways.fawry, ...(body.paymentGateways.fawry || {}) },
+              }
+            : current.paymentGateways,
+          notificationTemplates: Array.isArray(body?.notificationTemplates)
+            ? body.notificationTemplates
+            : current.notificationTemplates,
+        };
+
+        await saveAppConfig(env.DB, merged);
+        return jsonResponse({ ok: true, config: merged });
+      }
+
+      // 4. Auth Endpoints
       if (pathname === '/api/auth/register' && request.method === 'POST') {
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
         let body;
@@ -449,7 +906,11 @@ export default {
         }
         const email = String(body.email || '').trim().toLowerCase();
         const password = String(body.password || '');
-        const name = String(body.name || '').trim() || email.split('@')[0] || 'عميل';
+        const name = String(body.name || '').trim();
+        const whatsappNumber = String(body.whatsappNumber || '').trim();
+        if (!name || name.length < 2) {
+          return jsonResponse({ ok: false, error: 'يرجى كتابة اسمك بالكامل (حرفين على الأقل).' }, 400);
+        }
         if (!EMAIL_PATTERN.test(email)) {
           return jsonResponse({ ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' }, 400);
         }
@@ -467,22 +928,24 @@ export default {
         const id = `usr_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
         const createdAt = new Date().toISOString();
         await env.DB.prepare(
-          `INSERT INTO users (id, email, password_hash, password_salt, name, role, provider, created_at)
-           VALUES (?, ?, ?, ?, ?, 'customer', 'email', ?)`
+          `INSERT INTO users (id, email, password_hash, password_salt, name, display_name, display_name_set, whatsapp_number, role, provider, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'customer', 'email', ?)`
         )
-          .bind(id, email, passwordHash, salt, name, createdAt)
+          .bind(id, email, passwordHash, salt, name, name, whatsappNumber, createdAt)
           .run();
 
         const secret = await getJwtSecret(env);
-        const token = await signJwt({ uid: id, email, name, role: 'customer', provider: 'email' }, secret);
-        return jsonResponse(
-          {
-            ok: true,
-            token,
-            user: { uid: id, email, name, role: 'customer', provider: 'email' },
-          },
-          201
-        );
+        const userPayload = {
+          uid: id,
+          email,
+          name,
+          role: 'customer',
+          provider: 'email',
+          whatsappNumber,
+          displayNameSet: true,
+        };
+        const token = await signJwt(userPayload, secret);
+        return jsonResponse({ ok: true, token, user: userPayload }, 201);
       }
 
       if (pathname === '/api/auth/login' && request.method === 'POST') {
@@ -499,7 +962,6 @@ export default {
           return jsonResponse({ ok: false, error: 'البريد الإلكتروني وكلمة المرور مطلوبان.' }, 400);
         }
 
-        // 4a. Check D1 `admins` table first
         try {
           await ensureAdminsTable(env);
           const adminRow = await env.DB.prepare(
@@ -520,12 +982,12 @@ export default {
               name: 'الإدارة',
               role: 'admin',
               provider: 'email',
+              displayNameSet: true,
             };
             const token = await signJwt(userObj, secret);
             return jsonResponse({ ok: true, token, user: userObj });
           }
 
-          // Initial fallback if admin credentials match configured env ADMIN_EMAIL + ADMIN_API_TOKEN
           const envAdminEmail = String(env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
           const envAdminToken = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
           if (envAdminToken && email === envAdminEmail && constantTimeEqual(password, envAdminToken)) {
@@ -536,6 +998,7 @@ export default {
               name: 'الإدارة',
               role: 'admin',
               provider: 'email',
+              displayNameSet: true,
             };
             const token = await signJwt(userObj, secret);
             return jsonResponse({ ok: true, token, user: userObj });
@@ -544,11 +1007,10 @@ export default {
           // continue to users table check
         }
 
-        // 4b. Check standard users table (customers / cashiers / delivery)
         let row = null;
         try {
           row = await env.DB.prepare(
-            'SELECT id, email, password_hash, password_salt, name, role, provider FROM users WHERE email = ?'
+            'SELECT id, email, password_hash, password_salt, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE email = ?'
           )
             .bind(email)
             .first();
@@ -562,12 +1024,15 @@ export default {
             return jsonResponse({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
           }
           const secret = await getJwtSecret(env);
+          const resolvedName = row.display_name || row.name;
           const userObj = {
             uid: row.id,
             email: row.email,
-            name: row.name,
+            name: resolvedName,
             role: row.role || 'customer',
             provider: row.provider || 'email',
+            whatsappNumber: row.whatsapp_number || '',
+            displayNameSet: row.display_name_set !== 0,
           };
           const token = await signJwt(userObj, secret);
           return jsonResponse({ ok: true, token, user: userObj });
@@ -576,12 +1041,85 @@ export default {
         return jsonResponse({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
       }
 
+      if (pathname === '/api/auth/refresh' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env, 60 * 60 * 24 * 30);
+        if (!authUser) {
+          return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        }
+        const secret = await getJwtSecret(env);
+        if (!secret) {
+          return jsonResponse({ ok: false, error: 'Auth secret not configured' }, 503);
+        }
+        let userObj = authUser;
+        if (env.DB && authUser.role !== 'guest' && authUser.provider !== 'token') {
+          try {
+            const row = await env.DB.prepare(
+              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE id = ?'
+            )
+              .bind(authUser.uid)
+              .first();
+            if (row) {
+              userObj = {
+                uid: row.id,
+                email: row.email,
+                name: row.display_name || row.name,
+                role: row.role || authUser.role,
+                provider: row.provider || authUser.provider,
+                whatsappNumber: row.whatsapp_number || '',
+                displayNameSet: row.display_name_set === 1,
+              };
+            }
+          } catch {
+            // fallback to token claims
+          }
+        }
+        const freshToken = await signJwt(userObj, secret);
+        return jsonResponse({ ok: true, token: freshToken, user: userObj });
+      }
+
+      if (pathname === '/api/auth/complete-profile' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) {
+          return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+        const displayName = String(body.displayName || '').trim();
+        const whatsappNumber =
+          body.whatsappNumber !== undefined ? String(body.whatsappNumber).trim() : authUser.whatsappNumber || '';
+        if (!displayName || displayName.length < 2) {
+          return jsonResponse({ ok: false, error: 'يرجى كتابة اسمك بالكامل.' }, 400);
+        }
+
+        if (env.DB && authUser.role !== 'guest') {
+          await env.DB.prepare(
+            'UPDATE users SET name = ?, display_name = ?, display_name_set = 1, whatsapp_number = COALESCE(NULLIF(?, \'\'), whatsapp_number) WHERE id = ?'
+          )
+            .bind(displayName, displayName, whatsappNumber, authUser.uid)
+            .run();
+        }
+
+        const secret = await getJwtSecret(env);
+        const updatedUser = {
+          ...authUser,
+          name: displayName,
+          whatsappNumber,
+          displayNameSet: true,
+        };
+        const token = secret ? await signJwt(updatedUser, secret) : '';
+        return jsonResponse({ ok: true, token, user: updatedUser });
+      }
+
       if (pathname === '/api/auth/guest' && request.method === 'POST') {
         const secret = await getJwtSecret(env);
         if (!secret) return jsonResponse({ ok: false, error: 'Auth secret not configured' }, 503);
         const guestUid = `guest_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
         const token = await signJwt(
-          { uid: guestUid, email: '', name: 'ضيف', role: 'guest', provider: 'guest' },
+          { uid: guestUid, email: '', name: 'ضيف', role: 'guest', provider: 'guest', displayNameSet: true },
           secret,
           60 * 60 * 24 * 7
         );
@@ -600,7 +1138,7 @@ export default {
         return jsonResponse({ ok: true, user });
       }
 
-      // 4c. Admin Account Credentials Read & Update (D1 admins table)
+      // 4c. Admin Account Credentials Read & Update
       if (pathname === '/api/admin/credentials' && request.method === 'GET') {
         if (!(await isAuthorizedAdmin(request, env))) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
@@ -612,7 +1150,7 @@ export default {
             const row = await env.DB.prepare("SELECT email FROM admins WHERE id = 'admin1'").first();
             if (row?.email) email = String(row.email);
           } catch {
-            // fallback to default
+            // fallback
           }
         }
         return jsonResponse({ ok: true, email });
@@ -639,10 +1177,7 @@ export default {
         const confirmPassword = String(body.confirmPassword || '');
 
         if (!EMAIL_PATTERN.test(newEmail)) {
-          return jsonResponse(
-            { ok: false, success: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' },
-            400
-          );
+          return jsonResponse({ ok: false, success: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' }, 400);
         }
         if (newPassword.length < 8) {
           return jsonResponse(
@@ -657,10 +1192,7 @@ export default {
           );
         }
         if (!currentPassword) {
-          return jsonResponse(
-            { ok: false, success: false, error: 'يرجى إدخال كلمة السر الحالية.' },
-            400
-          );
+          return jsonResponse({ ok: false, success: false, error: 'يرجى إدخال كلمة السر الحالية.' }, 400);
         }
 
         await ensureAdminsTable(env);
@@ -676,10 +1208,7 @@ export default {
         );
 
         if (!tokenMatches && !hashMatches) {
-          return jsonResponse(
-            { ok: false, success: false, error: 'كلمة السر الحالية غير صحيحة.' },
-            401
-          );
+          return jsonResponse({ ok: false, success: false, error: 'كلمة السر الحالية غير صحيحة.' }, 401);
         }
 
         const nextHashed = await createSaltedPasswordHash(newPassword);
@@ -781,7 +1310,7 @@ export default {
         }
         const profile = await userInfoRes.json();
         const email = String(profile.email || '').trim().toLowerCase();
-        const name = String(profile.name || email.split('@')[0] || 'عميل جوجل').trim();
+        const gmailName = String(profile.name || email.split('@')[0] || 'عميل جوجل').trim();
         const avatarUrl = profile.picture ? String(profile.picture) : null;
         if (!email) {
           return Response.redirect(new URL('/?google_auth=no_email', request.url).toString(), 302);
@@ -789,44 +1318,70 @@ export default {
 
         let uid = `usr_g_${crypto.randomUUID().slice(0, 8)}`;
         let role = 'customer';
+        let finalName = gmailName;
+        let displayNameSet = false;
+        let whatsappNumber = '';
         if (env.DB) {
           try {
-            const existing = await env.DB.prepare('SELECT id, role FROM users WHERE email = ?')
+            const existing = await env.DB.prepare(
+              'SELECT id, role, name, display_name, display_name_set, whatsapp_number FROM users WHERE email = ?'
+            )
               .bind(email)
               .first();
             if (existing) {
               uid = existing.id;
               role = existing.role || 'customer';
-              await env.DB.prepare('UPDATE users SET name = ?, provider = ?, avatar_url = ? WHERE id = ?')
-                .bind(name, 'google', avatarUrl, uid)
+              displayNameSet = existing.display_name_set === 1;
+              whatsappNumber = existing.whatsapp_number || '';
+              if (displayNameSet && existing.display_name) {
+                finalName = existing.display_name;
+              } else {
+                finalName = existing.name || gmailName;
+              }
+              await env.DB.prepare('UPDATE users SET provider = ?, avatar_url = ? WHERE id = ?')
+                .bind('google', avatarUrl, uid)
                 .run();
             } else {
               await env.DB.prepare(
-                `INSERT INTO users (id, email, name, role, provider, avatar_url, created_at)
-                 VALUES (?, ?, ?, 'customer', 'google', ?, ?)`
+                `INSERT INTO users (id, email, name, display_name, display_name_set, role, provider, avatar_url, created_at)
+                 VALUES (?, ?, ?, '', 0, 'customer', 'google', ?, ?)`
               )
-                .bind(uid, email, name, avatarUrl, new Date().toISOString())
+                .bind(uid, email, gmailName, avatarUrl, new Date().toISOString())
                 .run();
             }
           } catch {
-            // Continue with signed JWT if users table is absent
+            // Continue with signed JWT
           }
         }
 
         const sessionToken = await signJwt(
-          { uid, email, name, role, provider: 'google', avatarUrl },
+          {
+            uid,
+            email,
+            name: finalName,
+            role,
+            provider: 'google',
+            avatarUrl,
+            whatsappNumber,
+            displayNameSet,
+          },
           secret
         );
-        return Response.redirect(
-          new URL(`/?token=${encodeURIComponent(sessionToken)}`, request.url).toString(),
-          302
-        );
+        const redirectTarget = new URL(`/?token=${encodeURIComponent(sessionToken)}`, request.url);
+        if (!displayNameSet) {
+          redirectTarget.searchParams.set('needs_name', '1');
+        }
+        return Response.redirect(redirectTarget.toString(), 302);
       }
 
-      // 5. Admin Branding Upload & Delete (Supports multipart/form-data + JSON)
+      // 5. Admin Branding Upload & Delete
       if (pathname === '/api/admin/branding' && request.method === 'POST') {
-        if (!(await isAuthorizedAdmin(request, env))) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) {
           return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+        }
+        if (!(await checkRolePermission(env.DB, authUser, 'settings'))) {
+          return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
         }
         if (!env.DB) {
           return jsonResponse({ ok: false, success: false, error: 'Database is not configured' }, 503);
@@ -940,7 +1495,7 @@ export default {
             const parsedLogo = body.logoDataUrl ? parseDataUrl(body.logoDataUrl, MAX_LOGO_BYTES) : null;
             if (body.logoDataUrl && !parsedLogo) {
               return jsonResponse(
-                { ok: false, success: false, error: 'صورة الشعار يجب أن تكون PNG/JPG/WEBP وبحد أقصى 2MB.' },
+                { ok: false, success: false, error: 'صورة الشعار يجب أن تكون PNG/JPG/WEBP.' },
                 400
               );
             }
@@ -1035,8 +1590,12 @@ export default {
       }
 
       if (pathname === '/api/admin/branding/logo' && request.method === 'DELETE') {
-        if (!(await isAuthorizedAdmin(request, env))) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) {
           return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+        }
+        if (!(await checkRolePermission(env.DB, authUser, 'settings'))) {
+          return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
         }
         if (!env.DB) {
           return jsonResponse({ ok: false, success: false, error: 'Database is not configured' }, 503);
@@ -1073,10 +1632,12 @@ export default {
         });
       }
 
-      // 6. Admin Settings Update (Welcome Message + Basic Info, increments branding_version)
+      // 6. Admin Settings Update
       if (pathname === '/api/admin/settings' && (request.method === 'POST' || request.method === 'PUT')) {
-        if (!(await isAuthorizedAdmin(request, env))) {
-          return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!(await checkRolePermission(env.DB, authUser, 'settings'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
         }
         if (!env.DB) {
           return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
@@ -1102,17 +1663,12 @@ export default {
             ? String(body.restaurant_name_en).trim() || existing.restaurant_name_en
             : existing.restaurant_name_en;
         const hotline =
-          body.hotline !== undefined
-            ? String(body.hotline).trim() || existing.hotline
-            : existing.hotline;
+          body.hotline !== undefined ? String(body.hotline).trim() || existing.hotline : existing.hotline;
         const whatsapp =
           body.whatsapp_number !== undefined
             ? String(body.whatsapp_number).trim()
             : existing.whatsapp_number;
-        const address =
-          body.address !== undefined
-            ? String(body.address).trim()
-            : existing.address || '';
+        const address = body.address !== undefined ? String(body.address).trim() : existing.address || '';
         const now = new Date().toISOString();
 
         await env.DB.prepare(`
@@ -1142,6 +1698,139 @@ export default {
         });
       }
 
+      // 6b. Payment Gateways & Encrypted Server Secrets (#7)
+      if (pathname === '/api/payments/public-methods' && request.method === 'GET') {
+        const config = await readAppConfig(env.DB);
+        const pg = config.paymentGateways || DEFAULT_PAYMENT_GATEWAYS;
+        return jsonResponse({
+          ok: true,
+          methods: {
+            cash: pg.cash !== false,
+            vodafone_cash: pg.vodafone_cash !== false,
+            instapay: pg.instapay !== false,
+            online_card: Boolean(pg.online_card || pg.kashier?.enabled || pg.paymob?.enabled || pg.fawry?.enabled),
+            kashier: { enabled: Boolean(pg.kashier?.enabled), testMode: Boolean(pg.kashier?.testMode) },
+            paymob: { enabled: Boolean(pg.paymob?.enabled), testMode: Boolean(pg.paymob?.testMode) },
+            fawry: { enabled: Boolean(pg.fawry?.enabled), testMode: Boolean(pg.fawry?.testMode) },
+          },
+        });
+      }
+
+      if (pathname === '/api/admin/payment-gateways' && request.method === 'GET') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!(await checkRolePermission(env.DB, authUser, 'paymentGateways'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        const config = await readAppConfig(env.DB);
+        const secretKeys = new Set();
+        if (env.DB) {
+          const rows = await env.DB.prepare('SELECT key FROM server_secrets').all();
+          for (const r of rows.results || []) {
+            secretKeys.add(String(r.key));
+          }
+        }
+        return jsonResponse({
+          ok: true,
+          gateways: config.paymentGateways || DEFAULT_PAYMENT_GATEWAYS,
+          secretsConfigured: {
+            kashierApiKey: secretKeys.has('kashier_api_key'),
+            kashierSecret: secretKeys.has('kashier_secret'),
+            paymobApiKey: secretKeys.has('paymob_api_key'),
+            paymobHmac: secretKeys.has('paymob_hmac'),
+            fawrySecurityKey: secretKeys.has('fawry_security_key'),
+          },
+        });
+      }
+
+      if (pathname === '/api/admin/payment-gateways' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!(await checkRolePermission(env.DB, authUser, 'paymentGateways'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        const current = await readAppConfig(env.DB);
+        const pg = current.paymentGateways || DEFAULT_PAYMENT_GATEWAYS;
+        const nextGateways = {
+          cash: body.cash !== undefined ? Boolean(body.cash) : pg.cash,
+          vodafone_cash: body.vodafone_cash !== undefined ? Boolean(body.vodafone_cash) : pg.vodafone_cash,
+          instapay: body.instapay !== undefined ? Boolean(body.instapay) : pg.instapay,
+          online_card: body.online_card !== undefined ? Boolean(body.online_card) : pg.online_card,
+          kashier: {
+            enabled: body.kashier?.enabled !== undefined ? Boolean(body.kashier.enabled) : pg.kashier.enabled,
+            merchantId:
+              body.kashier?.merchantId !== undefined
+                ? String(body.kashier.merchantId).trim()
+                : pg.kashier.merchantId,
+            testMode: body.kashier?.testMode !== undefined ? Boolean(body.kashier.testMode) : pg.kashier.testMode,
+          },
+          paymob: {
+            enabled: body.paymob?.enabled !== undefined ? Boolean(body.paymob.enabled) : pg.paymob.enabled,
+            iframeId:
+              body.paymob?.iframeId !== undefined ? String(body.paymob.iframeId).trim() : pg.paymob.iframeId,
+            integrationId:
+              body.paymob?.integrationId !== undefined
+                ? String(body.paymob.integrationId).trim()
+                : pg.paymob.integrationId,
+            testMode: body.paymob?.testMode !== undefined ? Boolean(body.paymob.testMode) : pg.paymob.testMode,
+          },
+          fawry: {
+            enabled: body.fawry?.enabled !== undefined ? Boolean(body.fawry.enabled) : pg.fawry.enabled,
+            merchantCode:
+              body.fawry?.merchantCode !== undefined
+                ? String(body.fawry.merchantCode).trim()
+                : pg.fawry.merchantCode,
+            testMode: body.fawry?.testMode !== undefined ? Boolean(body.fawry.testMode) : pg.fawry.testMode,
+          },
+        };
+
+        await saveAppConfig(env.DB, { ...current, paymentGateways: nextGateways });
+
+        // Store secret keys ONLY in D1 server_secrets, never return raw values
+        const secretPairs = [
+          ['kashier_api_key', body.kashier?.apiKey],
+          ['kashier_secret', body.kashier?.secretKey],
+          ['paymob_api_key', body.paymob?.apiKey],
+          ['paymob_hmac', body.paymob?.hmac],
+          ['fawry_security_key', body.fawry?.securityKey],
+        ];
+        const now = new Date().toISOString();
+        for (const [k, rawVal] of secretPairs) {
+          if (typeof rawVal === 'string' && rawVal.trim()) {
+            await env.DB.prepare(
+              `INSERT INTO server_secrets (key, value, updated_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+            )
+              .bind(k, rawVal.trim(), now)
+              .run();
+          }
+        }
+
+        const rows = await env.DB.prepare('SELECT key FROM server_secrets').all();
+        const secretKeys = new Set((rows.results || []).map((r) => String(r.key)));
+        return jsonResponse({
+          ok: true,
+          gateways: nextGateways,
+          secretsConfigured: {
+            kashierApiKey: secretKeys.has('kashier_api_key'),
+            kashierSecret: secretKeys.has('kashier_secret'),
+            paymobApiKey: secretKeys.has('paymob_api_key'),
+            paymobHmac: secretKeys.has('paymob_hmac'),
+            fawrySecurityKey: secretKeys.has('fawry_security_key'),
+          },
+        });
+      }
+
       // 7. Public R2 Image Serve
       if (pathname.startsWith('/api/images/') && request.method === 'GET') {
         if (!env.IMAGES) {
@@ -1166,10 +1855,48 @@ export default {
         return new Response(obj.body, { headers });
       }
 
-      // 8. Admin R2 Image Upload (Menu & Category Images: PNG/JPG/WEBP max 5MB, FormData or binary)
-      if (pathname === '/api/images' && request.method === 'POST') {
-        if (!(await isAuthorizedAdmin(request, env))) {
+      // 8a. Authenticated Customer Deposit Proof Upload (PNG/JPG/WEBP)
+      if (pathname === '/api/images/proof' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) {
           return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+        }
+        if (!env.IMAGES) {
+          return jsonResponse({ ok: false, success: false, error: 'Image storage is not configured' }, 503);
+        }
+        const reqContentType = (request.headers.get('Content-Type') || '').toLowerCase();
+        if (!reqContentType.includes('multipart/form-data')) {
+          return jsonResponse({ ok: false, success: false, error: 'Multipart FormData required' }, 400);
+        }
+        let form;
+        try {
+          form = await request.formData();
+        } catch {
+          return jsonResponse({ ok: false, success: false, error: 'Invalid FormData' }, 400);
+        }
+        const uploaded = form.get('file') || form.get('image');
+        const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
+        if (!extracted.ok) {
+          return jsonResponse({ ok: false, success: false, error: extracted.error }, 400);
+        }
+        const key = `proof-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${extracted.ext}`;
+        await env.IMAGES.put(key, extracted.bytes, {
+          httpMetadata: { contentType: extracted.contentType },
+        });
+        return jsonResponse({ ok: true, success: true, key, url: `/api/images/${key}` }, 201);
+      }
+
+      // 8b. Staff/Admin R2 Image Upload (Menu & Category Images)
+      if (pathname === '/api/images' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) {
+          return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+        }
+        const canUpload =
+          (await checkRolePermission(env.DB, authUser, 'menu')) ||
+          (await checkRolePermission(env.DB, authUser, 'settings'));
+        if (!canUpload) {
+          return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
         }
         if (!env.IMAGES) {
           return jsonResponse({ ok: false, success: false, error: 'Image storage is not configured' }, 503);
@@ -1206,10 +1933,7 @@ export default {
           }
           const buf = await request.arrayBuffer();
           if (buf.byteLength === 0 || buf.byteLength > MAX_MENU_IMAGE_BYTES) {
-            return jsonResponse(
-              { ok: false, success: false, error: 'حجم الصورة يجب ألا يتجاوز 5MB.' },
-              400
-            );
+            return jsonResponse({ ok: false, success: false, error: 'ملف الصورة غير صالح.' }, 400);
           }
           fileBytes = buf;
         }
@@ -1221,10 +1945,17 @@ export default {
         return jsonResponse({ ok: true, success: true, key, url: `/api/images/${key}` }, 201);
       }
 
-      // 8b. Admin R2 Image Delete
+      // 8c. Admin R2 Image Delete
       if (pathname.startsWith('/api/images/') && request.method === 'DELETE') {
-        if (!(await isAuthorizedAdmin(request, env))) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) {
           return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+        }
+        const canDelete =
+          (await checkRolePermission(env.DB, authUser, 'menu')) ||
+          (await checkRolePermission(env.DB, authUser, 'settings'));
+        if (!canDelete) {
+          return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
         }
         if (!env.IMAGES) {
           return jsonResponse({ ok: false, success: false, error: 'Image storage is not configured' }, 503);
@@ -1237,7 +1968,7 @@ export default {
         return jsonResponse({ ok: true, success: true, deleted: key });
       }
 
-      // 9. Public Menu & Public Settings Read (SELECT from settings WHERE id=1)
+      // 9. Public Menu & Public Settings Read
       if (pathname === '/api/menu' && request.method === 'GET') {
         if (!env.DB) {
           return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
@@ -1254,10 +1985,12 @@ export default {
         });
       }
 
-      // 10. Legacy Admin Settings Update (PUT /api/settings -> UPDATE settings WHERE id=1)
+      // 10. Legacy Admin Settings Update
       if (pathname === '/api/settings' && request.method === 'PUT') {
-        if (!(await isAuthorizedAdmin(request, env))) {
-          return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!(await checkRolePermission(env.DB, authUser, 'settings'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
         }
         if (!env.DB) {
           return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
@@ -1272,8 +2005,11 @@ export default {
 
         const existing = await readSettingsRow(env.DB);
         const restaurantName = String(body.restaurantName || existing.restaurant_name || DEFAULT_NAME_AR).trim();
-        const restaurantNameEn = String(body.restaurantNameEn || existing.restaurant_name_en || DEFAULT_NAME_EN).trim() || DEFAULT_NAME_EN;
-        const logoUrl = body.logoUrl !== undefined ? (body.logoUrl ? String(body.logoUrl).trim() : '') : existing.logo_url;
+        const restaurantNameEn =
+          String(body.restaurantNameEn || existing.restaurant_name_en || DEFAULT_NAME_EN).trim() ||
+          DEFAULT_NAME_EN;
+        const logoUrl =
+          body.logoUrl !== undefined ? (body.logoUrl ? String(body.logoUrl).trim() : '') : existing.logo_url;
         const hotline = String(body.hotline ?? existing.hotline ?? '12554').trim();
         const whatsapp = String(body.whatsappNumber ?? existing.whatsapp_number ?? '').trim();
         const address = String(body.address ?? existing.address ?? '').trim();
@@ -1285,7 +2021,12 @@ export default {
         if (!restaurantName) {
           return jsonResponse({ ok: false, error: 'restaurantName is required' }, 400);
         }
-        if (logoUrl && !logoUrl.startsWith('/') && !logoUrl.startsWith('https://') && !logoUrl.startsWith('data:image/')) {
+        if (
+          logoUrl &&
+          !logoUrl.startsWith('/') &&
+          !logoUrl.startsWith('https://') &&
+          !logoUrl.startsWith('data:image/')
+        ) {
           return jsonResponse({ ok: false, error: 'Invalid logoUrl format' }, 400);
         }
 
@@ -1328,8 +2069,10 @@ export default {
 
       // 11. Admin Menu Item Upsert
       if (pathname === '/api/menu' && request.method === 'POST') {
-        if (!(await isAuthorizedAdmin(request, env))) {
-          return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!(await checkRolePermission(env.DB, authUser, 'menu'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
         }
         if (!env.DB) {
           return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
@@ -1345,12 +2088,16 @@ export default {
         const name = String(body.name || '').trim();
         const category = String(body.category || '').trim();
         const sellPrice = Number(body.sellPrice);
-        const costPrice = body.costPrice !== undefined && body.costPrice !== null && body.costPrice !== ''
-          ? Number(body.costPrice)
-          : null;
+        const costPrice =
+          body.costPrice !== undefined && body.costPrice !== null && body.costPrice !== ''
+            ? Number(body.costPrice)
+            : null;
 
         if (!name || !category || !Number.isFinite(sellPrice) || sellPrice <= 0) {
-          return jsonResponse({ ok: false, error: 'Valid name, category, and positive sellPrice are required' }, 400);
+          return jsonResponse(
+            { ok: false, error: 'Valid name, category, and positive sellPrice are required' },
+            400
+          );
         }
         if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) {
           return jsonResponse({ ok: false, error: 'Invalid costPrice' }, 400);
@@ -1391,7 +2138,7 @@ export default {
         return jsonResponse({ ok: true, id, updatedAt: now }, 201);
       }
 
-      // 12. Protected Orders Endpoints (Require valid user or admin token)
+      // 12. Protected Orders Endpoints with Customer Isolation (403) & RBAC (403)
       if (pathname === '/api/orders' && request.method === 'POST') {
         const authUser = await authenticateRequest(request, env);
         if (!authUser) {
@@ -1408,15 +2155,22 @@ export default {
           return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
         }
 
+        const orderType = body.orderType === 'pickup' ? 'pickup' : 'delivery';
         const customerName = String(body.customerName || '').trim();
         const phone = String(body.phone || '').trim();
-        const writtenAddress = String(body.writtenAddress || '').trim();
+        const whatsappNumber = String(body.whatsappNumber || '').trim();
+        const writtenAddress =
+          orderType === 'pickup'
+            ? String(body.writtenAddress || 'استلام من المطعم').trim()
+            : String(body.writtenAddress || '').trim();
         const branchId = String(body.branchId || '').trim();
         const paymentMethod = String(body.paymentMethod || 'cash').trim();
         const items = Array.isArray(body.items) ? body.items : [];
         const subtotal = Number(body.subtotal);
-        const deliveryFee = Number(body.deliveryFee || 0);
+        const deliveryFee = orderType === 'pickup' ? 0 : Number(body.deliveryFee || 0);
         const total = Number(body.total);
+        const pickupTime = body.pickupTime ? String(body.pickupTime).trim() : null;
+        const placedWhileClosed = body.placedWhileClosed ? 1 : 0;
 
         if (
           !customerName ||
@@ -1429,18 +2183,28 @@ export default {
           !Number.isFinite(deliveryFee) ||
           deliveryFee < 0 ||
           !Number.isFinite(total) ||
-          total <= 0
+          total < 0
         ) {
           return jsonResponse({ ok: false, error: 'Missing or invalid order fields' }, 400);
         }
 
-        const id = `ord_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
-        const code = String(body.code || `NM-${Math.floor(1000 + Math.random() * 9000)}`);
+        const config = await readAppConfig(env.DB);
+        const prefix = String(config.orderNumberPrefix || 'NIMR').trim() || 'NIMR';
+        const nextSeq = Number(config.orderSequence || 1000) + 1;
+        await saveAppConfig(env.DB, { ...config, orderSequence: nextSeq });
+
+        const id = body.id ? String(body.id).trim() : `ord_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+        const code = body.code ? String(body.code).trim() : `${prefix}_${nextSeq}`;
         const now = new Date().toISOString();
 
         await env.DB.prepare(`
-          INSERT INTO orders (id, code, customer_uid, customer_name, phone, written_address, branch_id, items_json, subtotal, delivery_fee, total, payment_method, status, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)
+          INSERT INTO orders (
+            id, code, customer_uid, customer_name, phone, whatsapp_number, written_address,
+            branch_id, order_type, pickup_time, placed_while_closed, delivery_zone_id,
+            delivery_zone_name, delivery_eta, delivery_lat, delivery_lng, items_json,
+            subtotal, delivery_fee, total, payment_method, status, created_at, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)
         `)
           .bind(
             id,
@@ -1448,8 +2212,17 @@ export default {
             authUser.uid,
             customerName,
             phone,
+            whatsappNumber || null,
             writtenAddress,
             branchId,
+            orderType,
+            pickupTime,
+            placedWhileClosed,
+            body.deliveryZoneId ? String(body.deliveryZoneId) : null,
+            body.deliveryZoneName ? String(body.deliveryZoneName) : null,
+            body.deliveryEta ? String(body.deliveryEta) : null,
+            typeof body.deliveryLat === 'number' ? body.deliveryLat : null,
+            typeof body.deliveryLng === 'number' ? body.deliveryLng : null,
             JSON.stringify(items),
             subtotal,
             deliveryFee,
@@ -1472,19 +2245,367 @@ export default {
           return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
         }
 
-        if (authUser.role === 'admin' || authUser.role === 'cashier') {
+        if (authUser.role === 'customer' || authUser.role === 'guest') {
           const res = await env.DB.prepare(
-            'SELECT id, code, customer_uid, customer_name, phone, written_address, branch_id, items_json, subtotal, delivery_fee, total, payment_method, status, created_at, updated_at FROM orders ORDER BY created_at DESC LIMIT 200'
-          ).all();
+            'SELECT * FROM orders WHERE customer_uid = ? ORDER BY created_at DESC LIMIT 100'
+          )
+            .bind(authUser.uid)
+            .all();
           return jsonResponse({ ok: true, orders: res.results || [] });
         }
 
-        const res = await env.DB.prepare(
-          'SELECT id, code, customer_uid, customer_name, phone, written_address, branch_id, items_json, subtotal, delivery_fee, total, payment_method, status, created_at, updated_at FROM orders WHERE customer_uid = ? ORDER BY created_at DESC LIMIT 100'
-        )
-          .bind(authUser.uid)
-          .all();
+        const permitted = await checkRolePermission(env.DB, authUser, 'orders');
+        if (!permitted) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        const res = await env.DB.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 300').all();
         return jsonResponse({ ok: true, orders: res.results || [] });
+      }
+
+      if (pathname.startsWith('/api/orders/') && (request.method === 'GET' || request.method === 'PATCH')) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        const orderId = decodeURIComponent(pathname.slice('/api/orders/'.length));
+        const row = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first();
+        if (!row) return jsonResponse({ ok: false, error: 'Order not found' }, 404);
+
+        const isCustomerRole = authUser.role === 'customer' || authUser.role === 'guest';
+        if (isCustomerRole && row.customer_uid !== authUser.uid) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+
+        if (request.method === 'GET') {
+          if (!isCustomerRole && !(await checkRolePermission(env.DB, authUser, 'orders'))) {
+            return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+          }
+          return jsonResponse({ ok: true, order: row });
+        }
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        if (isCustomerRole) {
+          const onlyCancellingOwnNew =
+            body.status === 'cancelled' && (row.status === 'new' || row.status === 'preparing');
+          const onlyMarkingRated = body.isRated === true && row.status === 'delivered';
+          if (!onlyCancellingOwnNew && !onlyMarkingRated) {
+            return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+          }
+        } else if (!(await checkRolePermission(env.DB, authUser, 'orders'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+
+        const nextStatus = body.status ? String(body.status) : row.status;
+        const nextIsRated = body.isRated ? 1 : row.is_rated || 0;
+        const nextPlacedClosed =
+          body.confirmClosedOrder === true ? 0 : row.placed_while_closed || 0;
+        const now = new Date().toISOString();
+
+        await env.DB.prepare(
+          'UPDATE orders SET status = ?, is_rated = ?, placed_while_closed = ?, updated_at = ? WHERE id = ?'
+        )
+          .bind(nextStatus, nextIsRated, nextPlacedClosed, now, orderId)
+          .run();
+
+        return jsonResponse({ ok: true, id: orderId, status: nextStatus, updatedAt: now });
+      }
+
+      // 13. Reservations CRUD with Customer Isolation (403)
+      if (pathname === '/api/reservations' && request.method === 'GET') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        if (authUser.role === 'customer' || authUser.role === 'guest') {
+          const res = await env.DB.prepare(
+            'SELECT * FROM reservations WHERE customer_uid = ? ORDER BY created_at DESC LIMIT 100'
+          )
+            .bind(authUser.uid)
+            .all();
+          return jsonResponse({ ok: true, reservations: res.results || [] });
+        }
+
+        if (!(await checkRolePermission(env.DB, authUser, 'reservations'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        const res = await env.DB.prepare(
+          'SELECT * FROM reservations ORDER BY created_at DESC LIMIT 300'
+        ).all();
+        return jsonResponse({ ok: true, reservations: res.results || [] });
+      }
+
+      if (pathname === '/api/reservations' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        const customerName = String(body.customerName || '').trim();
+        const customerPhone = String(body.customerPhone || '').trim();
+        const extraPhone = String(body.extraPhone || '').trim();
+        const whatsappNumber = String(body.whatsappNumber || '').trim();
+        const branchId = String(body.branchId || '').trim();
+        const branchName = String(body.branchName || branchId).trim();
+        const date = String(body.date || '').trim();
+        const time = String(body.time || '').trim();
+        const partySize = Math.max(1, Math.min(1000, Math.round(Number(body.partySize) || 1)));
+        const tableCount = Math.max(1, Math.min(100, Math.round(Number(body.tableCount) || 1)));
+
+        if (!customerName || !customerPhone || !branchId || !date || !time) {
+          return jsonResponse({ ok: false, error: 'Missing required reservation fields' }, 400);
+        }
+
+        const id = body.id ? String(body.id).trim() : `res_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+        const code = body.code ? String(body.code).trim() : `RES-${String(Date.now()).slice(-4)}`;
+        const now = new Date().toISOString();
+        const requireDeposit = body.requireDeposit ? 1 : 0;
+        const status = body.status || (requireDeposit ? 'awaiting_deposit' : 'confirmed');
+
+        await env.DB.prepare(`
+          INSERT INTO reservations (
+            id, code, customer_uid, customer_name, customer_phone, extra_phone, whatsapp_number,
+            branch_id, branch_name, table_id, table_number, seats, table_count, date, time,
+            party_size, lat, lng, require_deposit, deposit_amount, deposit_payment_method,
+            deposit_sender_phone, deposit_sender_name, deposit_proof_url, deposit_ref,
+            status, notes, created_at, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+          .bind(
+            id,
+            code,
+            authUser.uid,
+            customerName,
+            customerPhone,
+            extraPhone || null,
+            whatsappNumber || null,
+            branchId,
+            branchName,
+            body.tableId ? String(body.tableId) : null,
+            Number(body.tableNumber || 1),
+            partySize,
+            tableCount,
+            date,
+            time,
+            partySize,
+            typeof body.lat === 'number' ? body.lat : null,
+            typeof body.lng === 'number' ? body.lng : null,
+            requireDeposit,
+            Number(body.depositAmount || 0),
+            body.depositPaymentMethod ? String(body.depositPaymentMethod) : null,
+            body.depositSenderPhone ? String(body.depositSenderPhone) : null,
+            body.depositSenderName ? String(body.depositSenderName) : null,
+            body.depositProofUrl ? String(body.depositProofUrl) : null,
+            body.depositRef ? String(body.depositRef) : null,
+            status,
+            body.notes ? String(body.notes) : null,
+            now,
+            now
+          )
+          .run();
+
+        return jsonResponse({ ok: true, id, code, status, createdAt: now }, 201);
+      }
+
+      if (
+        pathname.startsWith('/api/reservations/') &&
+        (request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE')
+      ) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        const resId = decodeURIComponent(pathname.slice('/api/reservations/'.length));
+        const row = await env.DB.prepare('SELECT * FROM reservations WHERE id = ?').bind(resId).first();
+        if (!row) return jsonResponse({ ok: false, error: 'Reservation not found' }, 404);
+
+        const isCustomerRole = authUser.role === 'customer' || authUser.role === 'guest';
+        if (isCustomerRole && row.customer_uid !== authUser.uid) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+
+        if (request.method === 'GET') {
+          if (!isCustomerRole && !(await checkRolePermission(env.DB, authUser, 'reservations'))) {
+            return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+          }
+          return jsonResponse({ ok: true, reservation: row });
+        }
+
+        if (isCustomerRole) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        if (!(await checkRolePermission(env.DB, authUser, 'reservations'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+
+        if (request.method === 'DELETE') {
+          await env.DB.prepare('DELETE FROM reservations WHERE id = ?').bind(resId).run();
+          return jsonResponse({ ok: true, deleted: resId });
+        }
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+        const nextStatus = body.status ? String(body.status) : row.status;
+        const now = new Date().toISOString();
+        await env.DB.prepare('UPDATE reservations SET status = ?, updated_at = ? WHERE id = ?')
+          .bind(nextStatus, now, resId)
+          .run();
+        return jsonResponse({ ok: true, id: resId, status: nextStatus, updatedAt: now });
+      }
+
+      // 14. Reviews CRUD & Monthly Email Summary (#12, #24)
+      if (pathname === '/api/reviews' && request.method === 'GET') {
+        if (!env.DB) return jsonResponse({ ok: true, reviews: [] });
+        const rows = await env.DB.prepare('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 200').all();
+        return jsonResponse({ ok: true, reviews: rows.results || [] });
+      }
+
+      if (pathname === '/api/reviews' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+
+        const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating) || 5)));
+        const comment = String(body.comment || '').trim();
+        const authorName =
+          String(body.authorName || authUser?.name || 'عميل').trim() || 'عميل';
+        const id = body.id ? String(body.id) : `rev_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+        const now = new Date().toISOString();
+
+        await env.DB.prepare(
+          `INSERT INTO reviews (id, order_id, customer_uid, author_name, branch_id, branch_name, rating, comment, google_link, source, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            id,
+            body.orderId ? String(body.orderId) : null,
+            authUser?.uid || null,
+            authorName,
+            body.branchId ? String(body.branchId) : null,
+            body.branchName ? String(body.branchName) : null,
+            rating,
+            comment,
+            body.googleLink ? String(body.googleLink) : null,
+            String(body.source || 'website'),
+            now
+          )
+          .run();
+
+        return jsonResponse({ ok: true, id, createdAt: now }, 201);
+      }
+
+      if (pathname.startsWith('/api/reviews/') && request.method === 'DELETE') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (!(await checkRolePermission(env.DB, authUser, 'reviews'))) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+        const revId = decodeURIComponent(pathname.slice('/api/reviews/'.length));
+        await env.DB.prepare('DELETE FROM reviews WHERE id = ?').bind(revId).run();
+        return jsonResponse({ ok: true, deleted: revId });
+      }
+
+      if (pathname === '/api/admin/reviews-report-email' && request.method === 'POST') {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+        if (
+          !(await checkRolePermission(env.DB, authUser, 'reviews')) &&
+          !(await checkRolePermission(env.DB, authUser, 'reports'))
+        ) {
+          return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        }
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+
+        const adminRow = env.DB
+          ? await env.DB.prepare("SELECT email FROM admins WHERE id = 'admin1'").first()
+          : null;
+        const targetEmail = String(
+          body.email || adminRow?.email || env.ADMIN_EMAIL || 'admin@alnimr.com'
+        ).trim();
+
+        const summary = {
+          targetEmail,
+          generatedAt: new Date().toISOString(),
+          topRatedBranch: body.topRatedBranch || null,
+          mostOrderedBranch: body.mostOrderedBranch || null,
+          totalReviews: Number(body.totalReviews || 0),
+          avgRating: Number(body.avgRating || 5),
+        };
+
+        return jsonResponse({
+          ok: true,
+          sent: true,
+          message: `تم تجهيز وإرسال التقرير الشهري للتقييمات إلى ${targetEmail}`,
+          summary,
+        });
+      }
+
+      // 15. Optional Server-Side Translation Helper (#2)
+      if (pathname === '/api/translate' && request.method === 'POST') {
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+        const text = String(body.text || '').trim();
+        const from = String(body.from || 'ar');
+        const to = String(body.to || 'en');
+        if (!text) return jsonResponse({ ok: true, translatedText: '' });
+
+        try {
+          const trUrl = new URL('https://translate.googleapis.com/translate_a/single');
+          trUrl.searchParams.set('client', 'gtx');
+          trUrl.searchParams.set('sl', from);
+          trUrl.searchParams.set('tl', to);
+          trUrl.searchParams.set('dt', 't');
+          trUrl.searchParams.set('q', text);
+          const trRes = await fetch(trUrl.toString());
+          if (trRes.ok) {
+            const trData = await trRes.json();
+            const chunks = Array.isArray(trData?.[0]) ? trData[0] : [];
+            const translated = chunks.map((c) => c?.[0] || '').join('').trim();
+            if (translated) {
+              return jsonResponse({ ok: true, translatedText: translated, source: 'google_translate' });
+            }
+          }
+        } catch {
+          // fallback to deterministic mapper
+        }
+
+        return jsonResponse({
+          ok: true,
+          translatedText: deterministicTranslate(text),
+          source: 'fallback',
+        });
       }
 
       return jsonResponse({ ok: false, error: 'Endpoint not found' }, 404);

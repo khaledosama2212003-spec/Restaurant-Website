@@ -3,23 +3,40 @@ import {
   CalendarClock,
   Clock,
   CreditCard,
+  Download,
+  ExternalLink,
   KeyRound,
   Loader2,
   Lock,
+  Mail,
   MapPin,
   MessageCircle,
   Plus,
   Search,
   ShieldCheck,
+  Star,
   Trash2,
+  TrendingUp,
   UserPlus,
   X,
 } from 'lucide-react';
-import { BRAND, DEFAULT_PERMISSIONS_BY_ROLE, formatEgp } from '../../data/restaurant';
+import {
+  BRAND,
+  DEFAULT_PAYMENT_GATEWAYS,
+  DEFAULT_PERMISSIONS_BY_ROLE,
+  DEFAULT_ROLE_PERMISSIONS,
+  formatEgp,
+} from '../../data/restaurant';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useStore } from '../../store/useStore';
-import { UserRole } from '../../types';
+import {
+  PaymentGatewaysConfig,
+  RolePermissionsMatrix,
+  RoleSectionKey,
+  UserRole,
+} from '../../types';
 import { apiFetch } from '../../utils/apiAuth';
+import { downloadReservationsReportExcel } from '../../utils/excelExport';
 
 /* ==================== 1. TABLES & DEPOSIT MANAGER ==================== */
 export function AdminTablesPanel() {
@@ -33,6 +50,7 @@ export function AdminTablesPanel() {
     confirmTableDeposit,
     cancelTableReservation,
     updateRestaurantSettings,
+    saveConfigToServer,
   } = useStore();
   const { lang, t } = useLanguage();
 
@@ -42,8 +60,15 @@ export function AdminTablesPanel() {
     .sort((a, b) => a.tableNumber - b.tableNumber);
 
   const [countInput, setCountInput] = useState(String(branchTables.length || 10));
+  const [availableTablesInput, setAvailableTablesInput] = useState(
+    String(restaurantSettings.availableTablesToShow || 10)
+  );
   const [depositOn, setDepositOn] = useState(restaurantSettings.requireTableDeposit);
   const [depositAmt, setDepositAmt] = useState(String(restaurantSettings.tableDepositAmount || 100));
+  const [depositCustomMessage, setDepositCustomMessage] = useState(
+    restaurantSettings.depositCustomMessage || 'برجاء تحويل العربون لتأكيد الحجز'
+  );
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState('');
 
   const handleBranchSwitch = (id: string) => {
@@ -80,12 +105,12 @@ export function AdminTablesPanel() {
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <label className="mb-1 block text-xs font-bold">
-                {t('عدد الطاولات في الفرع', 'Tables Count in Branch')}
+                {t('عدد الطاولات في الفرع (1 - 100)', 'Tables Count in Branch (1 - 100)')}
               </label>
               <input
                 type="number"
                 min={1}
-                max={60}
+                max={100}
                 value={countInput}
                 onChange={(e) => setCountInput(e.target.value)}
                 className="gb-input font-mono-num"
@@ -94,13 +119,42 @@ export function AdminTablesPanel() {
             <button
               type="button"
               onClick={() => {
-                setBranchTablesCount(selectedBranchId, Number(countInput) || 10);
+                setBranchTablesCount(selectedBranchId, Math.min(100, Math.max(1, Number(countInput) || 10)));
                 setSavedMsg(t('تم تحديث عدد الطاولات.', 'Tables count updated.'));
                 window.setTimeout(() => setSavedMsg(''), 2500);
               }}
               className="min-h-[44px] rounded-xl bg-[#0D0C0B] px-4 text-xs font-extrabold text-[#D4A43A]"
             >
               {t('تطبيق العدد', 'Apply')}
+            </button>
+          </div>
+
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <label className="mb-1 block text-xs font-bold">
+                {t('عدد الطاولات المتاح للعرض للعملاء (1 - 100)', 'Available Tables Shown to Customers (1 - 100)')}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={availableTablesInput}
+                onChange={(e) => setAvailableTablesInput(e.target.value)}
+                className="gb-input font-mono-num"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const val = Math.min(100, Math.max(1, Number(availableTablesInput) || 10));
+                updateRestaurantSettings({ availableTablesToShow: val });
+                await saveConfigToServer({ availableTablesToShow: val });
+                setSavedMsg(t('تم حفظ عدد الطاولات المعروض.', 'Displayed tables limit saved.'));
+                window.setTimeout(() => setSavedMsg(''), 2500);
+              }}
+              className="min-h-[44px] rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-4 text-xs font-extrabold text-[#12100E]"
+            >
+              {t('حفظ', 'Save')}
             </button>
           </div>
 
@@ -116,28 +170,45 @@ export function AdminTablesPanel() {
             </label>
 
             {depositOn && (
-              <div>
-                <label className="mb-1 block text-[11px] font-bold">
-                  {t('قيمة العربون (ج.م)', 'Deposit Amount (EGP)')}
-                </label>
-                <input
-                  type="number"
-                  min={10}
-                  value={depositAmt}
-                  onChange={(e) => setDepositAmt(e.target.value)}
-                  className="gb-input font-mono-num"
-                />
+              <div className="space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold">
+                    {t('قيمة العربون (ج.م)', 'Deposit Amount (EGP)')}
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    value={depositAmt}
+                    onChange={(e) => setDepositAmt(e.target.value)}
+                    className="gb-input font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold">
+                    {t('رسالة دفع العربون للعملاء', 'Custom Deposit Message for Customers')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={depositCustomMessage}
+                    onChange={(e) => setDepositCustomMessage(e.target.value)}
+                    className="gb-input resize-none"
+                    placeholder={t('برجاء تحويل العربون لتأكيد الحجز', 'Please transfer the deposit to confirm booking')}
+                  />
+                </div>
               </div>
             )}
 
             <button
               type="button"
-              onClick={() => {
-                updateRestaurantSettings({
+              onClick={async () => {
+                const partial = {
                   requireTableDeposit: depositOn,
                   tableDepositAmount: Math.max(0, Number(depositAmt) || 0),
-                });
-                setSavedMsg(t('تم حفظ إعداد العربون.', 'Deposit settings saved.'));
+                  depositCustomMessage: depositCustomMessage.trim() || 'برجاء تحويل العربون لتأكيد الحجز',
+                };
+                updateRestaurantSettings(partial);
+                await saveConfigToServer(partial);
+                setSavedMsg(t('تم حفظ إعدادات العربون.', 'Deposit settings saved.'));
                 window.setTimeout(() => setSavedMsg(''), 2500);
               }}
               className="rounded-xl bg-[#D4A43A] px-4 py-2 text-xs font-black text-[#0D0C0B]"
@@ -204,9 +275,21 @@ export function AdminTablesPanel() {
 
       {/* All Table Reservations */}
       <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-        <h3 className="text-base font-black text-[#12100E]">
-          {t('كل حجوزات الطاولات', 'All Table Reservations')} ({reservations.length})
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-black text-[#12100E]">
+            {t('كل حجوزات الطاولات', 'All Table Reservations')} ({reservations.length})
+          </h3>
+          {reservations.length > 0 && (
+            <button
+              type="button"
+              onClick={() => downloadReservationsReportExcel(reservations, lang)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2 text-xs font-extrabold text-[#D4A43A]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t('تصدير Excel', 'Export Excel')}</span>
+            </button>
+          )}
+        </div>
         {reservations.length === 0 ? (
           <p className="py-4 text-xs text-[#12100E]/55">
             {t('لا توجد حجوزات طاولات حتى الآن.', 'No reservations recorded yet.')}
@@ -230,10 +313,69 @@ export function AdminTablesPanel() {
                       : t('بانتظار العربون', 'Awaiting Deposit')}
                   </span>
                 </div>
-                <p className="text-[#12100E]/75">
+                <p className="text-[#12100E]/80">
                   {res.branchName} · {t(`طاولة #${res.tableNumber}`, `Table #${res.tableNumber}`)} ·{' '}
-                  {res.date} {res.time} · <span className="font-mono-num">{res.customerPhone}</span>
+                  {res.date} {res.time}
                 </p>
+                <div className="flex flex-wrap gap-2 text-[11px] font-bold text-[#12100E]/75">
+                  <span className="rounded bg-white px-2 py-0.5 border border-[#12100E]/10">
+                    {t('عدد الأفراد:', 'Party:')} {res.partySize}
+                  </span>
+                  <span className="rounded bg-white px-2 py-0.5 border border-[#12100E]/10">
+                    {t('عدد الطاولات:', 'Tables:')} {res.tableCount || 1}
+                  </span>
+                  <span className="font-mono-num rounded bg-white px-2 py-0.5 border border-[#12100E]/10">
+                    📞 {res.customerPhone}
+                  </span>
+                  {res.extraPhone && (
+                    <span className="font-mono-num rounded bg-white px-2 py-0.5 border border-[#12100E]/10">
+                      {t('إضافي:', 'Extra:')} {res.extraPhone}
+                    </span>
+                  )}
+                  {res.whatsappNumber && (
+                    <a
+                      href={`https://wa.me/${res.whatsappNumber.replace(/[^\d]/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono-num rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-emerald-800"
+                    >
+                      WhatsApp: {res.whatsappNumber}
+                    </a>
+                  )}
+                </div>
+                {res.notes && (
+                  <p className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#12100E]/80">
+                    📝 {res.notes}
+                  </p>
+                )}
+                {res.requireDeposit && (
+                  <div className="space-y-1.5 rounded-lg border border-[#D4A43A]/30 bg-white p-2.5 text-[11px]">
+                    <p className="font-black text-[#9C6F14]">
+                      {t('تفاصيل العربون:', 'Deposit Details:')} {formatEgp(res.depositAmount, lang)}
+                      {res.depositPaymentMethod ? ` · ${res.depositPaymentMethod}` : ''}
+                    </p>
+                    {(res.depositSenderName || res.depositSenderPhone) && (
+                      <p className="font-bold text-[#12100E]/75">
+                        {res.depositSenderName && <span>{res.depositSenderName} · </span>}
+                        {res.depositSenderPhone && <span className="font-mono-num">{res.depositSenderPhone}</span>}
+                      </p>
+                    )}
+                    {res.depositProofUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setProofPreviewUrl(res.depositProofUrl || null)}
+                        className="inline-flex items-center gap-2 rounded-lg border border-[#12100E]/15 bg-[#FAF6EE] px-2.5 py-1 font-extrabold text-[#12100E]"
+                      >
+                        <img
+                          src={res.depositProofUrl}
+                          alt="Proof"
+                          className="h-6 w-6 rounded object-cover"
+                        />
+                        <span>{t('عرض إيصال العربون', 'View Deposit Receipt')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 {res.status !== 'cancelled' && (
                   <div className="flex gap-2">
                     {res.status === 'awaiting_deposit' && (
@@ -259,6 +401,24 @@ export function AdminTablesPanel() {
           </div>
         )}
       </div>
+
+      {proofPreviewUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setProofPreviewUrl(null)}
+        >
+          <div className="relative max-w-lg rounded-2xl bg-white p-3" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setProofPreviewUrl(null)}
+              className="mb-2 rounded-lg bg-[#0D0C0B] px-3 py-1 text-xs font-bold text-[#D4A43A]"
+            >
+              {t('إغلاق', 'Close')}
+            </button>
+            <img src={proofPreviewUrl} alt="Deposit Proof" className="max-h-[75vh] w-auto rounded-xl object-contain" />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -386,6 +546,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
     addDeliveryZone,
     updateDeliveryZone,
     deleteDeliveryZone,
+    saveConfigToServer,
   } = useStore();
   const { lang, t } = useLanguage();
 
@@ -393,6 +554,28 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   const [vfNumber, setVfNumber] = useState(restaurantSettings.vodafoneCashNumber);
   const [instaNumber, setInstaNumber] = useState(restaurantSettings.instaPayNumber);
   const [payToggles, setPayToggles] = useState(restaurantSettings.paymentMethods);
+  const [orderPrefix, setOrderPrefix] = useState(restaurantSettings.orderNumberPrefix || 'NIMR');
+  const [prefixMsg, setPrefixMsg] = useState('');
+
+  // Online Payment Gateways (#7)
+  const [gatewaysConfig, setGatewaysConfig] = useState<PaymentGatewaysConfig>(
+    restaurantSettings.paymentGateways || DEFAULT_PAYMENT_GATEWAYS
+  );
+  const [secretsStatus, setSecretsStatus] = useState<{
+    kashierApiKey?: boolean;
+    kashierSecret?: boolean;
+    paymobApiKey?: boolean;
+    paymobHmac?: boolean;
+    fawrySecurityKey?: boolean;
+  }>({});
+  const [kashierApiKey, setKashierApiKey] = useState('');
+  const [kashierSecret, setKashierSecret] = useState('');
+  const [paymobApiKey, setPaymobApiKey] = useState('');
+  const [paymobHmac, setPaymobHmac] = useState('');
+  const [fawrySecurityKey, setFawrySecurityKey] = useState('');
+  const [gwSaving, setGwSaving] = useState(false);
+  const [gwMsg, setGwMsg] = useState('');
+  const [gwErr, setGwErr] = useState('');
 
   // Working Hours
   const [openTime, setOpenTime] = useState(restaurantSettings.workingHours.openTime);
@@ -419,6 +602,25 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         }
       })
       .catch(() => {});
+
+    void apiFetch('/api/admin/payment-gateways')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            ok?: boolean;
+            gateways?: PaymentGatewaysConfig;
+            secretsConfigured?: Record<string, boolean>;
+          } | null
+        ) => {
+          if (active && data?.ok) {
+            if (data.gateways) setGatewaysConfig(data.gateways);
+            if (data.secretsConfigured) setSecretsStatus(data.secretsConfigured);
+          }
+        }
+      )
+      .catch(() => {});
+
     return () => {
       active = false;
     };
@@ -429,13 +631,13 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   const [zNameEn, setZNameEn] = useState('');
   const [zBranch, setZBranch] = useState('all');
   const [zFee, setZFee] = useState('25');
-  const [zMin, setZMin] = useState('100');
+  const [zMin, setZMin] = useState('0');
   const [zTime, setZTime] = useState('35 - 45 دقيقة');
   const [settingsMsg, setSettingsMsg] = useState('');
 
-  const handleSaveGeneral = (e: React.FormEvent) => {
+  const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = updateRestaurantSettings({
+    const partial = {
       vodafoneCashNumber: vfNumber.trim(),
       instaPayNumber: instaNumber.trim(),
       paymentMethods: payToggles,
@@ -443,15 +645,89 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         openTime,
         closeTime,
         daysOff,
-        allowPreOrders: false,
+        allowPreOrders: true,
       },
-    });
+    };
+    const res = updateRestaurantSettings(partial);
+    await saveConfigToServer(partial);
     setSettingsMsg(
       res.ok
         ? t('تم حفظ إعدادات الدفع ومواعيد العمل بنجاح!', 'Payment & working hours settings saved!')
         : res.error || ''
     );
     window.setTimeout(() => setSettingsMsg(''), 3000);
+  };
+
+  const handleSavePrefix = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = orderPrefix.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'ORD';
+    setOrderPrefix(clean);
+    updateRestaurantSettings({ orderNumberPrefix: clean });
+    await saveConfigToServer({ orderNumberPrefix: clean });
+    setPrefixMsg(t('تم حفظ بادئة رقم الطلب بنجاح.', 'Order prefix saved.'));
+    window.setTimeout(() => setPrefixMsg(''), 2500);
+  };
+
+  const handleSaveGateways = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGwMsg('');
+    setGwErr('');
+    setGwSaving(true);
+    try {
+      const payload = {
+        cash: payToggles.cash,
+        vodafone_cash: payToggles.vodafone_cash,
+        instapay: payToggles.instapay,
+        online_card: payToggles.online_card,
+        kashier: {
+          ...gatewaysConfig.kashier,
+          ...(kashierApiKey.trim() ? { apiKey: kashierApiKey.trim() } : {}),
+          ...(kashierSecret.trim() ? { secretKey: kashierSecret.trim() } : {}),
+        },
+        paymob: {
+          ...gatewaysConfig.paymob,
+          ...(paymobApiKey.trim() ? { apiKey: paymobApiKey.trim() } : {}),
+          ...(paymobHmac.trim() ? { hmac: paymobHmac.trim() } : {}),
+        },
+        fawry: {
+          ...gatewaysConfig.fawry,
+          ...(fawrySecurityKey.trim() ? { securityKey: fawrySecurityKey.trim() } : {}),
+        },
+      };
+      const res = await apiFetch('/api/admin/payment-gateways', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        gateways?: PaymentGatewaysConfig;
+        secretsConfigured?: Record<string, boolean>;
+      };
+      if (!res.ok || !data.ok) {
+        setGwErr(data.error || t('تعذر حفظ إعدادات بوابات الدفع.', 'Failed to save payment gateways.'));
+        return;
+      }
+      if (data.gateways) {
+        setGatewaysConfig(data.gateways);
+        updateRestaurantSettings({ paymentGateways: data.gateways });
+      }
+      if (data.secretsConfigured) {
+        setSecretsStatus(data.secretsConfigured);
+      }
+      setKashierApiKey('');
+      setKashierSecret('');
+      setPaymobApiKey('');
+      setPaymobHmac('');
+      setFawrySecurityKey('');
+      setGwMsg(t('تم حفظ وتشفير إعدادات بوابات الدفع بنجاح.', 'Payment gateways saved securely!'));
+      window.setTimeout(() => setGwMsg(''), 3000);
+    } catch {
+      setGwErr(t('حدث خطأ في الاتصال بالخادم.', 'Network error while saving gateways.'));
+    } finally {
+      setGwSaving(false);
+    }
   };
 
   const handleChangeCredentials = async (e: React.FormEvent) => {
@@ -693,7 +969,9 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-bold">{t('الحد الأدنى', 'Min Order')}</label>
+              <label className="mb-1 block text-[11px] font-bold">
+                {t('الحد الأدنى (اختياري - لا يمنع الطلب)', 'Min Order (Optional, non-blocking)')}
+              </label>
               <input
                 type="number"
                 min={0}
@@ -712,6 +990,9 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
               />
             </div>
           </div>
+          <p className="text-[11px] font-semibold text-[#1B6B3A]">
+            {t('الحد الأدنى اختياري وغير مانع للطلب.', 'Minimum order is informational only and does not block checkout.')}
+          </p>
           <button
             type="submit"
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-extrabold text-[#D4A43A]"
@@ -762,6 +1043,269 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
           </div>
         </div>
       </div>
+
+      {/* Order Number Prefix (#25) */}
+      <form
+        onSubmit={handleSavePrefix}
+        className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
+      >
+        <h2 className="text-base font-black text-[#12100E]">
+          {t('بادئة رقم الطلب (Order Prefix)', 'Order Number Prefix')}
+        </h2>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <label className="mb-1 block text-xs font-bold">
+              {t('البادئة المختصرة (مثال: NIMR أو ORD)', 'Short Prefix (e.g. NIMR or ORD)')}
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              maxLength={8}
+              value={orderPrefix}
+              onChange={(e) => setOrderPrefix(e.target.value.toUpperCase())}
+              className="gb-input font-mono-num text-left uppercase"
+            />
+          </div>
+          <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-4 py-2.5 text-xs font-bold">
+            {t('معاينة:', 'Preview:')}{' '}
+            <span dir="ltr" className="font-mono-num font-black text-[#9C6F14]">
+              {(orderPrefix.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'ORD')}_1001
+            </span>
+          </div>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-[#D4A43A] px-5 text-xs font-black text-[#0D0C0B]"
+          >
+            {t('حفظ البادئة', 'Save Prefix')}
+          </button>
+        </div>
+        {prefixMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{prefixMsg}</p>}
+      </form>
+
+      {/* Online Payment Gateways Configuration (#7) */}
+      <form
+        onSubmit={handleSaveGateways}
+        className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
+      >
+        <div>
+          <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+            <CreditCard className="h-4.5 w-4.5 text-[#9C6F14]" />
+            <span>{t('بوابات الدفع الإلكتروني أونلاين', 'Online Payment Gateways')}</span>
+          </h2>
+          <p className="mt-0.5 text-xs text-[#12100E]/65">
+            {t(
+              'المفاتيح السرية تُحفظ بشكل آمن على الخادم فقط ولا تُعرض مرة أخرى.',
+              'Secret keys are stored server-side only and never returned to the browser.'
+            )}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {/* Kashier */}
+          <div className="space-y-2.5 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] p-4 text-xs">
+            <div className="flex items-center justify-between">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-black text-[#12100E]">
+                <input
+                  type="checkbox"
+                  checked={gatewaysConfig.kashier.enabled}
+                  onChange={(e) =>
+                    setGatewaysConfig((prev) => ({
+                      ...prev,
+                      kashier: { ...prev.kashier, enabled: e.target.checked },
+                    }))
+                  }
+                  className="accent-[#0D0C0B]"
+                />
+                <span>Kashier (كاشير)</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold">
+                <input
+                  type="checkbox"
+                  checked={gatewaysConfig.kashier.testMode}
+                  onChange={(e) =>
+                    setGatewaysConfig((prev) => ({
+                      ...prev,
+                      kashier: { ...prev.kashier, testMode: e.target.checked },
+                    }))
+                  }
+                />
+                <span>Test</span>
+              </label>
+            </div>
+            <input
+              type="text"
+              dir="ltr"
+              value={gatewaysConfig.kashier.merchantId}
+              onChange={(e) =>
+                setGatewaysConfig((prev) => ({
+                  ...prev,
+                  kashier: { ...prev.kashier, merchantId: e.target.value },
+                }))
+              }
+              placeholder="Merchant ID (MID-xxxx)"
+              className="gb-input text-left"
+            />
+            <input
+              type="password"
+              dir="ltr"
+              value={kashierApiKey}
+              onChange={(e) => setKashierApiKey(e.target.value)}
+              placeholder={secretsStatus.kashierApiKey ? 'API Key (مُهيأ ✓)' : 'API Key'}
+              className="gb-input text-left"
+            />
+            <input
+              type="password"
+              dir="ltr"
+              value={kashierSecret}
+              onChange={(e) => setKashierSecret(e.target.value)}
+              placeholder={secretsStatus.kashierSecret ? 'Secret Key (مُهيأ ✓)' : 'Secret Key'}
+              className="gb-input text-left"
+            />
+          </div>
+
+          {/* Paymob */}
+          <div className="space-y-2.5 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] p-4 text-xs">
+            <div className="flex items-center justify-between">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-black text-[#12100E]">
+                <input
+                  type="checkbox"
+                  checked={gatewaysConfig.paymob.enabled}
+                  onChange={(e) =>
+                    setGatewaysConfig((prev) => ({
+                      ...prev,
+                      paymob: { ...prev.paymob, enabled: e.target.checked },
+                    }))
+                  }
+                  className="accent-[#0D0C0B]"
+                />
+                <span>Paymob (باي موب)</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold">
+                <input
+                  type="checkbox"
+                  checked={gatewaysConfig.paymob.testMode}
+                  onChange={(e) =>
+                    setGatewaysConfig((prev) => ({
+                      ...prev,
+                      paymob: { ...prev.paymob, testMode: e.target.checked },
+                    }))
+                  }
+                />
+                <span>Test</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                dir="ltr"
+                value={gatewaysConfig.paymob.integrationId}
+                onChange={(e) =>
+                  setGatewaysConfig((prev) => ({
+                    ...prev,
+                    paymob: { ...prev.paymob, integrationId: e.target.value },
+                  }))
+                }
+                placeholder="Integration ID"
+                className="gb-input text-left"
+              />
+              <input
+                type="text"
+                dir="ltr"
+                value={gatewaysConfig.paymob.iframeId}
+                onChange={(e) =>
+                  setGatewaysConfig((prev) => ({
+                    ...prev,
+                    paymob: { ...prev.paymob, iframeId: e.target.value },
+                  }))
+                }
+                placeholder="iFrame ID"
+                className="gb-input text-left"
+              />
+            </div>
+            <input
+              type="password"
+              dir="ltr"
+              value={paymobApiKey}
+              onChange={(e) => setPaymobApiKey(e.target.value)}
+              placeholder={secretsStatus.paymobApiKey ? 'API Key (مُهيأ ✓)' : 'API Key'}
+              className="gb-input text-left"
+            />
+            <input
+              type="password"
+              dir="ltr"
+              value={paymobHmac}
+              onChange={(e) => setPaymobHmac(e.target.value)}
+              placeholder={secretsStatus.paymobHmac ? 'HMAC Secret (مُهيأ ✓)' : 'HMAC Secret'}
+              className="gb-input text-left"
+            />
+          </div>
+
+          {/* Fawry */}
+          <div className="space-y-2.5 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] p-4 text-xs">
+            <div className="flex items-center justify-between">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-black text-[#12100E]">
+                <input
+                  type="checkbox"
+                  checked={gatewaysConfig.fawry.enabled}
+                  onChange={(e) =>
+                    setGatewaysConfig((prev) => ({
+                      ...prev,
+                      fawry: { ...prev.fawry, enabled: e.target.checked },
+                    }))
+                  }
+                  className="accent-[#0D0C0B]"
+                />
+                <span>Fawry Pay (فوري)</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold">
+                <input
+                  type="checkbox"
+                  checked={gatewaysConfig.fawry.testMode}
+                  onChange={(e) =>
+                    setGatewaysConfig((prev) => ({
+                      ...prev,
+                      fawry: { ...prev.fawry, testMode: e.target.checked },
+                    }))
+                  }
+                />
+                <span>Test</span>
+              </label>
+            </div>
+            <input
+              type="text"
+              dir="ltr"
+              value={gatewaysConfig.fawry.merchantCode}
+              onChange={(e) =>
+                setGatewaysConfig((prev) => ({
+                  ...prev,
+                  fawry: { ...prev.fawry, merchantCode: e.target.value },
+                }))
+              }
+              placeholder="Merchant Code"
+              className="gb-input text-left"
+            />
+            <input
+              type="password"
+              dir="ltr"
+              value={fawrySecurityKey}
+              onChange={(e) => setFawrySecurityKey(e.target.value)}
+              placeholder={secretsStatus.fawrySecurityKey ? 'Security Key (مُهيأ ✓)' : 'Security Key'}
+              className="gb-input text-left"
+            />
+          </div>
+        </div>
+
+        {gwErr && <p className="text-xs font-extrabold text-[#9E1C22]">{gwErr}</p>}
+        {gwMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{gwMsg}</p>}
+        <button
+          type="submit"
+          disabled={gwSaving}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
+        >
+          {gwSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <span>{t('حفظ بوابات الدفع', 'Save Payment Gateways')}</span>
+        </button>
+      </form>
 
       {/* Admin Account Credentials Change */}
       <form
@@ -867,9 +1411,12 @@ export function AdminPermissionsPanel() {
     currentUser,
     usersList,
     branches,
+    restaurantSettings,
     upsertStaffUserByEmail,
     setUserRole,
     deleteStaffUser,
+    updateRestaurantSettings,
+    saveConfigToServer,
   } = useStore();
   const { lang, t } = useLanguage();
 
@@ -882,6 +1429,11 @@ export function AdminPermissionsPanel() {
   const [search, setSearch] = useState('');
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const [matrix, setMatrix] = useState<RolePermissionsMatrix>(
+    restaurantSettings.rolePermissions || DEFAULT_ROLE_PERMISSIONS
+  );
+  const [matrixSaving, setMatrixSaving] = useState(false);
+  const [matrixMsg, setMatrixMsg] = useState('');
 
   const roleDetails: Record<'admin' | 'cashier' | 'delivery', { labelAr: string; labelEn: string; permsAr: string; permsEn: string }> = {
     admin: {
@@ -1011,7 +1563,7 @@ export function AdminPermissionsPanel() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="staff@elmotam.com"
+                placeholder="staff@restaurant.com"
                 className="gb-input text-left"
               />
             </div>
@@ -1178,6 +1730,355 @@ export function AdminPermissionsPanel() {
             );
           })}
         </div>
+      </div>
+
+      {/* Role Permissions Matrix (#20) */}
+      <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-black text-[#12100E]">
+              {t('مصفوفة صلاحيات الأدوار', 'Role Permissions Matrix')}
+            </h3>
+            <p className="text-xs text-[#12100E]/65">
+              {t(
+                'تحكم في الأقسام المسموحة لكل دور وظيفي على مستوى التطبيق والخادم.',
+                'Control which sections each staff role can access across the app and backend.'
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={matrixSaving}
+            onClick={async () => {
+              setMatrixSaving(true);
+              setMatrixMsg('');
+              updateRestaurantSettings({ rolePermissions: matrix });
+              const res = await saveConfigToServer({ rolePermissions: matrix });
+              setMatrixSaving(false);
+              if (res.ok) {
+                setMatrixMsg(t('تم حفظ مصفوفة الصلاحيات بنجاح.', 'Role permissions matrix saved!'));
+                window.setTimeout(() => setMatrixMsg(''), 2500);
+              }
+            }}
+            className="rounded-xl bg-[#D4A43A] px-4 py-2 text-xs font-black text-[#0D0C0B] disabled:opacity-60"
+          >
+            {matrixSaving ? t('جاري الحفظ...', 'Saving...') : t('حفظ مصفوفة الصلاحيات', 'Save Matrix')}
+          </button>
+        </div>
+
+        {matrixMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{matrixMsg}</p>}
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[540px] text-right text-xs">
+            <thead>
+              <tr className="border-b border-[#12100E]/12 text-[#12100E]/70">
+                <th className="py-2 font-black">{t('القسم / الصلاحية', 'Section')}</th>
+                <th className="py-2 text-center font-black">{t('مندوب', 'Delivery')}</th>
+                <th className="py-2 text-center font-black">{t('كاشير', 'Cashier')}</th>
+                <th className="py-2 text-center font-black">{t('أدمن', 'Admin')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#12100E]/8">
+              {(
+                [
+                  { key: 'menu', ar: 'المنيو والأقسام', en: 'Menu' },
+                  { key: 'orders', ar: 'الطلبات', en: 'Orders' },
+                  { key: 'reservations', ar: 'الحجوزات والطاولات', en: 'Reservations' },
+                  { key: 'customers', ar: 'بيانات العملاء', en: 'Customers' },
+                  { key: 'reports', ar: 'التقارير المالية', en: 'Reports' },
+                  { key: 'settings', ar: 'الإعدادات العامة', en: 'Settings' },
+                  { key: 'reviews', ar: 'التقييمات والمراجعات', en: 'Reviews' },
+                  { key: 'paymentGateways', ar: 'بوابات الدفع', en: 'Payment Gateways' },
+                  { key: 'deliveryZones', ar: 'مناطق التوصيل', en: 'Delivery Zones' },
+                ] as { key: RoleSectionKey; ar: string; en: string }[]
+              ).map((row) => (
+                <tr key={row.key}>
+                  <td className="py-2.5 font-extrabold text-[#12100E]">
+                    {lang === 'en' ? row.en : row.ar}
+                  </td>
+                  {(['delivery', 'cashier', 'admin'] as const).map((rKey) => (
+                    <td key={rKey} className="py-2.5 text-center">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(matrix[rKey]?.[row.key])}
+                        disabled={rKey === 'admin'}
+                        onChange={(e) =>
+                          setMatrix((prev) => ({
+                            ...prev,
+                            [rKey]: { ...prev[rKey], [row.key]: e.target.checked },
+                          }))
+                        }
+                        className="h-4 w-4 accent-[#0D0C0B] disabled:opacity-50"
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ==================== 4. REVIEWS & BRANCH ANALYTICS PANEL (#12, #24) ==================== */
+export function AdminReviewsAnalyticsPanel() {
+  const { reviews, branches, orders, deleteCustomerReview } = useStore();
+  const { lang, t } = useLanguage();
+
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [reportEmail, setReportEmail] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailMsg, setEmailMsg] = useState('');
+  const [emailErr, setEmailErr] = useState('');
+
+  const filteredReviews = reviews.filter((r) => {
+    if (selectedMonth && !r.createdAt.startsWith(selectedMonth)) return false;
+    if (branchFilter !== 'all' && r.branchId !== branchFilter) return false;
+    return true;
+  });
+
+  const branchStats = branches.map((b) => {
+    const bReviews = reviews.filter(
+      (r) =>
+        (!selectedMonth || r.createdAt.startsWith(selectedMonth)) &&
+        (r.branchId === b.id || r.branchName === b.name)
+    );
+    const bOrders = orders.filter(
+      (o) =>
+        (!selectedMonth || o.createdAt.startsWith(selectedMonth)) &&
+        o.status !== 'cancelled' &&
+        o.branchId === b.id
+    );
+    const avgRating =
+      bReviews.length > 0
+        ? bReviews.reduce((s, r) => s + r.rating, 0) / bReviews.length
+        : 0;
+    return {
+      branch: b,
+      reviewCount: bReviews.length,
+      avgRating,
+      orderCount: bOrders.length,
+      salesTotal: bOrders.reduce((s, o) => s + o.total, 0),
+    };
+  });
+
+  const topRated = [...branchStats]
+    .filter((s) => s.reviewCount > 0)
+    .sort((a, b) => b.avgRating - a.avgRating || b.reviewCount - a.reviewCount)[0];
+
+  const mostOrdered = [...branchStats].sort(
+    (a, b) => b.orderCount - a.orderCount || b.salesTotal - a.salesTotal
+  )[0];
+
+  const overallAvg =
+    filteredReviews.length > 0
+      ? (filteredReviews.reduce((s, r) => s + r.rating, 0) / filteredReviews.length).toFixed(1)
+      : '5.0';
+
+  const handleSendReportEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailMsg('');
+    setEmailErr('');
+    setSendingEmail(true);
+    try {
+      const res = await apiFetch('/api/admin/reviews-report-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: reportEmail.trim() || undefined,
+          month: selectedMonth,
+          topRatedBranch: topRated
+            ? `${topRated.branch.name} (${topRated.avgRating.toFixed(1)}★)`
+            : null,
+          mostOrderedBranch: mostOrdered
+            ? `${mostOrdered.branch.name} (${mostOrdered.orderCount})`
+            : null,
+          totalReviews: filteredReviews.length,
+          avgRating: Number(overallAvg),
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setEmailErr(data.error || t('تعذر إرسال التقرير.', 'Failed to send report.'));
+        return;
+      }
+      setEmailMsg(data.message || t('تم إرسال التقرير الشهري بنجاح.', 'Monthly report sent!'));
+      window.setTimeout(() => setEmailMsg(''), 3500);
+    } catch {
+      setEmailErr(t('حدث خطأ في الاتصال بالخادم.', 'Network error.'));
+    } finally {
+      setSendingEmail(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <label className="mb-1 block text-[11px] font-bold">{t('الشهر', 'Month')}</label>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="gb-input font-mono-num !py-1.5 text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-bold">{t('الفرع', 'Branch')}</label>
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="gb-input !py-1.5 text-xs"
+            >
+              <option value="all">{t('كل الفروع', 'All Branches')}</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {lang === 'en' ? b.nameEn || b.name : b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <form onSubmit={handleSendReportEmail} className="flex flex-wrap items-end gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-bold">
+              {t('إرسال التقرير الشهري إلى البريد الإلكتروني', 'Send Monthly Report Email')}
+            </label>
+            <input
+              type="email"
+              dir="ltr"
+              value={reportEmail}
+              onChange={(e) => setReportEmail(e.target.value)}
+              placeholder="owner@restaurant.com"
+              className="gb-input !py-1.5 text-left text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={sendingEmail}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-4 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
+          >
+            {sendingEmail ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+            <span>{t('إرسال التقرير للإيميل', 'Email Monthly Report')}</span>
+          </button>
+        </form>
+      </div>
+
+      {emailMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{emailMsg}</p>}
+      {emailErr && <p className="text-xs font-extrabold text-[#9E1C22]">{emailErr}</p>}
+
+      {/* Highlights Cards */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="rounded-2xl border border-[#D4A43A]/40 bg-[#FFFDF9] p-4">
+          <p className="flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
+            <Star className="h-4 w-4 fill-[#D4A43A] text-[#D4A43A]" />
+            <span>{t('الفرع الأعلى تقييماً', 'Top Rated Branch')}</span>
+          </p>
+          <p className="mt-1.5 text-base font-black text-[#12100E]">
+            {topRated
+              ? lang === 'en'
+                ? topRated.branch.nameEn || topRated.branch.name
+                : topRated.branch.name
+              : t('لا توجد تقييمات كافية', 'No ratings yet')}
+          </p>
+          {topRated && (
+            <p className="mt-0.5 font-mono-num text-xs font-bold text-[#1B6B3A]">
+              {topRated.avgRating.toFixed(1)} ★ ({topRated.reviewCount} {t('تقييم', 'reviews')})
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4">
+          <p className="flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
+            <TrendingUp className="h-4 w-4" />
+            <span>{t('أكثر فرع طلباً', 'Most Ordered Branch')}</span>
+          </p>
+          <p className="mt-1.5 text-base font-black text-[#12100E]">
+            {mostOrdered
+              ? lang === 'en'
+                ? mostOrdered.branch.nameEn || mostOrdered.branch.name
+                : mostOrdered.branch.name
+              : '—'}
+          </p>
+          {mostOrdered && (
+            <p className="mt-0.5 font-mono-num text-xs font-bold text-[#12100E]/70">
+              {mostOrdered.orderCount} {t('طلب', 'orders')} · {formatEgp(mostOrdered.salesTotal, lang)}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-[#12100E]/10 bg-[#0D0C0B] p-4 text-[#FAF6EE]">
+          <p className="text-xs font-bold text-[#D4A43A]">
+            {t('ملخص تقييمات الفترة', 'Period Reviews Summary')}
+          </p>
+          <p className="font-mono-num mt-1.5 text-2xl font-black">
+            {overallAvg} ★
+          </p>
+          <p className="mt-0.5 text-xs opacity-80">
+            {filteredReviews.length} {t('تقييم مسجل', 'recorded reviews')}
+          </p>
+        </div>
+      </div>
+
+      {/* Reviews List */}
+      <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <h3 className="text-base font-black text-[#12100E]">
+          {t('سجل تقييمات العملاء والفروع', 'Customer & Branch Reviews')} ({filteredReviews.length})
+        </h3>
+        {filteredReviews.length === 0 ? (
+          <p className="py-4 text-xs text-[#12100E]/60">
+            {t('لا توجد تقييمات مطابقة للفلتر المحدد.', 'No reviews matching the selected filter.')}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {filteredReviews.map((rev) => (
+              <div
+                key={rev.id}
+                className="space-y-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3.5 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-black text-[#12100E]">{rev.authorName}</p>
+                    <p className="text-[11px] font-bold text-[#9C6F14]">
+                      {rev.branchName || t('عام', 'General')} ·{' '}
+                      <span className="font-mono-num">{rev.createdAt.slice(0, 10)}</span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-lg bg-[#0D0C0B] px-2 py-0.5 font-mono-num text-[11px] font-black text-[#D4A43A]">
+                      {rev.rating} ★
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void deleteCustomerReview(rev.id)}
+                      className="rounded-lg border border-[#9E1C22]/25 bg-white p-1.5 text-[#9E1C22]"
+                      title={t('حذف التقييم', 'Delete Review')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {rev.comment && <p className="text-[#12100E]/85 leading-relaxed">{rev.comment}</p>}
+                {rev.googleLink && (
+                  <a
+                    href={rev.googleLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#1B6B3A] hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>{t('عرض الفرع على خرائط جوجل', 'View on Google Maps')}</span>
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

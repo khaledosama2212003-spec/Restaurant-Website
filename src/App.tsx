@@ -63,6 +63,8 @@ function AppShell() {
     currentUser,
     isGuestSession,
     authReady,
+    needsNameCompletion,
+    completeProfileName,
     addToCart,
     branches,
     categories,
@@ -70,6 +72,8 @@ function AppShell() {
     liveAlerts,
     dismissAlert,
     submitOrderFoodRating,
+    promptedRatingIds,
+    markOrderRatingPrompted,
     setPreselectedBranchId,
     recordQrScan,
     recordMenuLinkOpen,
@@ -83,6 +87,10 @@ function AppShell() {
   const [ratingOrder, setRatingOrder] = useState<Order | null>(null);
   const [dismissedRatingIds, setDismissedRatingIds] = useState<Record<string, boolean>>({});
   const [loginNotice, setLoginNotice] = useState('');
+  const [completeNameInput, setCompleteNameInput] = useState('');
+  const [completeWaInput, setCompleteWaInput] = useState('');
+  const [completeError, setCompleteError] = useState('');
+  const [completingProfile, setCompletingProfile] = useState(false);
 
   const isSecretLoginRoute = activePage === 'admin-login' || activePage === 'cashier-login';
   const showLoginGate =
@@ -179,21 +187,36 @@ function AppShell() {
     }
   }, [isSecretLoginRoute]);
 
-  // Auto-open post-delivery food rating popup when an unrated delivered order exists
+  // Auto-open post-delivery food rating popup ONCE per delivered order
   useEffect(() => {
     const candidate = myOrders.find(
-      (o) => o.status === 'delivered' && !o.isRated && !dismissedRatingIds[o.id]
+      (o) =>
+        o.status === 'delivered' &&
+        !o.isRated &&
+        !dismissedRatingIds[o.id] &&
+        !promptedRatingIds.includes(o.id)
     );
     if (
       candidate &&
       !ratingOrder &&
       activePage !== 'admin' &&
       activePage !== 'cashier' &&
-      !isSecretLoginRoute
+      !isSecretLoginRoute &&
+      !showLoginGate
     ) {
       setRatingOrder(candidate);
+      markOrderRatingPrompted(candidate.id);
     }
-  }, [myOrders, dismissedRatingIds, ratingOrder, activePage, isSecretLoginRoute]);
+  }, [
+    myOrders,
+    dismissedRatingIds,
+    promptedRatingIds,
+    markOrderRatingPrompted,
+    ratingOrder,
+    activePage,
+    isSecretLoginRoute,
+    showLoginGate,
+  ]);
 
   useEffect(() => {
     if (liveAlerts.length === 0) return;
@@ -342,11 +365,81 @@ function AppShell() {
         onClose={() => {
           if (ratingOrder) {
             setDismissedRatingIds((prev) => ({ ...prev, [ratingOrder.id]: true }));
+            markOrderRatingPrompted(ratingOrder.id);
           }
           setRatingOrder(null);
         }}
         onSubmit={submitOrderFoodRating}
       />
+
+      {/* Post-Google Mandatory Profile Name Completion Modal (#22) */}
+      {currentUser && needsNameCompletion && !isSecretLoginRoute && !showSplash && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D0C0B]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-[#D4A43A]/40 bg-[#FFFDF9] p-6 text-[#12100E] shadow-2xl">
+            <h2 className="text-lg font-black text-[#12100E]">
+              {t('أهلاً بك! أكمل اسمك للمتابعة', 'Welcome! Complete your name to continue')}
+            </h2>
+            <p className="mt-1 text-xs font-semibold text-[#12100E]/65">
+              {t(
+                'تم ربط حسابك بجوجل بنجاح. اكتب اسمك كما تحب أن يظهر على طلباتك.',
+                'Your Google account is linked. Enter your display name for orders.'
+              )}
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCompleteError('');
+                if (completeNameInput.trim().length < 2) {
+                  setCompleteError(t('يرجى كتابة اسم من حرفين على الأقل.', 'Please enter at least 2 characters.'));
+                  return;
+                }
+                setCompletingProfile(true);
+                const res = await completeProfileName(completeNameInput.trim(), completeWaInput.trim() || undefined);
+                setCompletingProfile(false);
+                if (!res.ok) {
+                  setCompleteError(res.error || t('تعذر الحفظ.', 'Save failed.'));
+                }
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('اكتب اسمك', 'Your Name')} <span className="text-[#9E1C22]">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={completeNameInput}
+                  onChange={(e) => setCompleteNameInput(e.target.value)}
+                  placeholder={t('مثال: محمد أحمد', 'e.g. Mohamed Ahmed')}
+                  className="gb-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم الواتساب (اختياري)', 'WhatsApp Number (Optional)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={completeWaInput}
+                  onChange={(e) => setCompleteWaInput(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                />
+              </div>
+              {completeError && <p className="text-xs font-bold text-[#9E1C22]">{completeError}</p>}
+              <button
+                type="submit"
+                disabled={completingProfile}
+                className="w-full rounded-xl bg-[#0D0C0B] py-3 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
+              >
+                {completingProfile ? t('جاري الحفظ...', 'Saving...') : t('حفظ ومتابعة', 'Save & Continue')}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {!isSecretLoginRoute &&
         !(activePage === 'cashier' && currentUser?.role !== 'delivery') &&

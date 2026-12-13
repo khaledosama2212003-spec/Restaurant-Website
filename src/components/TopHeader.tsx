@@ -44,7 +44,12 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
   const extraHotlines = restaurantSettings.extraHotlines || [];
   const activePhone = currentUser?.phone || savedCustomerProfile?.phone || '';
   const card = activePhone ? getLoyaltyCardForPhone(activePhone) : null;
-  const needed = Math.max(1, loyaltySettings.orders_needed || 5);
+  const hasLoyaltyTarget =
+    Boolean(loyaltySettings.is_active) &&
+    typeof loyaltySettings.orders_needed === 'number' &&
+    loyaltySettings.orders_needed > 0;
+  const needed = hasLoyaltyTarget ? Math.max(1, loyaltySettings.orders_needed || 5) : 0;
+  void openStatus;
 
   const isStaff = Boolean(
     currentUser &&
@@ -105,10 +110,10 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                   )
                 }
                 className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-2 text-[11px] font-bold text-[#FAF6EE]"
-                title={currentUser.email}
+                title={t(`مسجل دخول بـ: ${currentUser.email}`, `Signed in as: ${currentUser.email}`)}
               >
-                <User className="h-3.5 w-3.5 text-[#D4A43A]" />
-                <span className="max-w-[68px] truncate">{currentUser.name}</span>
+                <User className="h-3.5 w-3.5 shrink-0 text-[#D4A43A]" />
+                <span className="max-w-[78px] truncate">{currentUser.name}</span>
               </button>
             ) : (
               <button
@@ -159,11 +164,11 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             <button
               type="button"
               onClick={toggleLang}
-              className="inline-flex items-center gap-1 rounded-md border border-[#0D0C0B]/25 bg-[#0D0C0B] px-2 py-1 text-[11px] font-black text-[#D4A43A]"
+              className="inline-flex items-center gap-1 rounded-md border border-[#0D0C0B]/25 bg-[#0D0C0B] px-2.5 py-1 text-[11px] font-black text-[#D4A43A]"
               aria-label="Switch Language"
             >
               <Globe className="h-3 w-3 text-[#D4A43A]" />
-              <span>{lang === 'ar' ? 'EN | عربي' : 'عربي | EN'}</span>
+              <span>{lang === 'ar' ? 'EN' : 'AR'}</span>
             </button>
 
             <button
@@ -185,17 +190,11 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
           </div>
         </div>
 
-        {!openStatus.isOpen && (
-          <div className="border-t border-[#9E1C22]/30 bg-[#9E1C22] px-3 py-1.5 text-center text-[11px] font-extrabold text-white">
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {t(
-                  `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}`,
-                  `Restaurant is currently closed, opens at ${openStatus.openTimeFormattedEn}`
-                )}
-              </span>
-            </div>
+        {currentUser && (
+          <div className="border-t border-[#D4A43A]/15 bg-[#171513] px-3 py-1 text-[10px] font-bold text-[#FAF6EE]/80">
+            <span className="truncate block">
+              {t(`مسجل دخول بـ: ${currentUser.email}`, `Signed in as: ${currentUser.email}`)}
+            </span>
           </div>
         )}
       </header>
@@ -232,10 +231,10 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             <PWAInstallButton variant="desktop" />
 
             <span className="hidden truncate lg:inline">
-              {t(
-                `${branches.length} فروع · توصيل سريع · منذ ${BRAND.since}`,
-                `${branches.length} Branches · Fast Delivery · Since ${BRAND.since}`
-              )}
+              {t(`${branches.length} فروع · توصيل سريع`, `${branches.length} Branches · Fast Delivery`)}
+              {restaurantSettings.showFoundingText !== false && restaurantSettings.foundingText
+                ? ` · ${restaurantSettings.foundingText}`
+                : ''}
             </span>
           </div>
 
@@ -266,15 +265,15 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
               </span>
             </button>
 
-            {/* Bilingual Language Switcher EN | عربي (Black & Gold) */}
+            {/* Single-Toggle Language Switcher */}
             <button
               type="button"
               onClick={toggleLang}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#0D0C0B]/25 bg-[#0D0C0B] px-2.5 py-1 text-[11px] font-black text-[#D4A43A] transition hover:bg-[#1E1A16]"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#0D0C0B]/25 bg-[#0D0C0B] px-3 py-1 text-[11px] font-black text-[#D4A43A] transition hover:bg-[#1E1A16]"
               aria-label="Switch Language"
             >
               <Globe className="h-3.5 w-3.5 text-[#D4A43A]" />
-              <span>{lang === 'ar' ? 'EN | عربي' : 'عربي | EN'}</span>
+              <span>{lang === 'ar' ? 'EN' : 'AR'}</span>
             </button>
 
             <button
@@ -289,8 +288,8 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             <a
               href={getWhatsAppUrl(
                 t(
-                  'مرحباً مطعم النمر، أريد الاستفسار عن الطلب',
-                  'Hello Al-Nimr Restaurant, I would like to inquire about an order'
+                  `مرحباً ${restaurantSettings.heroTitleAr || BRAND.name}، أريد الاستفسار عن الطلب`,
+                  `Hello ${restaurantSettings.heroTitleEn || BRAND.englishName}, I would like to inquire about an order`
                 ),
                 restaurantSettings.whatsappNumber
               )}
@@ -304,21 +303,6 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
           </div>
         </div>
       </div>
-
-      {/* Closed Hours Banner */}
-      {!openStatus.isOpen && (
-        <div className="no-print border-b border-[#9E1C22]/30 bg-[#9E1C22] px-4 py-2 text-center text-xs font-extrabold text-white">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-2">
-            <Clock className="h-4 w-4 shrink-0" />
-            <span>
-              {t(
-                `المطعم مغلق الآن، يفتح الساعة ${openStatus.openTimeFormattedAr}`,
-                `Restaurant is currently closed, opens at ${openStatus.openTimeFormattedEn}`
-              )}
-            </span>
-          </div>
-        </div>
-      )}
 
       {/* Main Public Customer Header (ZERO staff/cashier/admin links or bars) */}
       <header className="no-print sticky top-0 z-40 border-b border-[#D4A43A]/20 bg-[#0D0C0B]/95 text-[#FAF6EE] backdrop-blur">
@@ -379,11 +363,16 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                   )
                 }
                 className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-3 text-xs font-bold text-[#FAF6EE] transition hover:border-[#D4A43A]"
-                title={currentUser.email}
+                title={t(`مسجل دخول بـ: ${currentUser.email}`, `Signed in as: ${currentUser.email}`)}
               >
-                <User className="h-4 w-4 text-[#D4A43A]" />
-                <span className="max-w-[110px] truncate">{currentUser.name}</span>
-                {isCustomer && loyaltySettings.is_active && card && (
+                <User className="h-4 w-4 shrink-0 text-[#D4A43A]" />
+                <div className="flex flex-col items-start leading-tight">
+                  <span className="max-w-[120px] truncate">{currentUser.name}</span>
+                  <span className="max-w-[140px] truncate text-[9px] font-medium text-[#FAF6EE]/65" dir="ltr">
+                    {currentUser.email}
+                  </span>
+                </div>
+                {isCustomer && hasLoyaltyTarget && card && (
                   <span className="font-mono-num text-[#D4A43A]">
                     · {card.is_reward_unlocked ? '🎁' : `${card.stamps_count}/${needed}`}
                   </span>
@@ -398,7 +387,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                 >
                   <User className="h-4 w-4 text-[#D4A43A]" />
                   <span className="max-w-[90px] truncate">{savedCustomerProfile.name}</span>
-                  {isCustomer && loyaltySettings.is_active && card && (
+                  {isCustomer && hasLoyaltyTarget && card && (
                     <span className="font-mono-num text-[#D4A43A]">
                       · {card.is_reward_unlocked ? '🎁' : `${card.stamps_count}/${needed}`}
                     </span>

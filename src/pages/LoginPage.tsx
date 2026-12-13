@@ -50,6 +50,7 @@ export default function LoginPage({
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -124,11 +125,16 @@ export default function LoginPage({
       return;
     }
 
+    if (mode === 'register' && name.trim().length < 2) {
+      setError(t('يرجى كتابة اسمك بالكامل (حرفين على الأقل).', 'Please enter your full name.'));
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res =
         mode === 'register'
-          ? await registerWithServer(cleanEmail, password, name)
+          ? await registerWithServer(cleanEmail, password, name.trim(), whatsappNumber.trim())
           : await loginWithServer(cleanEmail, password);
 
       if (!res.ok) {
@@ -204,19 +210,35 @@ export default function LoginPage({
         {/* Email & Password Form */}
         <form onSubmit={handleSubmit} className="mx-auto w-[92%] space-y-3.5 sm:w-full">
           {mode === 'register' && (
-            <div>
-              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                {t('الاسم (اختياري)', 'Full Name (Optional)')}
-              </label>
-              <input
-                type="text"
-                autoComplete="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={t('مثال: أحمد محمد', 'e.g. Ahmed Mohamed')}
-                className="gb-input w-full"
-              />
-            </div>
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('اكتب اسمك', 'Your Full Name')} <span className="text-[#9E1C22]">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t('اكتب اسمك بالكامل...', 'Enter your full name...')}
+                  className="gb-input w-full"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم الواتساب (اختياري)', 'WhatsApp Number (Optional)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input w-full text-left font-mono-num"
+                />
+              </div>
+            </>
           )}
 
           <div>

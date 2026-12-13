@@ -5,6 +5,7 @@ import {
   Edit3,
   Gift,
   ImagePlus,
+  Languages,
   Layers,
   Loader2,
   Phone,
@@ -26,6 +27,7 @@ import {
   uploadImageToR2,
   validateImageFile,
 } from '../../utils/apiAuth';
+import { autoTranslateText } from '../../utils/autoTranslate';
 import { compressUploadedImage } from '../../utils/imageCompression';
 
 /* ==================== 1. MENU & CATEGORIES PANEL ==================== */
@@ -33,6 +35,7 @@ export function AdminMenuManagerPanel() {
   const {
     categories,
     menuItems,
+    restaurantSettings,
     addCategory,
     updateCategory,
     deleteCategory,
@@ -42,8 +45,12 @@ export function AdminMenuManagerPanel() {
     toggleItemAvailability,
     toggleItemPinnedBestSeller,
     toggleItemBogoOffer,
+    updateRestaurantSettings,
+    saveConfigToServer,
   } = useStore();
   const { lang, t } = useLanguage();
+  const [translatingField, setTranslatingField] = useState<string | null>(null);
+  const [menuPrefMsg, setMenuPrefMsg] = useState('');
 
   // Category Form state
   const [editingCat, setEditingCat] = useState<MenuCategory | null>(null);
@@ -257,8 +264,62 @@ export function AdminMenuManagerPanel() {
 
   const displayedItems = menuItems.filter((m) => filterCat === 'all' || m.category === filterCat);
 
+  const handleToggleBestSellersFirst = async (checked: boolean) => {
+    updateRestaurantSettings({ showBestSellersFirst: checked });
+    await saveConfigToServer({ showBestSellersFirst: checked });
+    setMenuPrefMsg(t('تم تحديث ترتيب عرض الأكثر مبيعاً.', 'Best sellers display preference saved.'));
+    window.setTimeout(() => setMenuPrefMsg(''), 2500);
+  };
+
+  const handleToggleAutoTranslate = async (checked: boolean) => {
+    updateRestaurantSettings({ autoTranslateEnabled: checked });
+    await saveConfigToServer({ autoTranslateEnabled: checked });
+    setMenuPrefMsg(t('تم تحديث إعداد الترجمة التلقائية.', 'Auto-translate preference saved.'));
+    window.setTimeout(() => setMenuPrefMsg(''), 2500);
+  };
+
+  const handleTranslateField = async (
+    key: 'catName' | 'itemName' | 'itemDesc',
+    sourceText: string,
+    setter: (val: string) => void
+  ) => {
+    if (!sourceText.trim()) return;
+    setTranslatingField(key);
+    try {
+      const translated = await autoTranslateText(sourceText, 'ar', 'en');
+      if (translated) setter(translated);
+    } finally {
+      setTranslatingField(null);
+    }
+  };
+
   return (
     <div className="space-y-8">
+      {/* Menu Preferences Bar (#2, #23) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold text-[#12100E]">
+            <input
+              type="checkbox"
+              checked={restaurantSettings.showBestSellersFirst !== false}
+              onChange={(e) => void handleToggleBestSellersFirst(e.target.checked)}
+              className="h-4 w-4 accent-[#0D0C0B]"
+            />
+            <span>{t('إظهار قسم الأكثر مبيعاً أولاً في المنيو', 'Show Best Sellers Section First in Menu')}</span>
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold text-[#12100E]">
+            <input
+              type="checkbox"
+              checked={restaurantSettings.autoTranslateEnabled !== false}
+              onChange={(e) => void handleToggleAutoTranslate(e.target.checked)}
+              className="h-4 w-4 accent-[#0D0C0B]"
+            />
+            <span>{t('تفعيل الترجمة التلقائية للإنجليزية', 'Enable Auto-Translation to English')}</span>
+          </label>
+        </div>
+        {menuPrefMsg && <span className="text-xs font-extrabold text-[#1B6B3A]">{menuPrefMsg}</span>}
+      </div>
+
       {/* Categories CRUD */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <form
@@ -283,7 +344,7 @@ export function AdminMenuManagerPanel() {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <input
               type="text"
               required
@@ -292,14 +353,32 @@ export function AdminMenuManagerPanel() {
               placeholder={t('اسم القسم (عربي) *', 'Name (Arabic) *')}
               className="gb-input"
             />
-            <input
-              type="text"
-              dir="ltr"
-              value={catNameEn}
-              onChange={(e) => setCatNameEn(e.target.value)}
-              placeholder="Name (English)"
-              className="gb-input text-left"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                dir="ltr"
+                value={catNameEn}
+                onChange={(e) => setCatNameEn(e.target.value)}
+                placeholder="Name (English)"
+                className="gb-input text-left flex-1"
+              />
+              {restaurantSettings.autoTranslateEnabled !== false && (
+                <button
+                  type="button"
+                  disabled={!catName.trim() || translatingField === 'catName'}
+                  onClick={() => void handleTranslateField('catName', catName, setCatNameEn)}
+                  title={t('ترجمة تلقائية للإنجليزية', 'Auto-translate to English')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D4A43A]/45 bg-[#FAF6EE] px-2.5 py-2.5 text-[11px] font-black text-[#9C6F14] disabled:opacity-45"
+                >
+                  {translatingField === 'catName' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t('ترجمة', 'Translate')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
@@ -331,7 +410,7 @@ export function AdminMenuManagerPanel() {
                 <span>
                   {catImgUploading
                     ? t('جاري الرفع...', 'Uploading...')
-                    : t('رفع صورة القسم (حتى 5MB)', 'Upload Category Image (Max 5MB)')}
+                    : t('رفع صورة القسم (PNG/JPG/WEBP - يتم التحسين تلقائياً)', 'Upload Category Image (Auto-optimized)')}
                 </span>
                 <input
                   type="file"
@@ -562,14 +641,32 @@ export function AdminMenuManagerPanel() {
               placeholder={t('اسم الصنف (عربي) *', 'Item Name (AR) *')}
               className="gb-input"
             />
-            <input
-              type="text"
-              dir="ltr"
-              value={itemNameEn}
-              onChange={(e) => setItemNameEn(e.target.value)}
-              placeholder="Item Name (EN)"
-              className="gb-input text-left"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                dir="ltr"
+                value={itemNameEn}
+                onChange={(e) => setItemNameEn(e.target.value)}
+                placeholder="Item Name (EN)"
+                className="gb-input text-left flex-1"
+              />
+              {restaurantSettings.autoTranslateEnabled !== false && (
+                <button
+                  type="button"
+                  disabled={!itemName.trim() || translatingField === 'itemName'}
+                  onClick={() => void handleTranslateField('itemName', itemName, setItemNameEn)}
+                  title={t('ترجمة تلقائية للإنجليزية', 'Auto-translate to English')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D4A43A]/45 bg-[#FAF6EE] px-2.5 py-2.5 text-[11px] font-black text-[#9C6F14] disabled:opacity-45"
+                >
+                  {translatingField === 'itemName' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t('ترجمة', 'Translate')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <textarea
@@ -579,14 +676,32 @@ export function AdminMenuManagerPanel() {
             placeholder={t('الوصف بالعربي...', 'Arabic description...')}
             className="gb-input resize-none"
           />
-          <input
-            type="text"
-            dir="ltr"
-            value={itemDescEn}
-            onChange={(e) => setItemDescEn(e.target.value)}
-            placeholder="English description (optional)"
-            className="gb-input text-left"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              dir="ltr"
+              value={itemDescEn}
+              onChange={(e) => setItemDescEn(e.target.value)}
+              placeholder="English description (optional)"
+              className="gb-input text-left flex-1"
+            />
+            {restaurantSettings.autoTranslateEnabled !== false && (
+              <button
+                type="button"
+                disabled={!itemDesc.trim() || translatingField === 'itemDesc'}
+                onClick={() => void handleTranslateField('itemDesc', itemDesc, setItemDescEn)}
+                title={t('ترجمة الوصف للإنجليزية', 'Auto-translate description')}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D4A43A]/45 bg-[#FAF6EE] px-2.5 py-2.5 text-[11px] font-black text-[#9C6F14] disabled:opacity-45"
+              >
+                {translatingField === 'itemDesc' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Languages className="h-3.5 w-3.5" />
+                )}
+                <span>{t('ترجمة', 'Translate')}</span>
+              </button>
+            )}
+          </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="col-span-2">
@@ -668,41 +783,26 @@ export function AdminMenuManagerPanel() {
               );
             })()}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-[11px] font-bold">
-                {t('المخزون (-1 = مفتوح، 0 = نافد)', 'Stock (-1 unlimited)')}
-              </label>
+          <div className="flex flex-col justify-end gap-1.5">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2.5 text-xs font-extrabold hover:border-[#D4A43A]">
+              {itemImgUploading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#9C6F14]" />
+              ) : (
+                <ImagePlus className="h-4 w-4 text-[#9C6F14]" />
+              )}
+              <span className="truncate">
+                {itemImgUploading
+                  ? t('جاري الرفع...', 'Uploading...')
+                  : t('صورة الصنف (PNG/JPG/WEBP - يتم التحسين تلقائياً)', 'Upload Image (Auto-optimized)')}
+              </span>
               <input
-                type="number"
-                min={-1}
-                value={itemStock}
-                onChange={(e) => setItemStock(e.target.value)}
-                className="gb-input font-mono-num"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={itemImgUploading}
+                onChange={handleItemImageUpload}
+                className="hidden"
               />
-            </div>
-
-            <div className="flex flex-col justify-end gap-1.5">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2.5 text-xs font-extrabold hover:border-[#D4A43A]">
-                {itemImgUploading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-[#9C6F14]" />
-                ) : (
-                  <ImagePlus className="h-4 w-4 text-[#9C6F14]" />
-                )}
-                <span className="truncate">
-                  {itemImgUploading
-                    ? t('جاري الرفع...', 'Uploading...')
-                    : t('صورة الصنف (حتى 5MB)', 'Upload Image (Max 5MB)')}
-                </span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  disabled={itemImgUploading}
-                  onChange={handleItemImageUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
+            </label>
           </div>
 
           {itemImgErr && <p className="text-xs font-extrabold text-[#9E1C22]">{itemImgErr}</p>}
@@ -846,9 +946,7 @@ export function AdminMenuManagerPanel() {
                         </p>
                         <p className="font-mono-num text-[11px] font-bold text-[#9C6F14]">
                           {formatEgp(item.price, lang)} ·{' '}
-                          {item.stockQuantity < 0
-                            ? t('مخزون مفتوح', 'Unlimited')
-                            : t(`متبقي ${item.stockQuantity}`, `Stock: ${item.stockQuantity}`)}
+                          {!soldOut ? t('متاح للطلب', 'Available') : t('غير متاح', 'Unavailable')}
                         </p>
                       </div>
                     </div>
@@ -1015,6 +1113,7 @@ export function AdminHomepagePanel() {
     saveBrandingToServer,
     deleteBrandingLogo,
     saveWelcomeMessageToServer,
+    saveConfigToServer,
   } = useStore();
   const { t } = useLanguage();
 
@@ -1025,6 +1124,18 @@ export function AdminHomepagePanel() {
   const [heroTitleEn, setHeroTitleEn] = useState(restaurantSettings.heroTitleEn);
   const [heroSubtitleAr, setHeroSubtitleAr] = useState(restaurantSettings.heroSubtitleAr);
   const [heroSubtitleEn, setHeroSubtitleEn] = useState(restaurantSettings.heroSubtitleEn);
+  const [splashSubtitleAr, setSplashSubtitleAr] = useState(
+    restaurantSettings.splashSubtitleAr || 'الطعم الدمشقي الفاخر'
+  );
+  const [splashSubtitleEn, setSplashSubtitleEn] = useState(
+    restaurantSettings.splashSubtitleEn || 'Authentic Damascene Taste'
+  );
+  const [foundingText, setFoundingText] = useState(
+    restaurantSettings.foundingText || 'منذ 1986'
+  );
+  const [showFoundingText, setShowFoundingText] = useState(
+    restaurantSettings.showFoundingText !== false
+  );
   const [welcomeMessageAr, setWelcomeMessageAr] = useState(
     restaurantSettings.welcomeMessageAr || 'أهلا بيك في مطعم النمر'
   );
@@ -1041,6 +1152,10 @@ export function AdminHomepagePanel() {
   const [fbLink, setFbLink] = useState(restaurantSettings.socialLinks?.facebook || '');
   const [igLink, setIgLink] = useState(restaurantSettings.socialLinks?.instagram || '');
   const [ttLink, setTtLink] = useState(restaurantSettings.socialLinks?.tiktok || '');
+  const [ytLink, setYtLink] = useState(restaurantSettings.socialLinks?.youtube || '');
+  const [ytEnabled, setYtEnabled] = useState(Boolean(restaurantSettings.socialLinks?.youtubeEnabled));
+  const [tgLink, setTgLink] = useState(restaurantSettings.socialLinks?.telegram || '');
+  const [tgEnabled, setTgEnabled] = useState(Boolean(restaurantSettings.socialLinks?.telegramEnabled));
 
   const [slides, setSlides] = useState<HeroSlide[]>(restaurantSettings.heroSlides || []);
   const [newSlideUrl, setNewSlideUrl] = useState('');
@@ -1169,12 +1284,16 @@ export function AdminHomepagePanel() {
         heroTitleAr.trim() !== (restaurantSettings.heroTitleAr || '') ||
         heroTitleEn.trim() !== (restaurantSettings.heroTitleEn || '');
 
-      const res = updateRestaurantSettings({
+      const updatedPartial = {
         homeBranchesCount: Math.max(1, Number(branchesCount) || 1),
         heroTitleAr: heroTitleAr.trim(),
         heroTitleEn: heroTitleEn.trim(),
         heroSubtitleAr: heroSubtitleAr.trim(),
         heroSubtitleEn: heroSubtitleEn.trim(),
+        splashSubtitleAr: splashSubtitleAr.trim(),
+        splashSubtitleEn: splashSubtitleEn.trim(),
+        foundingText: foundingText.trim(),
+        showFoundingText,
         welcomeMessageAr: welcomeMessageAr.trim() || 'أهلا بيك في مطعم النمر',
         logoUrl: logoUrl.trim() || undefined,
         hotline: cleanHotline,
@@ -1183,11 +1302,18 @@ export function AdminHomepagePanel() {
           facebook: fbLink.trim(),
           instagram: igLink.trim(),
           tiktok: ttLink.trim(),
+          youtube: ytLink.trim(),
+          youtubeEnabled: ytEnabled,
+          telegram: tgLink.trim(),
+          telegramEnabled: tgEnabled,
         },
         heroSlides: slides.slice(0, 10),
-      });
+      };
+
+      const res = updateRestaurantSettings(updatedPartial);
 
       await saveWelcomeMessageToServer(welcomeMessageAr);
+      await saveConfigToServer(updatedPartial);
 
       let syncedBrandingOk = false;
       if (nameChanged) {
@@ -1381,6 +1507,60 @@ export function AdminHomepagePanel() {
               {t('تظهر أعلى صفحة تسجيل الدخول للعملاء.', 'Displayed at the top of the customer login screen.')}
             </p>
           </div>
+
+          <div className="space-y-3 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3.5">
+            <p className="text-xs font-black text-[#12100E]">
+              {t('نصوص شاشة البداية وتاريخ التأسيس', 'Splash Screen & Founding Text')}
+            </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold">
+                  {t('العنوان الفرعي لشاشة البداية (عربي)', 'Splash Subtitle (AR)')}
+                </label>
+                <input
+                  type="text"
+                  value={splashSubtitleAr}
+                  onChange={(e) => setSplashSubtitleAr(e.target.value)}
+                  className="gb-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold">
+                  {t('العنوان الفرعي لشاشة البداية (EN)', 'Splash Subtitle (EN)')}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={splashSubtitleEn}
+                  onChange={(e) => setSplashSubtitleEn(e.target.value)}
+                  className="gb-input text-left"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:items-end">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold">
+                  {t('نص التأسيس (مثال: منذ 1986)', 'Founding Text (e.g. Since 1986)')}
+                </label>
+                <input
+                  type="text"
+                  value={foundingText}
+                  onChange={(e) => setFoundingText(e.target.value)}
+                  placeholder="منذ 1986"
+                  className="gb-input"
+                />
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#12100E]/10 bg-white px-3 py-2.5 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={showFoundingText}
+                  onChange={(e) => setShowFoundingText(e.target.checked)}
+                  className="h-4 w-4 accent-[#0D0C0B]"
+                />
+                <span>{t('إظهار نص التأسيس في الموقع وشاشة البداية', 'Show Founding Text')}</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         {/* Contact Numbers & Hotline Section (Under Hero Text, above Social Links/Slides) */}
@@ -1472,6 +1652,50 @@ export function AdminHomepagePanel() {
                   value={ttLink}
                   onChange={(e) => setTtLink(e.target.value)}
                   placeholder="https://tiktok.com/..."
+                  className="gb-input text-left"
+                />
+              </div>
+              <div className="space-y-1.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold">YouTube</label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-extrabold">
+                    <input
+                      type="checkbox"
+                      checked={ytEnabled}
+                      onChange={(e) => setYtEnabled(e.target.checked)}
+                      className="accent-[#0D0C0B]"
+                    />
+                    <span>{t('تفعيل الأيقونة', 'Enable Icon')}</span>
+                  </label>
+                </div>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={ytLink}
+                  onChange={(e) => setYtLink(e.target.value)}
+                  placeholder="https://youtube.com/..."
+                  className="gb-input text-left"
+                />
+              </div>
+              <div className="space-y-1.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold">Telegram</label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-extrabold">
+                    <input
+                      type="checkbox"
+                      checked={tgEnabled}
+                      onChange={(e) => setTgEnabled(e.target.checked)}
+                      className="accent-[#0D0C0B]"
+                    />
+                    <span>{t('تفعيل الأيقونة', 'Enable Icon')}</span>
+                  </label>
+                </div>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={tgLink}
+                  onChange={(e) => setTgLink(e.target.value)}
+                  placeholder="https://t.me/..."
                   className="gb-input text-left"
                 />
               </div>

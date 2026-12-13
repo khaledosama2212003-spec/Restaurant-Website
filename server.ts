@@ -13,8 +13,8 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_WELCOME_MESSAGE = 'أهلا بيك في مطعم النمر';
 const DEFAULT_NAME_AR = 'مطعم النمر';
 const DEFAULT_NAME_EN = 'Al-Nimr Restaurant';
-const MAX_LOGO_BYTES = 2 * 1024 * 1024;
-const MAX_MENU_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_LOGO_BYTES = 12 * 1024 * 1024;
+const MAX_MENU_IMAGE_BYTES = 12 * 1024 * 1024;
 const SAFE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_IMAGE_TYPES = new Map<string, string>([
@@ -24,12 +24,149 @@ const ALLOWED_IMAGE_TYPES = new Map<string, string>([
   ['image/webp', 'webp'],
 ]);
 
+const DEFAULT_ROLE_PERMISSIONS = {
+  delivery: {
+    menu: false,
+    orders: true,
+    reservations: false,
+    customers: false,
+    reports: false,
+    settings: false,
+    reviews: false,
+    paymentGateways: false,
+    deliveryZones: false,
+  },
+  cashier: {
+    menu: false,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: false,
+    settings: false,
+    reviews: true,
+    paymentGateways: false,
+    deliveryZones: false,
+  },
+  admin: {
+    menu: true,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: true,
+    settings: true,
+    reviews: true,
+    paymentGateways: true,
+    deliveryZones: true,
+  },
+};
+
+const DEFAULT_PAYMENT_GATEWAYS = {
+  cash: true,
+  vodafone_cash: true,
+  instapay: true,
+  online_card: true,
+  kashier: { enabled: false, merchantId: '', testMode: true },
+  paymob: { enabled: false, iframeId: '', integrationId: '', testMode: true },
+  fawry: { enabled: false, merchantCode: '', testMode: true },
+};
+
+const DEFAULT_APP_CONFIG = {
+  orderNumberPrefix: 'NIMR',
+  orderSequence: 1000,
+  splashSubtitleAr: 'الطعم الدمشقي الفاخر',
+  splashSubtitleEn: 'Authentic Damascene Taste',
+  foundingText: 'منذ 1986',
+  showFoundingText: true,
+  availableTablesToShow: 10,
+  requireTableDeposit: false,
+  tableDepositAmount: 100,
+  depositCustomMessage: 'برجاء تحويل العربون لتأكيد الحجز',
+  autoTranslateEnabled: true,
+  showBestSellersFirst: true,
+  socialLinks: {
+    facebook: '',
+    instagram: '',
+    tiktok: '',
+    youtube: '',
+    youtubeEnabled: false,
+    telegram: '',
+    telegramEnabled: false,
+  },
+  loyaltySettings: {
+    is_active: true,
+    orders_needed: 5 as number | null,
+    reward_type: 'free_meal',
+    reward_item_id: 'sh-arabi-chicken-single',
+  },
+  rolePermissions: DEFAULT_ROLE_PERMISSIONS,
+  paymentGateways: DEFAULT_PAYMENT_GATEWAYS,
+  notificationTemplates: [
+    {
+      id: 'tpl-confirmed',
+      titleAr: 'تم تأكيد طلبك',
+      titleEn: 'Order Confirmed',
+      messageAr: 'تم استلام وتأكيد طلبك رقم {code} وجاري تحويله للمطبخ.',
+      messageEn: 'Your order #{code} has been confirmed and sent to kitchen.',
+      triggerType: 'confirmed',
+      active: true,
+    },
+    {
+      id: 'tpl-preparing',
+      titleAr: 'جاري تجهيز طلبك',
+      titleEn: 'Preparing Your Order',
+      messageAr: 'الشيف بدأ في تحضير طلبك رقم {code} الآن.',
+      messageEn: 'Our chef is preparing your order #{code} right now.',
+      triggerType: 'preparing',
+      active: true,
+    },
+    {
+      id: 'tpl-delivering',
+      titleAr: 'طلبك في الطريق إليك',
+      titleEn: 'Order On The Way',
+      messageAr: 'المندوب خرج بالطلب رقم {code} وفي طريقه إليك الآن.',
+      messageEn: 'Our courier is on the way with your order #{code}.',
+      triggerType: 'delivering',
+      active: true,
+    },
+    {
+      id: 'tpl-nearby',
+      titleAr: 'المندوب قريب منك',
+      titleEn: 'Courier Nearby',
+      messageAr: 'المندوب على وشك الوصول لعنوانك لتسليم الطلب رقم {code}.',
+      messageEn: 'Our courier is almost at your location for order #{code}.',
+      triggerType: 'nearby',
+      active: true,
+    },
+    {
+      id: 'tpl-delivered',
+      titleAr: 'تم تسليم طلبك بالهنا والشفا',
+      titleEn: 'Order Delivered',
+      messageAr: 'تم تسليم طلبك رقم {code} بنجاح. يسعدنا تقييمك!',
+      messageEn: 'Order #{code} has been delivered. Enjoy your meal!',
+      triggerType: 'delivered',
+      active: true,
+    },
+    {
+      id: 'tpl-rating',
+      titleAr: 'رأيك يهمنا',
+      titleEn: 'We Value Your Feedback',
+      messageAr: 'نأمل أن يكون طلبك قد نال إعجابك! قيّم تجربتك معنا على خرائط جوجل.',
+      messageEn: 'Hope you enjoyed your meal! Rate us on Google Maps.',
+      triggerType: 'rating_prompt',
+      active: true,
+    },
+  ],
+};
+
 interface DevUserRecord {
   id: string;
   email: string;
   password_hash?: string;
   password_salt?: string;
   name: string;
+  display_name?: string;
+  display_name_set: number;
+  whatsapp_number?: string;
   role: string;
   provider: string;
   avatar_url?: string | null;
@@ -64,8 +201,18 @@ interface DevOrderRecord {
   customer_uid: string;
   customer_name: string;
   phone: string;
+  whatsapp_number?: string | null;
   written_address: string;
   branch_id: string;
+  order_type: 'delivery' | 'pickup';
+  pickup_time?: string | null;
+  placed_while_closed: number;
+  is_rated: number;
+  delivery_zone_id?: string | null;
+  delivery_zone_name?: string | null;
+  delivery_eta?: string | null;
+  delivery_lat?: number | null;
+  delivery_lng?: number | null;
   items_json: string;
   subtotal: number;
   delivery_fee: number;
@@ -74,6 +221,52 @@ interface DevOrderRecord {
   status: string;
   created_at: string;
   updated_at: string;
+}
+
+interface DevReservationRecord {
+  id: string;
+  code: string;
+  customer_uid: string;
+  customer_name: string;
+  customer_phone: string;
+  extra_phone?: string | null;
+  whatsapp_number?: string | null;
+  branch_id: string;
+  branch_name: string;
+  table_id?: string | null;
+  table_number: number;
+  seats: number;
+  table_count: number;
+  date: string;
+  time: string;
+  party_size: number;
+  lat?: number | null;
+  lng?: number | null;
+  require_deposit: number;
+  deposit_amount: number;
+  deposit_payment_method?: string | null;
+  deposit_sender_phone?: string | null;
+  deposit_sender_name?: string | null;
+  deposit_proof_url?: string | null;
+  deposit_ref?: string | null;
+  status: string;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface DevReviewRecord {
+  id: string;
+  order_id?: string | null;
+  customer_uid?: string | null;
+  author_name: string;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  rating: number;
+  comment: string;
+  google_link?: string | null;
+  source: string;
+  created_at: string;
 }
 
 interface ClientMeta {
@@ -164,7 +357,7 @@ function signJwt(payload: Record<string, unknown>, secret: string, expiresInSeco
   return `${unsigned}.${sig}`;
 }
 
-function verifyJwt(token: string, secret: string): Record<string, unknown> | null {
+function verifyJwt(token: string, secret: string, maxGraceSeconds = 0): Record<string, unknown> | null {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [headerB64, payloadB64, sigB64] = parts;
@@ -173,7 +366,7 @@ function verifyJwt(token: string, secret: string): Record<string, unknown> | nul
   if (!constantTimeEqual(sigB64, expectedSig)) return null;
   try {
     const decoded = JSON.parse(fromBase64Url(payloadB64).toString('utf8')) as Record<string, unknown>;
-    if (typeof decoded.exp === 'number' && decoded.exp < Math.floor(Date.now() / 1000)) {
+    if (typeof decoded.exp === 'number' && decoded.exp + maxGraceSeconds < Math.floor(Date.now() / 1000)) {
       return null;
     }
     return decoded;
@@ -246,9 +439,46 @@ async function extractUploadedFile(
   return { ok: true, contentType, ext, buffer: buf };
 }
 
+function deterministicTranslate(text: string): string {
+  const dictionary: [string, string][] = [
+    ['شاورما دجاج', 'Chicken Shawarma'],
+    ['شاورما لحم', 'Beef Shawarma'],
+    ['شاورما', 'Shawarma'],
+    ['سوري', 'Syrian'],
+    ['دمشقي', 'Damascene'],
+    ['كريسبي', 'Crispy Chicken'],
+    ['إسكالوب', 'Escalope'],
+    ['شيش طاووق', 'Shish Tawook'],
+    ['ماريا', 'Maria Saj'],
+    ['صينية', 'Tray'],
+    ['وجبة', 'Meal'],
+    ['ساندوتش', 'Sandwich'],
+    ['بطاطس', 'Fries'],
+    ['ثومية', 'Garlic Toum'],
+    ['مخلل', 'Pickles'],
+    ['فرع', 'Branch'],
+    ['وسط البلد', 'Downtown'],
+    ['مصر الجديدة', 'Heliopolis'],
+    ['مدينة نصر', 'Nasr City'],
+    ['دجاج', 'Chicken'],
+    ['لحم', 'Beef'],
+    ['كبير', 'Large'],
+    ['صغير', 'Small'],
+    ['دبل', 'Double'],
+    ['سنجل', 'Single'],
+  ];
+  let out = String(text || '').trim();
+  for (const [ar, en] of dictionary) {
+    if (out.includes(ar)) {
+      out = out.replaceAll(ar, en);
+    }
+  }
+  return out;
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   const jwtSecret =
     process.env.JWT_SECRET?.trim() ||
@@ -270,12 +500,15 @@ async function startServer() {
     updated_at: new Date().toISOString(),
   };
 
+  let devAppConfig = structuredClone(DEFAULT_APP_CONFIG);
   const devUsers = new Map<string, DevUserRecord>();
   const devAdmins = new Map<string, DevAdminRecord>();
+  const devServerSecrets = new Map<string, string>();
   const devOrders: DevOrderRecord[] = [];
+  const devReservations: DevReservationRecord[] = [];
+  const devReviews: DevReviewRecord[] = [];
   const devImages = new Map<string, { contentType: string; buffer: Buffer }>();
 
-  // Seed default admin in dev store strictly from environment variables (never hardcoded password)
   const initialAdminEmail = (process.env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
   const initialAdminToken = process.env.ADMIN_API_TOKEN?.trim() || '';
   if (initialAdminToken) {
@@ -287,7 +520,7 @@ async function startServer() {
     });
   }
 
-  const authenticate = (req: express.Request) => {
+  const authenticate = (req: express.Request, allowGraceSeconds = 0) => {
     const authHeader = req.headers.authorization || '';
     if (!authHeader.startsWith('Bearer ')) return null;
     const token = authHeader.slice(7).trim();
@@ -301,9 +534,11 @@ async function startServer() {
         name: 'Admin',
         role: 'admin',
         provider: 'token',
+        whatsappNumber: '',
+        displayNameSet: true,
       };
     }
-    const payload = verifyJwt(token, jwtSecret);
+    const payload = verifyJwt(token, jwtSecret, allowGraceSeconds);
     if (!payload || !payload.uid) return null;
     return {
       uid: String(payload.uid),
@@ -311,12 +546,21 @@ async function startServer() {
       name: String(payload.name || ''),
       role: String(payload.role || 'customer'),
       provider: String(payload.provider || 'email'),
+      whatsappNumber: payload.whatsappNumber ? String(payload.whatsappNumber) : '',
+      displayNameSet: payload.displayNameSet !== false,
     };
   };
 
-  const isAdminAuth = (req: express.Request) => {
-    const user = authenticate(req);
-    return Boolean(user && user.role === 'admin');
+  type RoleSection = keyof typeof DEFAULT_ROLE_PERMISSIONS.admin;
+  const checkRolePermission = (authUser: ReturnType<typeof authenticate>, sectionKey: RoleSection): boolean => {
+    if (!authUser) return false;
+    if (authUser.provider === 'token') return true;
+    if (authUser.role === 'customer' || authUser.role === 'guest') return false;
+    if (authUser.role === 'admin' && sectionKey === 'settings') return true;
+    const matrix = devAppConfig.rolePermissions as Record<string, Record<string, boolean>>;
+    const entry = matrix?.[authUser.role];
+    if (!entry) return authUser.role === 'admin';
+    return Boolean(entry[sectionKey]);
   };
 
   const clients = new Map<WebSocket, ClientMeta>();
@@ -325,7 +569,7 @@ async function startServer() {
     res.json({ ok: true, connectedClients: clients.size });
   });
 
-  // Dynamic Manifest Endpoint (Never statically cached)
+  // Dynamic Manifest Endpoint (Never statically cached, maskable icons included)
   app.get('/manifest.json', (_req, res) => {
     const restaurantName = devSettings.restaurant_name || DEFAULT_NAME_AR;
     const ver = devSettings.branding_version || 1;
@@ -343,8 +587,10 @@ async function startServer() {
       theme_color: '#000000',
       background_color: '#000000',
       icons: [
-        { src: `/api/branding/icon-192?v=${ver}`, sizes: '192x192', type: 'image/png' },
-        { src: `/api/branding/icon-512?v=${ver}`, sizes: '512x512', type: 'image/png' },
+        { src: `/api/branding/icon-192?v=${ver}`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: `/api/branding/icon-512?v=${ver}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: `/api/branding/icon-192?v=${ver}`, sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+        { src: `/api/branding/icon-512?v=${ver}`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
     });
   });
@@ -406,9 +652,43 @@ async function startServer() {
     res.send(item.buffer);
   });
 
-  app.post('/api/images', async (req, res) => {
-    if (!isAdminAuth(req)) {
+  // Authenticated customer proof upload
+  app.post('/api/images/proof', async (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    const reqContentType = (req.headers['content-type'] || '').toLowerCase();
+    if (!reqContentType.includes('multipart/form-data')) {
+      res.status(400).json({ ok: false, success: false, error: 'Multipart FormData required' });
+      return;
+    }
+    try {
+      const webReq = await readWebRequest(req);
+      const form = await webReq.formData();
+      const uploaded = form.get('file') || form.get('image');
+      const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
+      if (!extracted.ok) {
+        res.status(400).json({ ok: false, success: false, error: extracted.error });
+        return;
+      }
+      const key = `proof-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${extracted.ext}`;
+      devImages.set(key, { contentType: extracted.contentType, buffer: extracted.buffer });
+      res.status(201).json({ ok: true, success: true, key, url: `/api/images/${key}` });
+    } catch {
+      res.status(400).json({ ok: false, success: false, error: 'Invalid FormData' });
+    }
+  });
+
+  app.post('/api/images', async (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'menu') && !checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
     const reqContentType = (req.headers['content-type'] || '').toLowerCase();
@@ -450,7 +730,7 @@ async function startServer() {
         res.status(400).json({
           ok: false,
           success: false,
-          error: 'حجم الصورة يجب ألا يتجاوز 5MB.',
+          error: 'ملف الصورة غير صالح.',
         });
         return;
       }
@@ -464,8 +744,13 @@ async function startServer() {
   });
 
   app.delete('/api/images/:key', (req, res) => {
-    if (!isAdminAuth(req)) {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'menu') && !checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
     const key = req.params.key;
@@ -493,9 +778,160 @@ async function startServer() {
     });
   });
 
+  app.get('/api/config/public', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.json({ ok: true, config: devAppConfig });
+  });
+
+  app.post('/api/admin/config', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    devAppConfig = {
+      ...devAppConfig,
+      ...body,
+      socialLinks: { ...devAppConfig.socialLinks, ...(body.socialLinks || {}) },
+      loyaltySettings: { ...devAppConfig.loyaltySettings, ...(body.loyaltySettings || {}) },
+      rolePermissions: body.rolePermissions
+        ? {
+            delivery: { ...devAppConfig.rolePermissions.delivery, ...(body.rolePermissions.delivery || {}) },
+            cashier: { ...devAppConfig.rolePermissions.cashier, ...(body.rolePermissions.cashier || {}) },
+            admin: { ...devAppConfig.rolePermissions.admin, ...(body.rolePermissions.admin || {}) },
+          }
+        : devAppConfig.rolePermissions,
+      paymentGateways: body.paymentGateways
+        ? {
+            ...devAppConfig.paymentGateways,
+            ...body.paymentGateways,
+            kashier: { ...devAppConfig.paymentGateways.kashier, ...(body.paymentGateways.kashier || {}) },
+            paymob: { ...devAppConfig.paymentGateways.paymob, ...(body.paymentGateways.paymob || {}) },
+            fawry: { ...devAppConfig.paymentGateways.fawry, ...(body.paymentGateways.fawry || {}) },
+          }
+        : devAppConfig.paymentGateways,
+      notificationTemplates: Array.isArray(body.notificationTemplates)
+        ? body.notificationTemplates
+        : devAppConfig.notificationTemplates,
+    };
+    res.json({ ok: true, config: devAppConfig });
+  });
+
+  app.get('/api/payments/public-methods', (_req, res) => {
+    const pg = devAppConfig.paymentGateways;
+    res.json({
+      ok: true,
+      methods: {
+        cash: pg.cash !== false,
+        vodafone_cash: pg.vodafone_cash !== false,
+        instapay: pg.instapay !== false,
+        online_card: Boolean(pg.online_card || pg.kashier?.enabled || pg.paymob?.enabled || pg.fawry?.enabled),
+        kashier: { enabled: Boolean(pg.kashier?.enabled), testMode: Boolean(pg.kashier?.testMode) },
+        paymob: { enabled: Boolean(pg.paymob?.enabled), testMode: Boolean(pg.paymob?.testMode) },
+        fawry: { enabled: Boolean(pg.fawry?.enabled), testMode: Boolean(pg.fawry?.testMode) },
+      },
+    });
+  });
+
+  app.get('/api/admin/payment-gateways', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'paymentGateways')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    res.json({
+      ok: true,
+      gateways: devAppConfig.paymentGateways,
+      secretsConfigured: {
+        kashierApiKey: devServerSecrets.has('kashier_api_key'),
+        kashierSecret: devServerSecrets.has('kashier_secret'),
+        paymobApiKey: devServerSecrets.has('paymob_api_key'),
+        paymobHmac: devServerSecrets.has('paymob_hmac'),
+        fawrySecurityKey: devServerSecrets.has('fawry_security_key'),
+      },
+    });
+  });
+
+  app.post('/api/admin/payment-gateways', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'paymentGateways')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const body = req.body || {};
+    const pg = devAppConfig.paymentGateways;
+    devAppConfig.paymentGateways = {
+      cash: body.cash !== undefined ? Boolean(body.cash) : pg.cash,
+      vodafone_cash: body.vodafone_cash !== undefined ? Boolean(body.vodafone_cash) : pg.vodafone_cash,
+      instapay: body.instapay !== undefined ? Boolean(body.instapay) : pg.instapay,
+      online_card: body.online_card !== undefined ? Boolean(body.online_card) : pg.online_card,
+      kashier: {
+        enabled: body.kashier?.enabled !== undefined ? Boolean(body.kashier.enabled) : pg.kashier.enabled,
+        merchantId: body.kashier?.merchantId !== undefined ? String(body.kashier.merchantId).trim() : pg.kashier.merchantId,
+        testMode: body.kashier?.testMode !== undefined ? Boolean(body.kashier.testMode) : pg.kashier.testMode,
+      },
+      paymob: {
+        enabled: body.paymob?.enabled !== undefined ? Boolean(body.paymob.enabled) : pg.paymob.enabled,
+        iframeId: body.paymob?.iframeId !== undefined ? String(body.paymob.iframeId).trim() : pg.paymob.iframeId,
+        integrationId:
+          body.paymob?.integrationId !== undefined ? String(body.paymob.integrationId).trim() : pg.paymob.integrationId,
+        testMode: body.paymob?.testMode !== undefined ? Boolean(body.paymob.testMode) : pg.paymob.testMode,
+      },
+      fawry: {
+        enabled: body.fawry?.enabled !== undefined ? Boolean(body.fawry.enabled) : pg.fawry.enabled,
+        merchantCode:
+          body.fawry?.merchantCode !== undefined ? String(body.fawry.merchantCode).trim() : pg.fawry.merchantCode,
+        testMode: body.fawry?.testMode !== undefined ? Boolean(body.fawry.testMode) : pg.fawry.testMode,
+      },
+    };
+
+    const secretPairs: [string, unknown][] = [
+      ['kashier_api_key', body.kashier?.apiKey],
+      ['kashier_secret', body.kashier?.secretKey],
+      ['paymob_api_key', body.paymob?.apiKey],
+      ['paymob_hmac', body.paymob?.hmac],
+      ['fawry_security_key', body.fawry?.securityKey],
+    ];
+    for (const [k, v] of secretPairs) {
+      if (typeof v === 'string' && v.trim()) {
+        devServerSecrets.set(k, v.trim());
+      }
+    }
+
+    res.json({
+      ok: true,
+      gateways: devAppConfig.paymentGateways,
+      secretsConfigured: {
+        kashierApiKey: devServerSecrets.has('kashier_api_key'),
+        kashierSecret: devServerSecrets.has('kashier_secret'),
+        paymobApiKey: devServerSecrets.has('paymob_api_key'),
+        paymobHmac: devServerSecrets.has('paymob_hmac'),
+        fawrySecurityKey: devServerSecrets.has('fawry_security_key'),
+      },
+    });
+  });
+
   app.post('/api/admin/branding', async (req, res) => {
-    if (!isAdminAuth(req)) {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
     const reqContentType = (req.headers['content-type'] || '').toLowerCase();
@@ -599,7 +1035,7 @@ async function startServer() {
           res.status(400).json({
             ok: false,
             success: false,
-            error: 'صورة الشعار يجب أن تكون PNG/JPG/WEBP وبحد أقصى 2MB.',
+            error: 'صورة الشعار يجب أن تكون PNG/JPG/WEBP.',
           });
           return;
         }
@@ -653,8 +1089,13 @@ async function startServer() {
   });
 
   app.delete('/api/admin/branding/logo', (req, res) => {
-    if (!isAdminAuth(req)) {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
     for (const k of [devSettings.logo_key, devSettings.icon_192_key, devSettings.icon_512_key]) {
@@ -675,8 +1116,13 @@ async function startServer() {
   });
 
   app.get('/api/admin/credentials', (req, res) => {
-    if (!isAdminAuth(req)) {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (authUser.role !== 'admin') {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
       return;
     }
     const adminRec = devAdmins.get('admin1');
@@ -687,8 +1133,13 @@ async function startServer() {
   });
 
   app.post('/api/admin/change-credentials', (req, res) => {
-    if (!isAdminAuth(req)) {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
+      return;
+    }
+    if (authUser.role !== 'admin') {
+      res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
     const currentPassword = String(req.body?.currentPassword || '');
@@ -749,8 +1200,13 @@ async function startServer() {
   });
 
   app.post('/api/admin/settings', (req, res) => {
-    if (!isAdminAuth(req)) {
+    const authUser = authenticate(req);
+    if (!authUser) {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'settings')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
       return;
     }
     const body = req.body || {};
@@ -786,7 +1242,12 @@ async function startServer() {
   app.post('/api/auth/register', (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
-    const name = String(req.body?.name || '').trim() || email.split('@')[0] || 'عميل';
+    const name = String(req.body?.name || '').trim();
+    const whatsappNumber = String(req.body?.whatsappNumber || '').trim();
+    if (!name || name.length < 2) {
+      res.status(400).json({ ok: false, error: 'يرجى كتابة اسمك بالكامل (حرفين على الأقل).' });
+      return;
+    }
     if (!EMAIL_PATTERN.test(email)) {
       res.status(400).json({ ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' });
       return;
@@ -807,17 +1268,25 @@ async function startServer() {
       password_hash: hashPassword(password, salt),
       password_salt: salt,
       name,
+      display_name: name,
+      display_name_set: 1,
+      whatsapp_number: whatsappNumber,
       role: 'customer',
       provider: 'email',
       created_at: new Date().toISOString(),
     };
     devUsers.set(email, userRec);
-    const token = signJwt({ uid: id, email, name, role: 'customer', provider: 'email' }, jwtSecret);
-    res.status(201).json({
-      ok: true,
-      token,
-      user: { uid: id, email, name, role: 'customer', provider: 'email' },
-    });
+    const userObj = {
+      uid: id,
+      email,
+      name,
+      role: 'customer',
+      provider: 'email',
+      whatsappNumber,
+      displayNameSet: true,
+    };
+    const token = signJwt(userObj, jwtSecret);
+    res.status(201).json({ ok: true, token, user: userObj });
   });
 
   app.post('/api/auth/login', (req, res) => {
@@ -840,6 +1309,7 @@ async function startServer() {
         name: 'الإدارة',
         role: 'admin',
         provider: 'email',
+        displayNameSet: true,
       };
       const token = signJwt(userObj, jwtSecret);
       res.json({ ok: true, token, user: userObj });
@@ -859,18 +1329,79 @@ async function startServer() {
     const userObj = {
       uid: row.id,
       email: row.email,
-      name: row.name,
+      name: row.display_name || row.name,
       role: row.role,
       provider: row.provider,
+      whatsappNumber: row.whatsapp_number || '',
+      displayNameSet: row.display_name_set !== 0,
     };
     const token = signJwt(userObj, jwtSecret);
     res.json({ ok: true, token, user: userObj });
   });
 
+  app.post('/api/auth/refresh', (req, res) => {
+    const authUser = authenticate(req, 60 * 60 * 24 * 30);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    let userObj = authUser;
+    if (authUser.email) {
+      const row = devUsers.get(authUser.email.toLowerCase());
+      if (row) {
+        userObj = {
+          uid: row.id,
+          email: row.email,
+          name: row.display_name || row.name,
+          role: row.role,
+          provider: row.provider,
+          whatsappNumber: row.whatsapp_number || '',
+          displayNameSet: row.display_name_set === 1,
+        };
+      }
+    }
+    const freshToken = signJwt(userObj, jwtSecret);
+    res.json({ ok: true, token: freshToken, user: userObj });
+  });
+
+  app.post('/api/auth/complete-profile', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const displayName = String(req.body?.displayName || '').trim();
+    const whatsappNumber =
+      req.body?.whatsappNumber !== undefined
+        ? String(req.body.whatsappNumber).trim()
+        : authUser.whatsappNumber || '';
+    if (!displayName || displayName.length < 2) {
+      res.status(400).json({ ok: false, error: 'يرجى كتابة اسمك بالكامل.' });
+      return;
+    }
+    if (authUser.email) {
+      const existing = devUsers.get(authUser.email.toLowerCase());
+      if (existing) {
+        existing.name = displayName;
+        existing.display_name = displayName;
+        existing.display_name_set = 1;
+        if (whatsappNumber) existing.whatsapp_number = whatsappNumber;
+      }
+    }
+    const updatedUser = {
+      ...authUser,
+      name: displayName,
+      whatsappNumber,
+      displayNameSet: true,
+    };
+    const token = signJwt(updatedUser, jwtSecret);
+    res.json({ ok: true, token, user: updatedUser });
+  });
+
   app.post('/api/auth/guest', (_req, res) => {
     const guestUid = `guest_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const token = signJwt(
-      { uid: guestUid, email: '', name: 'ضيف', role: 'guest', provider: 'guest' },
+      { uid: guestUid, email: '', name: 'ضيف', role: 'guest', provider: 'guest', displayNameSet: true },
       jwtSecret,
       60 * 60 * 24 * 7
     );
@@ -976,27 +1507,45 @@ async function startServer() {
         return;
       }
       const existing = devUsers.get(email);
-      const name = String(profile.name || email.split('@')[0]).trim();
+      const gmailName = String(profile.name || email.split('@')[0]).trim();
       const uid = existing ? existing.id : `usr_g_${crypto.randomBytes(4).toString('hex')}`;
       const role = existing ? existing.role : 'customer';
+      const displayNameSet = existing ? existing.display_name_set === 1 : false;
+      const finalName = displayNameSet && existing?.display_name ? existing.display_name : existing?.name || gmailName;
+      const whatsappNumber = existing?.whatsapp_number || '';
+
       devUsers.set(email, {
         ...(existing || { id: uid, email, created_at: new Date().toISOString() }),
-        name,
+        name: finalName,
+        display_name: existing?.display_name || '',
+        display_name_set: displayNameSet ? 1 : 0,
+        whatsapp_number: whatsappNumber,
         role,
         provider: 'google',
         avatar_url: profile.picture || null,
       });
+
       const sessionToken = signJwt(
-        { uid, email, name, role, provider: 'google', avatarUrl: profile.picture || null },
+        {
+          uid,
+          email,
+          name: finalName,
+          role,
+          provider: 'google',
+          avatarUrl: profile.picture || null,
+          whatsappNumber,
+          displayNameSet,
+        },
         jwtSecret
       );
-      res.redirect(`/?token=${encodeURIComponent(sessionToken)}`);
+      const needsParam = !displayNameSet ? '&needs_name=1' : '';
+      res.redirect(`/?token=${encodeURIComponent(sessionToken)}${needsParam}`);
     } catch {
       res.redirect('/?google_auth=failed');
     }
   });
 
-  // Protected Orders Routes
+  // Protected Orders Routes with Customer Isolation (403) & RBAC (403)
   app.post('/api/orders', (req, res) => {
     const authUser = authenticate(req);
     if (!authUser) {
@@ -1004,13 +1553,18 @@ async function startServer() {
       return;
     }
     const body = req.body || {};
+    const orderType = body.orderType === 'pickup' ? 'pickup' : 'delivery';
     const customerName = String(body.customerName || '').trim();
     const phone = String(body.phone || '').trim();
-    const writtenAddress = String(body.writtenAddress || '').trim();
+    const whatsappNumber = String(body.whatsappNumber || '').trim();
+    const writtenAddress =
+      orderType === 'pickup'
+        ? String(body.writtenAddress || 'استلام من المطعم').trim()
+        : String(body.writtenAddress || '').trim();
     const branchId = String(body.branchId || '').trim();
     const items = Array.isArray(body.items) ? body.items : [];
     const subtotal = Number(body.subtotal);
-    const deliveryFee = Number(body.deliveryFee || 0);
+    const deliveryFee = orderType === 'pickup' ? 0 : Number(body.deliveryFee || 0);
     const total = Number(body.total);
 
     if (
@@ -1021,15 +1575,20 @@ async function startServer() {
       items.length === 0 ||
       !Number.isFinite(subtotal) ||
       subtotal < 0 ||
+      !Number.isFinite(deliveryFee) ||
+      deliveryFee < 0 ||
       !Number.isFinite(total) ||
-      total <= 0
+      total < 0
     ) {
       res.status(400).json({ ok: false, error: 'Missing or invalid order fields' });
       return;
     }
 
-    const id = `ord_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const code = String(body.code || `NM-${Math.floor(1000 + Math.random() * 9000)}`);
+    const prefix = String(devAppConfig.orderNumberPrefix || 'NIMR').trim() || 'NIMR';
+    devAppConfig.orderSequence = Number(devAppConfig.orderSequence || 1000) + 1;
+
+    const id = body.id ? String(body.id).trim() : `ord_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const code = body.code ? String(body.code).trim() : `${prefix}_${devAppConfig.orderSequence}`;
     const now = new Date().toISOString();
     devOrders.unshift({
       id,
@@ -1037,8 +1596,18 @@ async function startServer() {
       customer_uid: authUser.uid,
       customer_name: customerName,
       phone,
+      whatsapp_number: whatsappNumber || null,
       written_address: writtenAddress,
       branch_id: branchId,
+      order_type: orderType,
+      pickup_time: body.pickupTime ? String(body.pickupTime) : null,
+      placed_while_closed: body.placedWhileClosed ? 1 : 0,
+      is_rated: 0,
+      delivery_zone_id: body.deliveryZoneId ? String(body.deliveryZoneId) : null,
+      delivery_zone_name: body.deliveryZoneName ? String(body.deliveryZoneName) : null,
+      delivery_eta: body.deliveryEta ? String(body.deliveryEta) : null,
+      delivery_lat: typeof body.deliveryLat === 'number' ? body.deliveryLat : null,
+      delivery_lng: typeof body.deliveryLng === 'number' ? body.deliveryLng : null,
       items_json: JSON.stringify(items),
       subtotal,
       delivery_fee: deliveryFee,
@@ -1057,13 +1626,328 @@ async function startServer() {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    if (authUser.role === 'admin' || authUser.role === 'cashier') {
-      res.json({ ok: true, orders: devOrders.slice(0, 200) });
+    if (authUser.role === 'customer' || authUser.role === 'guest') {
+      res.json({
+        ok: true,
+        orders: devOrders.filter((o) => o.customer_uid === authUser.uid).slice(0, 100),
+      });
       return;
+    }
+    if (!checkRolePermission(authUser, 'orders')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    res.json({ ok: true, orders: devOrders.slice(0, 300) });
+  });
+
+  app.get('/api/orders/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const order = devOrders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ ok: false, error: 'Order not found' });
+      return;
+    }
+    const isCustomerRole = authUser.role === 'customer' || authUser.role === 'guest';
+    if (isCustomerRole && order.customer_uid !== authUser.uid) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    if (!isCustomerRole && !checkRolePermission(authUser, 'orders')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    res.json({ ok: true, order });
+  });
+
+  app.patch('/api/orders/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const order = devOrders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ ok: false, error: 'Order not found' });
+      return;
+    }
+    const isCustomerRole = authUser.role === 'customer' || authUser.role === 'guest';
+    if (isCustomerRole && order.customer_uid !== authUser.uid) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const body = req.body || {};
+    if (isCustomerRole) {
+      const onlyCancellingOwnNew =
+        body.status === 'cancelled' && (order.status === 'new' || order.status === 'preparing');
+      const onlyMarkingRated = body.isRated === true && order.status === 'delivered';
+      if (!onlyCancellingOwnNew && !onlyMarkingRated) {
+        res.status(403).json({ ok: false, error: 'Forbidden' });
+        return;
+      }
+    } else if (!checkRolePermission(authUser, 'orders')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    if (body.status) order.status = String(body.status);
+    if (body.isRated === true) order.is_rated = 1;
+    if (body.confirmClosedOrder === true) order.placed_while_closed = 0;
+    order.updated_at = new Date().toISOString();
+    res.json({ ok: true, id: order.id, status: order.status, updatedAt: order.updated_at });
+  });
+
+  // Reservations CRUD with Customer Isolation (403)
+  app.get('/api/reservations', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (authUser.role === 'customer' || authUser.role === 'guest') {
+      res.json({
+        ok: true,
+        reservations: devReservations.filter((r) => r.customer_uid === authUser.uid).slice(0, 100),
+      });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'reservations')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    res.json({ ok: true, reservations: devReservations.slice(0, 300) });
+  });
+
+  app.post('/api/reservations', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const body = req.body || {};
+    const customerName = String(body.customerName || '').trim();
+    const customerPhone = String(body.customerPhone || '').trim();
+    const branchId = String(body.branchId || '').trim();
+    const branchName = String(body.branchName || branchId).trim();
+    const date = String(body.date || '').trim();
+    const time = String(body.time || '').trim();
+    const partySize = Math.max(1, Math.min(1000, Math.round(Number(body.partySize) || 1)));
+    const tableCount = Math.max(1, Math.min(100, Math.round(Number(body.tableCount) || 1)));
+
+    if (!customerName || !customerPhone || !branchId || !date || !time) {
+      res.status(400).json({ ok: false, error: 'Missing required reservation fields' });
+      return;
+    }
+
+    const id = body.id ? String(body.id).trim() : `res_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const code = body.code ? String(body.code).trim() : `RES-${String(Date.now()).slice(-4)}`;
+    const now = new Date().toISOString();
+    const requireDeposit = body.requireDeposit ? 1 : 0;
+    const status = String(body.status || (requireDeposit ? 'awaiting_deposit' : 'confirmed'));
+
+    devReservations.unshift({
+      id,
+      code,
+      customer_uid: authUser.uid,
+      customer_name: customerName,
+      customer_phone: customerPhone,
+      extra_phone: body.extraPhone ? String(body.extraPhone).trim() : null,
+      whatsapp_number: body.whatsappNumber ? String(body.whatsappNumber).trim() : null,
+      branch_id: branchId,
+      branch_name: branchName,
+      table_id: body.tableId ? String(body.tableId) : null,
+      table_number: Number(body.tableNumber || 1),
+      seats: partySize,
+      table_count: tableCount,
+      date,
+      time,
+      party_size: partySize,
+      lat: typeof body.lat === 'number' ? body.lat : null,
+      lng: typeof body.lng === 'number' ? body.lng : null,
+      require_deposit: requireDeposit,
+      deposit_amount: Number(body.depositAmount || 0),
+      deposit_payment_method: body.depositPaymentMethod ? String(body.depositPaymentMethod) : null,
+      deposit_sender_phone: body.depositSenderPhone ? String(body.depositSenderPhone) : null,
+      deposit_sender_name: body.depositSenderName ? String(body.depositSenderName) : null,
+      deposit_proof_url: body.depositProofUrl ? String(body.depositProofUrl) : null,
+      deposit_ref: body.depositRef ? String(body.depositRef) : null,
+      status,
+      notes: body.notes ? String(body.notes) : null,
+      created_at: now,
+      updated_at: now,
+    });
+
+    res.status(201).json({ ok: true, id, code, status, createdAt: now });
+  });
+
+  app.get('/api/reservations/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const row = devReservations.find((r) => r.id === req.params.id);
+    if (!row) {
+      res.status(404).json({ ok: false, error: 'Reservation not found' });
+      return;
+    }
+    const isCustomerRole = authUser.role === 'customer' || authUser.role === 'guest';
+    if (isCustomerRole && row.customer_uid !== authUser.uid) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    if (!isCustomerRole && !checkRolePermission(authUser, 'reservations')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    res.json({ ok: true, reservation: row });
+  });
+
+  app.patch('/api/reservations/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const row = devReservations.find((r) => r.id === req.params.id);
+    if (!row) {
+      res.status(404).json({ ok: false, error: 'Reservation not found' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'reservations')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    if (req.body?.status) row.status = String(req.body.status);
+    row.updated_at = new Date().toISOString();
+    res.json({ ok: true, id: row.id, status: row.status, updatedAt: row.updated_at });
+  });
+
+  app.delete('/api/reservations/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'reservations')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const idx = devReservations.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ ok: false, error: 'Reservation not found' });
+      return;
+    }
+    devReservations.splice(idx, 1);
+    res.json({ ok: true, deleted: req.params.id });
+  });
+
+  // Reviews CRUD & Monthly Email Summary
+  app.get('/api/reviews', (_req, res) => {
+    res.json({ ok: true, reviews: devReviews.slice(0, 200) });
+  });
+
+  app.post('/api/reviews', (req, res) => {
+    const authUser = authenticate(req);
+    const body = req.body || {};
+    const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating) || 5)));
+    const comment = String(body.comment || '').trim();
+    const authorName = String(body.authorName || authUser?.name || 'عميل').trim() || 'عميل';
+    const id = body.id ? String(body.id) : `rev_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date().toISOString();
+
+    devReviews.unshift({
+      id,
+      order_id: body.orderId ? String(body.orderId) : null,
+      customer_uid: authUser?.uid || null,
+      author_name: authorName,
+      branch_id: body.branchId ? String(body.branchId) : null,
+      branch_name: body.branchName ? String(body.branchName) : null,
+      rating,
+      comment,
+      google_link: body.googleLink ? String(body.googleLink) : null,
+      source: String(body.source || 'website'),
+      created_at: now,
+    });
+    res.status(201).json({ ok: true, id, createdAt: now });
+  });
+
+  app.delete('/api/reviews/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'reviews')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const idx = devReviews.findIndex((r) => r.id === req.params.id);
+    if (idx !== -1) devReviews.splice(idx, 1);
+    res.json({ ok: true, deleted: req.params.id });
+  });
+
+  app.post('/api/admin/reviews-report-email', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    if (!checkRolePermission(authUser, 'reviews') && !checkRolePermission(authUser, 'reports')) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const adminRec = devAdmins.get('admin1');
+    const targetEmail = String(req.body?.email || adminRec?.email || initialAdminEmail).trim();
+    res.json({
+      ok: true,
+      sent: true,
+      message: `تم تجهيز وإرسال التقرير الشهري للتقييمات إلى ${targetEmail}`,
+      summary: {
+        targetEmail,
+        generatedAt: new Date().toISOString(),
+        topRatedBranch: req.body?.topRatedBranch || null,
+        mostOrderedBranch: req.body?.mostOrderedBranch || null,
+        totalReviews: Number(req.body?.totalReviews || 0),
+        avgRating: Number(req.body?.avgRating || 5),
+      },
+    });
+  });
+
+  app.post('/api/translate', async (req, res) => {
+    const text = String(req.body?.text || '').trim();
+    const from = String(req.body?.from || 'ar');
+    const to = String(req.body?.to || 'en');
+    if (!text) {
+      res.json({ ok: true, translatedText: '' });
+      return;
+    }
+    try {
+      const trUrl = new URL('https://translate.googleapis.com/translate_a/single');
+      trUrl.searchParams.set('client', 'gtx');
+      trUrl.searchParams.set('sl', from);
+      trUrl.searchParams.set('tl', to);
+      trUrl.searchParams.set('dt', 't');
+      trUrl.searchParams.set('q', text);
+      const trRes = await fetch(trUrl.toString());
+      if (trRes.ok) {
+        const trData = (await trRes.json()) as unknown[];
+        const chunks = Array.isArray(trData?.[0]) ? (trData[0] as unknown[][]) : [];
+        const translated = chunks.map((c) => String(c?.[0] || '')).join('').trim();
+        if (translated) {
+          res.json({ ok: true, translatedText: translated, source: 'google_translate' });
+          return;
+        }
+      }
+    } catch {
+      // fallback
     }
     res.json({
       ok: true,
-      orders: devOrders.filter((o) => o.customer_uid === authUser.uid).slice(0, 100),
+      translatedText: deterministicTranslate(text),
+      source: 'fallback',
     });
   });
 

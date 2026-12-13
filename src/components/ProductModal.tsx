@@ -35,8 +35,8 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
     HERO_IMAGE;
   const imgSrc = product.image || catImage;
 
-  const isSoldOut = !product.isAvailable || product.stockQuantity === 0;
-  const maxQty = product.stockQuantity > 0 ? product.stockQuantity : 50;
+  const isSoldOut = !product.isAvailable;
+  const maxQty = 99;
   const { avg, count } = getItemAverageRating(product.id);
   const discountInfo = getItemDiscountInfo(product, coupons);
   const unitPrice = discountInfo ? discountInfo.discountedPrice : product.price;
@@ -134,15 +134,6 @@ export default function ProductModal({ product, onClose, onAddToCart }: ProductM
                 '1+1 Offer: Buy 1 Get 1 Free on this item!'
               )}
             </div>
-          )}
-
-          {product.stockQuantity > 0 && product.stockQuantity <= 5 && !isSoldOut && (
-            <p className="text-xs font-extrabold text-[#9E1C22]">
-              {t(
-                `الكمية المتبقية في المخزون: ${product.stockQuantity} فقط`,
-                `Only ${product.stockQuantity} left in stock`
-              )}
-            </p>
           )}
 
           {isSoldOut ? (

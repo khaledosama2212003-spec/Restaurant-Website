@@ -14,10 +14,14 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
   const [logoError, setLogoError] = useState(false);
 
   const siteLogo = restaurantSettings.logoUrl || BRAND_LOGO;
-  const siteName =
+  const titleAr = restaurantSettings.heroTitleAr || BRAND.name;
+  const titleEn = restaurantSettings.heroTitleEn || BRAND.englishName;
+  const splashSub =
     lang === 'en'
-      ? restaurantSettings.heroTitleEn || BRAND.englishName
-      : restaurantSettings.heroTitleAr || BRAND.name;
+      ? restaurantSettings.splashSubtitleEn || `Authentic Taste`
+      : restaurantSettings.splashSubtitleAr || 'الطعم الدمشقي الفاخر';
+  const showFounding = restaurantSettings.showFoundingText !== false;
+  const foundingText = restaurantSettings.foundingText || `منذ ${BRAND.since}`;
 
   useEffect(() => {
     const fadeTimer = window.setTimeout(() => setFading(true), 1250);
@@ -33,7 +37,7 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
       className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#0D0C0B] px-6 text-[#FAF6EE] transition-opacity duration-400 ${
         fading ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
-      aria-label={t(`شاشة تحميل ${siteName}`, `${siteName} loading screen`)}
+      aria-label={t(`شاشة تحميل ${titleAr}`, `${titleEn} loading screen`)}
     >
       <div
         aria-hidden="true"
@@ -47,19 +51,17 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
             {!logoError ? (
               <img
                 src={siteLogo}
-                alt={siteName}
+                alt={titleAr}
                 referrerPolicy="no-referrer"
                 onError={() => setLogoError(true)}
                 className="h-full w-full object-cover"
               />
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center bg-[#141210] px-3 text-center">
-                <span className="font-display text-2xl text-[#D4A43A]">
-                  {siteName}
-                </span>
-                <span className="mt-1 text-xs text-[#FAF6EE]/70">
-                  {t(`منذ ${BRAND.since}`, `Since ${BRAND.since}`)}
-                </span>
+                <span className="font-display text-2xl text-[#D4A43A]">{titleAr}</span>
+                {showFounding && (
+                  <span className="mt-1 text-xs text-[#FAF6EE]/70">{foundingText}</span>
+                )}
               </div>
             )}
           </div>
@@ -67,13 +69,14 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
 
         <div className="mt-5 text-center">
           <h1 className="font-display text-3xl tracking-wide text-[#D4A43A] sm:text-4xl">
-            {siteName}
+            {titleAr}
           </h1>
+          <p dir="ltr" className="mt-1 text-sm font-black tracking-wide text-[#FAF6EE]/90 sm:text-base">
+            {titleEn}
+          </p>
           <p className="mt-1.5 text-xs font-semibold text-[#FAF6EE]/75 sm:text-sm">
-            {t(
-              `الطعم الدمشقي الفاخر منذ ${BRAND.since}`,
-              `Authentic Damascene Taste Since ${BRAND.since}`
-            )}
+            {splashSub}
+            {showFounding && foundingText ? ` · ${foundingText}` : ''}
           </p>
         </div>
 

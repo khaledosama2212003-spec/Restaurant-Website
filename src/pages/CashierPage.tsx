@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
+  Download,
   ExternalLink,
   Eye,
   Lock,
@@ -34,6 +35,10 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import { hasPermission, useStore } from '../store/useStore';
 import { Order, OrderStatus } from '../types';
+import {
+  downloadOrdersReportExcel,
+  downloadReservationsReportExcel,
+} from '../utils/excelExport';
 
 interface CashierPageProps {
   onOpenAuth: () => void;
@@ -49,6 +54,7 @@ const NEXT_STATUS_MAP: Partial<Record<OrderStatus, Exclude<OrderStatus, 'cancell
 export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps) {
   const {
     currentUser,
+    usersList,
     branches,
     orders,
     deliveryDrivers,
@@ -58,6 +64,7 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
     liveAlerts,
     dismissAlert,
     advanceOrderStatus,
+    confirmClosedOrder,
     assignOrderToDelivery,
     verifyOrderPayment,
     rejectOrderPayment,
@@ -93,9 +100,23 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
   const isDelivery = currentUser?.role === 'delivery';
   const canCashierManage =
     currentUser?.role === 'cashier' || currentUser?.role === 'admin';
+  const roleMatrix = restaurantSettings.rolePermissions;
+  const canViewOrdersTab =
+    currentUser?.role === 'admin'
+      ? true
+      : isDelivery
+      ? roleMatrix?.delivery?.orders !== false
+      : currentUser?.role === 'cashier'
+      ? roleMatrix?.cashier?.orders !== false
+      : hasPermission(currentUser, 'viewOrders');
+  const canViewTablesTab =
+    currentUser?.role === 'admin'
+      ? true
+      : currentUser?.role === 'cashier'
+      ? roleMatrix?.cashier?.reservations !== false
+      : false;
   const isAuthorized = Boolean(
-    currentUser &&
-      (isDelivery || canCashierManage || hasPermission(currentUser, 'viewOrders'))
+    currentUser && (canViewOrdersTab || canViewTablesTab)
   );
 
   // Delivery strictly sees only orders assigned to them
@@ -327,32 +348,36 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
           <div className="flex flex-wrap items-center gap-2">
             {!isDelivery ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => setPanelView('orders')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                    panelView === 'orders'
-                      ? 'bg-[#0D0C0B] text-[#D4A43A]'
-                      : 'border border-[#12100E]/12 bg-[#FFFDF9] text-[#12100E]'
-                  }`}
-                >
-                  <Store className="h-3.5 w-3.5" />
-                  <span>{t('الطلبات', 'Orders')} ({counts.all})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPanelView('tables')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                    panelView === 'tables'
-                      ? 'bg-[#0D0C0B] text-[#D4A43A]'
-                      : 'border border-[#12100E]/12 bg-[#FFFDF9] text-[#12100E]'
-                  }`}
-                >
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  <span>
-                    {t('الطاولات والحجوزات', 'Tables & Reservations')} ({reservations.filter((r) => r.status !== 'cancelled').length})
-                  </span>
-                </button>
+                {canViewOrdersTab && (
+                  <button
+                    type="button"
+                    onClick={() => setPanelView('orders')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                      panelView === 'orders'
+                        ? 'bg-[#0D0C0B] text-[#D4A43A]'
+                        : 'border border-[#12100E]/12 bg-[#FFFDF9] text-[#12100E]'
+                    }`}
+                  >
+                    <Store className="h-3.5 w-3.5" />
+                    <span>{t('الطلبات', 'Orders')} ({counts.all})</span>
+                  </button>
+                )}
+                {canViewTablesTab && (
+                  <button
+                    type="button"
+                    onClick={() => setPanelView('tables')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                      panelView === 'tables'
+                        ? 'bg-[#0D0C0B] text-[#D4A43A]'
+                        : 'border border-[#12100E]/12 bg-[#FFFDF9] text-[#12100E]'
+                    }`}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    <span>
+                      {t('الطاولات والحجوزات', 'Tables & Reservations')} ({reservations.filter((r) => r.status !== 'cancelled').length})
+                    </span>
+                  </button>
+                )}
               </>
             ) : (
               <p className="rounded-xl border border-[#D4A43A]/40 bg-[#FFFDF9] px-3.5 py-2 text-xs font-bold text-[#12100E]/75">
@@ -406,7 +431,7 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
         )}
 
         {/* TABLES & RESERVATIONS VIEW (Cashier / Admin only) */}
-        {!isDelivery && panelView === 'tables' && (
+        {!isDelivery && canViewTablesTab && panelView === 'tables' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Branch Tables Availability */}
             <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-5">
@@ -448,9 +473,6 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                       <p className="font-mono-num text-sm font-black">
                         {t(`طاولة ${tb.tableNumber}`, `Table #${tb.tableNumber}`)}
                       </p>
-                      <p className="mt-0.5 text-[11px] font-bold">
-                        {tb.seats} {t('كراسي', 'seats')}
-                      </p>
                       <p className="mt-1 text-[10px] font-black">
                         {isAvail ? t('متاحة (اضغط للحجز)', 'Available') : t('محجوزة (اضغط لإتاحة)', 'Reserved')}
                       </p>
@@ -462,9 +484,25 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
 
             {/* Reservations Queue */}
             <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-7">
-              <h2 className="text-base font-black text-[#12100E]">
-                {t('سجل حجوزات الطاولات', 'Table Reservations')} ({sortedReservations.length})
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-black text-[#12100E]">
+                  {t('سجل حجوزات الطاولات', 'Table Reservations')} ({sortedReservations.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadReservationsReportExcel(
+                      sortedReservations,
+                      lang,
+                      new Date().toISOString().slice(0, 10)
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B6B3A] px-3.5 py-2 text-xs font-black text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{t('تصدير Excel', 'Export Excel')}</span>
+                </button>
+              </div>
               {sortedReservations.length === 0 ? (
                 <p className="py-8 text-center text-xs text-[#12100E]/60">
                   {t('لا توجد حجوزات طاولات حالياً.', 'No table reservations yet.')}
@@ -502,16 +540,63 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                         </span>
                       </div>
 
-                      <p className="font-semibold text-[#12100E]/75">
-                        {res.branchName} · {t(`طاولة #${res.tableNumber}`, `Table #${res.tableNumber}`)} ({res.seats}{' '}
-                        {t('أشخاص', 'seats')}) · {res.date} {res.time}
+                      <p className="font-semibold text-[#12100E]/80">
+                        {res.branchName} · {t(`طاولة #${res.tableNumber}`, `Table #${res.tableNumber}`)} ·{' '}
+                        {t(`عدد الأفراد: ${res.partySize}`, `Guests: ${res.partySize}`)} ·{' '}
+                        {t(`عدد الطاولات: ${res.tableCount || 1}`, `Tables: ${res.tableCount || 1}`)} ·{' '}
+                        {res.date} {res.time}
                       </p>
 
-                      {res.requireDeposit && (
-                        <p className="font-bold text-[#9C6F14]">
-                          {t('عربون الحجز:', 'Deposit:')} {formatEgp(res.depositAmount, lang)}
-                          {res.depositRef ? ` · ${t('المرجع:', 'Ref:')} ${res.depositRef}` : ''}
+                      {(res.extraPhone || res.whatsappNumber) && (
+                        <div className="flex flex-wrap gap-3 text-[11px] font-bold text-[#12100E]/75">
+                          {res.extraPhone && (
+                            <span className="font-mono-num">
+                              {t('رقم إضافي:', 'Extra Phone:')} {res.extraPhone}
+                            </span>
+                          )}
+                          {res.whatsappNumber && (
+                            <span className="font-mono-num text-[#1B6B3A]">
+                              {t('واتساب:', 'WhatsApp:')} {res.whatsappNumber}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {res.notes && (
+                        <p className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#12100E]/80">
+                          {t('ملاحظات:', 'Notes:')} {res.notes}
                         </p>
+                      )}
+
+                      {res.requireDeposit && (
+                        <div className="space-y-1.5 rounded-lg border border-[#D4A43A]/35 bg-white p-2.5">
+                          <p className="font-bold text-[#9C6F14]">
+                            {t('عربون الحجز:', 'Deposit:')} {formatEgp(res.depositAmount, lang)}
+                            {res.depositPaymentMethod ? ` · ${res.depositPaymentMethod}` : ''}
+                            {res.depositRef ? ` · ${t('المرجع:', 'Ref:')} ${res.depositRef}` : ''}
+                          </p>
+                          {(res.depositSenderPhone || res.depositSenderName) && (
+                            <p className="text-[11px] font-bold text-[#12100E]/75">
+                              {res.depositSenderName ? `${t('اسم المحوّل:', 'Sender:')} ${res.depositSenderName}` : ''}
+                              {res.depositSenderName && res.depositSenderPhone ? ' · ' : ''}
+                              {res.depositSenderPhone ? `${t('رقم المحوّل:', 'Phone:')} ${res.depositSenderPhone}` : ''}
+                            </p>
+                          )}
+                          {res.depositProofUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setReceiptPreview(res.depositProofUrl!)}
+                              className="inline-flex items-center gap-2 rounded-lg border border-[#12100E]/15 bg-[#FAF6EE] px-2.5 py-1 text-[11px] font-extrabold text-[#12100E] hover:border-[#D4A43A]"
+                            >
+                              <img
+                                src={res.depositProofUrl}
+                                alt="Deposit proof"
+                                className="h-7 w-7 rounded object-cover"
+                              />
+                              <span>{t('معاينة إيصال العربون', 'View Deposit Proof')}</span>
+                            </button>
+                          )}
+                        </div>
                       )}
 
                       {res.status !== 'cancelled' && (
@@ -607,8 +692,8 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
               )}
             </div>
 
-            {/* Filters */}
-            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4 sm:grid-cols-4">
+            {/* Filters + Excel Export */}
+            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4 sm:grid-cols-5">
               <div className="relative sm:col-span-2">
                 <Search
                   className={`pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 text-[#12100E]/45 ${
@@ -650,6 +735,24 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                 onChange={(e) => setDateFilter(e.target.value)}
                 className="gb-input font-mono-num"
               />
+
+              {!isDelivery && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadOrdersReportExcel(
+                      filteredOrders,
+                      lang,
+                      dateFilter || new Date().toISOString().slice(0, 10),
+                      usersList
+                    )
+                  }
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1B6B3A] px-3.5 text-xs font-black text-white"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>{t('تصدير Excel', 'Export Excel')}</span>
+                </button>
+              )}
             </div>
 
             {/* Orders Feed */}
@@ -712,6 +815,16 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                             >
                               · {statusLabel}
                             </span>
+                            <span className="rounded-md bg-[#0D0C0B] px-2 py-0.5 text-[10px] font-black text-[#D4A43A]">
+                              {order.orderType === 'pickup'
+                                ? t('استلام من المطعم', 'Pickup')
+                                : t('دليفري', 'Delivery')}
+                            </span>
+                            {order.placedWhileClosed && !order.confirmedWhileClosed && order.status === 'new' && (
+                              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900">
+                                {t('طلب أثناء الإغلاق', 'Placed While Closed')}
+                              </span>
+                            )}
                           </div>
                           <p className="mt-1 text-xs font-bold text-[#12100E]/65">
                             {t('العميل:', 'Customer:')}{' '}
@@ -720,6 +833,11 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                               dateStyle: 'short',
                               timeStyle: 'short',
                             })}
+                            {order.orderType === 'pickup' && order.pickupTime
+                              ? ` · ${t('موعد الاستلام:', 'Pickup Time:')} ${order.pickupTime}`
+                              : order.deliveryEta
+                              ? ` · ${t('الوقت المتوقع:', 'ETA:')} ${order.deliveryEta}`
+                              : ''}
                           </p>
                           {order.assignedDeliveryName && (
                             <p className="mt-0.5 text-xs font-extrabold text-[#1B6B3A]">
@@ -746,6 +864,17 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                                 <Phone className="h-3.5 w-3.5" />
                                 <span className="font-mono-num">{order.phone}</span>
                               </a>
+                              {order.whatsappNumber && (
+                                <a
+                                  href={getCustomerWhatsAppUrl(order.whatsappNumber, `${order.code}`)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366]/15 px-3 py-2 text-xs font-extrabold text-[#1B6B3A]"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  <span className="font-mono-num">{order.whatsappNumber}</span>
+                                </a>
+                              )}
                               {order.additionalPhone && (
                                 <a
                                   href={`tel:${order.additionalPhone}`}
@@ -776,6 +905,35 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                           )}
                         </div>
                       </div>
+
+                      {!isDelivery &&
+                        order.placedWhileClosed &&
+                        !order.confirmedWhileClosed &&
+                        order.status === 'new' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D4A43A]/45 bg-[#D4A43A]/14 px-3.5 py-2.5 text-xs">
+                            <span className="font-extrabold text-[#9C6F14]">
+                              {t(
+                                'تم إرسال هذا الطلب أثناء الإغلاق — بانتظار تأكيد المطعم.',
+                                'Placed while closed — awaiting confirmation.'
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = confirmClosedOrder(order.id);
+                                if (res.ok) {
+                                  setActionMsg(
+                                    t(`تم تأكيد الطلب ${order.code}`, `Confirmed order ${order.code}`)
+                                  );
+                                  window.setTimeout(() => setActionMsg(''), 3000);
+                                }
+                              }}
+                              className="rounded-lg bg-[#0D0C0B] px-3.5 py-1.5 text-[11px] font-black text-[#D4A43A]"
+                            >
+                              {t('تأكيد الطلب', 'Confirm Order')}
+                            </button>
+                          </div>
+                        )}
 
                       {order.status === 'cancelled' && (
                         <div className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/8 p-3 text-xs font-bold text-[#9E1C22]">

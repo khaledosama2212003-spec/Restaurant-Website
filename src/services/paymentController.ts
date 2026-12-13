@@ -14,7 +14,7 @@ export const PAYMENT_GATEWAY_CONFIG: PaymentGatewayConfig = {
   provider: null,
   isConfigured: false,
   defaultDeliveryFee: 0,
-  maxReceiptSizeBytes: 8 * 1024 * 1024, // 8 MB
+  maxReceiptSizeBytes: 50 * 1024 * 1024, // auto-resized on client
   allowedReceiptMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
 };
 
@@ -22,6 +22,9 @@ export interface CheckoutValidationInput {
   customerName: string;
   phone: string;
   additionalPhone: string;
+  whatsappNumber?: string;
+  orderType?: 'delivery' | 'pickup';
+  pickupTime?: string;
   writtenAddress: string;
   branchId: string;
   paymentMethod: PaymentMethod;
@@ -278,14 +281,14 @@ export function evaluateCoupon(
       error: lang === 'en' ? 'Coupon usage limit reached.' : 'تم استنفاد عدد مرات استخدام الكوبون.',
     };
   }
-  if (subtotal < coupon.minOrder) {
+  if (coupon.minOrder > 0 && subtotal < coupon.minOrder) {
     return {
       valid: false,
       discount: 0,
       error:
         lang === 'en'
-          ? 'Please add more items to complete your order.'
-          : 'أضف أصناف أخرى لإكمال الطلب.',
+          ? 'Please add more items to apply this coupon.'
+          : 'أضف أصناف أخرى لتفعيل هذا الكوبون.',
     };
   }
 
@@ -358,7 +361,7 @@ export function calculateOrderTotals(
 }
 
 export function validateReceiptFile(file: File, lang: AppLang = 'ar'): { valid: boolean; error?: string } {
-  if (!PAYMENT_GATEWAY_CONFIG.allowedReceiptMimeTypes.includes(file.type)) {
+  if (file.type && !PAYMENT_GATEWAY_CONFIG.allowedReceiptMimeTypes.includes(file.type)) {
     return {
       valid: false,
       error:
@@ -367,20 +370,11 @@ export function validateReceiptFile(file: File, lang: AppLang = 'ar'): { valid: 
           : 'يرجى رفع صورة إيصال صالحة فقط (JPG أو PNG أو WebP).',
     };
   }
-  if (file.size > PAYMENT_GATEWAY_CONFIG.maxReceiptSizeBytes) {
-    return {
-      valid: false,
-      error:
-        lang === 'en'
-          ? 'Receipt image size exceeds the 8 MB limit.'
-          : 'حجم صورة الإيصال يتجاوز الحد الأقصى المسموح به (8 ميجابايت).',
-    };
-  }
   return { valid: true };
 }
 
 export async function compressReceiptImage(file: File): Promise<string> {
-  const result = await compressUploadedImage(file, 900, 150 * 1024);
+  const result = await compressUploadedImage(file, 800, 150 * 1024);
   return result.dataUrl;
 }
 
@@ -411,9 +405,9 @@ export function validateCheckoutForm(input: CheckoutValidationInput): string | n
   if (!input.branchId) {
     return isEn
       ? 'Please select the nearest branch.'
-      : 'يرجى اختيار الفرع الأقرب للتوصيل.';
+      : 'يرجى اختيار الفرع الأقرب.';
   }
-  if (input.writtenAddress.trim().length < 8) {
+  if (input.orderType !== 'pickup' && input.writtenAddress.trim().length < 8) {
     return isEn
       ? 'Please enter your full written address (street, building, floor, apartment, landmark).'
       : 'يرجى كتابة العنوان التفصيلي يدوياً (الشارع، رقم العمارة، الدور، الشقة، علامة مميزة).';

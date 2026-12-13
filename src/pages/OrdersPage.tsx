@@ -2,11 +2,14 @@ import { useState } from 'react';
 import {
   Award,
   ClipboardList,
+  Clock,
   ExternalLink,
   MapPin,
   Phone,
   ShoppingBag,
   Star,
+  Store,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import OrderStatusTracker from '../components/OrderStatusTracker';
@@ -39,7 +42,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
 
   const hotline = restaurantSettings.hotline || BRAND.hotline;
 
-  if (!currentUser) {
+  if (!currentUser && myOrders.length === 0) {
     return (
       <div className="mx-auto max-w-lg py-12 text-center">
         <div className="rounded-3xl border border-[#12100E]/10 bg-[#FFFDF9] p-8">
@@ -120,7 +123,6 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
       ) : (
         <div className="space-y-5">
           {myOrders.map((order) => {
-            // Customer can cancel ONLY when status is 'new' (تم الاستلام) or 'preparing' (قيد التجهيز)
             const canCustomerCancel = order.status === 'new' || order.status === 'preparing';
 
             const statusLabel =
@@ -135,6 +137,7 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
                 : PAYMENT_STATUS_LABELS[order.paymentStatus];
             const branchLabel =
               lang === 'en' ? order.branchNameEn || order.branchName : order.branchName;
+            const isPickup = order.orderType === 'pickup';
 
             return (
               <article
@@ -144,12 +147,18 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
                 {/* Header */}
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#12100E]/10 pb-3.5">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono-num text-base font-black text-[#9C6F14]">
                         {order.code}
                       </span>
                       <span className="text-xs font-bold text-[#12100E]/55">·</span>
                       <span className="text-xs font-bold text-[#12100E]">{branchLabel}</span>
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#FAF6EE] px-2 py-0.5 text-[11px] font-extrabold text-[#9C6F14]">
+                        {isPickup ? <Store className="h-3 w-3" /> : <Truck className="h-3 w-3" />}
+                        <span>
+                          {isPickup ? t('استلام من المطعم', 'Pickup') : t('دليفري', 'Delivery')}
+                        </span>
+                      </span>
                     </div>
                     <p className="mt-0.5 text-xs text-[#12100E]/60">
                       {new Date(order.createdAt).toLocaleString(lang === 'en' ? 'en-US' : 'ar-EG', {
@@ -170,8 +179,65 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
                   </div>
                 </div>
 
+                {/* Closed-hours order pending confirmation banner (#4) */}
+                {order.placedWhileClosed && order.status === 'new' && (
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-50 px-3.5 py-2.5 text-xs font-extrabold text-amber-900">
+                    <Clock className="h-4 w-4 shrink-0" />
+                    <span>
+                      {t(
+                        'بانتظار تأكيد المطعم — سيتم التواصل معك عند الافتتاح لتأكيد طلبك.',
+                        'Awaiting restaurant confirmation — we will contact you when we open.'
+                      )}
+                    </span>
+                  </div>
+                )}
+
                 {/* Animated Status Tracker */}
                 <OrderStatusTracker order={order} />
+
+                {/* Customer & Order Meta Summary (#28) */}
+                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[#12100E]/8 bg-[#FAF6EE] p-3.5 text-xs sm:grid-cols-2">
+                  <div>
+                    <span className="text-[#12100E]/55">{t('العميل:', 'Customer:')}</span>{' '}
+                    <strong className="text-[#12100E]">{order.customerName}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[#12100E]/55">{t('الهاتف:', 'Phone:')}</span>{' '}
+                    <strong dir="ltr" className="font-mono-num text-[#12100E]">
+                      {order.phone}
+                    </strong>
+                    {order.whatsappNumber && (
+                      <span className="text-[#12100E]/65" dir="ltr">
+                        {' '}
+                        (WA: {order.whatsappNumber})
+                      </span>
+                    )}
+                  </div>
+                  {order.deliveryZoneName && !isPickup && (
+                    <div>
+                      <span className="text-[#12100E]/55">{t('المنطقة:', 'Zone:')}</span>{' '}
+                      <strong className="text-[#12100E]">{order.deliveryZoneName}</strong>
+                    </div>
+                  )}
+                  {order.deliveryEta && !isPickup && (
+                    <div>
+                      <span className="text-[#12100E]/55">{t('وقت التوصيل المتوقع:', 'ETA:')}</span>{' '}
+                      <strong className="text-[#1B6B3A]">{order.deliveryEta}</strong>
+                    </div>
+                  )}
+                  {isPickup && order.pickupTime && (
+                    <div>
+                      <span className="text-[#12100E]/55">{t('موعد الاستلام:', 'Pickup Time:')}</span>{' '}
+                      <strong className="font-mono-num text-[#12100E]">{order.pickupTime}</strong>
+                    </div>
+                  )}
+                  {order.orderNotes && (
+                    <div className="sm:col-span-2">
+                      <span className="text-[#12100E]/55">{t('ملاحظات:', 'Notes:')}</span>{' '}
+                      <strong className="text-[#12100E]">{order.orderNotes}</strong>
+                    </div>
+                  )}
+                </div>
 
                 {/* Loyalty Card Reward Banner if applied */}
                 {order.loyaltyRewardUsed && (
@@ -198,10 +264,10 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
                   </div>
                 )}
 
-                {/* Items with their Special Notes */}
+                {/* Items with their Special Notes + Totals Breakdown */}
                 <div className="space-y-2 rounded-2xl border border-[#12100E]/8 bg-[#FAF6EE] p-4">
                   <h3 className="text-xs font-extrabold text-[#12100E]/70">
-                    {t('تفاصيل الأصناف', 'Order Items')}
+                    {t('تفاصيل الأصناف والحساب', 'Order Items & Breakdown')}
                   </h3>
                   {order.items.map((item, idx) => (
                     <div
@@ -225,6 +291,30 @@ export default function OrdersPage({ onNavigate, onOpenAuth, onRateOrder }: Orde
                       )}
                     </div>
                   ))}
+                  <div className="space-y-1 border-t border-[#12100E]/10 pt-2 text-[11px] font-bold text-[#12100E]/75">
+                    <div className="flex justify-between">
+                      <span>{t('المجموع الفرعي:', 'Subtotal:')}</span>
+                      <span className="font-mono-num">{formatEgp(order.subtotal, lang)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>{t('رسوم التوصيل:', 'Delivery Fee:')}</span>
+                      <span className="font-mono-num">{formatEgp(order.deliveryFee, lang)}</span>
+                    </div>
+                    {(order.couponDiscount || 0) > 0 && (
+                      <div className="flex justify-between text-[#1B6B3A]">
+                        <span>
+                          {t('خصم الكوبون:', 'Coupon Discount:')} ({order.couponCode})
+                        </span>
+                        <span className="font-mono-num">-{formatEgp(order.couponDiscount || 0, lang)}</span>
+                      </div>
+                    )}
+                    {order.loyaltyDiscount > 0 && (
+                      <div className="flex justify-between text-[#1B6B3A]">
+                        <span>{t('خصم كارت الولاء:', 'Loyalty Discount:')}</span>
+                        <span className="font-mono-num">-{formatEgp(order.loyaltyDiscount, lang)}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Delivery Address & Actions */}

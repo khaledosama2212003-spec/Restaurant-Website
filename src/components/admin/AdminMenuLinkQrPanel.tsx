@@ -46,7 +46,7 @@ export function AdminMenuLinkQrPanel() {
   const [copied, setCopied] = useState<boolean>(false);
   const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://elmotam.pages.dev';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://restaurant.local';
   const siteLogo = restaurantSettings.logoUrl || BRAND_LOGO;
   const restaurantName =
     lang === 'en'

@@ -16,6 +16,7 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
   const { lang, t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -70,13 +71,17 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
       setError(t('كلمة المرور يجب ألا تقل عن 4 أحرف.', 'Password must be at least 4 characters.'));
       return;
     }
+    if (mode === 'register' && name.trim().length < 2) {
+      setError(t('يرجى كتابة اسمك بالكامل.', 'Please enter your full name.'));
+      return;
+    }
     setError('');
     setNotice('');
     setLoading(true);
     try {
       const res =
         mode === 'register'
-          ? await registerWithServer(clean, password, name)
+          ? await registerWithServer(clean, password, name.trim(), whatsappNumber.trim())
           : await loginWithServer(clean, password);
       if (!res.ok) {
         setError('error' in res ? res.error : t('تعذر تسجيل الدخول.', 'Sign in failed.'));
@@ -152,19 +157,35 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
           </button>
 
           {mode === 'register' && (
-            <div>
-              <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
-                {t('الاسم', 'Name')}
-              </label>
-              <input
-                type="text"
-                autoComplete="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={t('الاسم الكامل', 'Full Name')}
-                className="gb-input"
-              />
-            </div>
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('اكتب اسمك', 'Your Full Name')} <span className="text-[#9E1C22]">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t('اكتب اسمك بالكامل...', 'Enter your full name...')}
+                  className="gb-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم الواتساب (اختياري)', 'WhatsApp Number (Optional)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                />
+              </div>
+            </>
           )}
 
           <div>

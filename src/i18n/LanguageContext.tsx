@@ -1,8 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import arDict from './ar.json';
+import enDict from './en.json';
 
 export type AppLang = 'ar' | 'en';
+export type StaticI18nKey = keyof typeof arDict;
 
-const LANG_STORAGE_KEY = 'gb_lang';
+const LANG_STORAGE_KEY = 'alnimr_lang';
 
 interface LanguageContextValue {
   lang: AppLang;
@@ -10,13 +13,14 @@ interface LanguageContextValue {
   setLang: (lang: AppLang) => void;
   toggleLang: () => void;
   t: (ar: string, en: string) => string;
+  tKey: (key: StaticI18nKey) => string;
 }
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 function loadInitialLang(): AppLang {
   try {
-    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    const saved = localStorage.getItem(LANG_STORAGE_KEY) || localStorage.getItem('gb_lang');
     if (saved === 'en' || saved === 'ar') return saved;
   } catch {
     // ignore
@@ -31,6 +35,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     setLangState(next);
     try {
       localStorage.setItem(LANG_STORAGE_KEY, next);
+      localStorage.setItem('gb_lang', next);
     } catch {
       // ignore
     }
@@ -46,6 +51,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }, [lang]);
 
   const t = (ar: string, en: string) => (lang === 'en' ? en : ar);
+  const tKey = (key: StaticI18nKey) => (lang === 'en' ? enDict[key] : arDict[key]);
 
   return (
     <LanguageContext.Provider
@@ -55,6 +61,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
         setLang,
         toggleLang,
         t,
+        tKey,
       }}
     >
       {children}

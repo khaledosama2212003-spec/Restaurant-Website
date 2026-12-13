@@ -47,6 +47,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [additionalPhone, setAdditionalPhone] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [landline, setLandline] = useState('');
   const [savedAddress, setSavedAddress] = useState('');
   const [preferredBranchId, setPreferredBranchId] = useState(branches[0]?.id || 'downtown');
@@ -60,6 +61,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
     const srcName = savedCustomerProfile?.name || currentUser?.name || '';
     const srcPhone = savedCustomerProfile?.phone || currentUser?.phone || '';
     const srcAdditional = savedCustomerProfile?.additionalPhone || currentUser?.additionalPhone || '';
+    const srcWa = savedCustomerProfile?.whatsappNumber || currentUser?.whatsappNumber || '';
     const srcLandline = savedCustomerProfile?.landline || currentUser?.landline || '';
     const srcAddress = savedCustomerProfile?.writtenAddress || currentUser?.savedAddress || '';
     const srcBranch =
@@ -70,6 +72,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
     setName(srcName);
     setPhone(srcPhone);
     setAdditionalPhone(srcAdditional);
+    setWhatsappNumber(srcWa);
     setLandline(srcLandline);
     setSavedAddress(srcAddress);
     setPreferredBranchId(srcBranch);
@@ -84,6 +87,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
         name,
         phone,
         additionalPhone,
+        whatsappNumber: whatsappNumber.trim() || undefined,
         landline: landline.trim() || undefined,
         savedAddress,
         preferredBranchId,
@@ -95,6 +99,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
         name: name.trim(),
         phone: phone.trim(),
         additionalPhone: additionalPhone.trim() || undefined,
+        whatsappNumber: whatsappNumber.trim() || undefined,
         landline: landline.trim() || undefined,
         writtenAddress: savedAddress.trim(),
         lat,
@@ -112,6 +117,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
     setName('');
     setPhone('');
     setAdditionalPhone('');
+    setWhatsappNumber('');
     setLandline('');
     setSavedAddress('');
     setLat(undefined);
@@ -123,9 +129,13 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
 
   const activePhone = phone.trim() || savedCustomerProfile?.phone || currentUser?.phone || '';
   const card = getLoyaltyCardForPhone(activePhone);
-  const totalNeeded = Math.max(1, loyaltySettings.orders_needed || 5);
-  const stamps = Math.min(totalNeeded, card.stamps_count);
-  const remaining = Math.max(0, totalNeeded - stamps);
+  const hasLoyaltyTarget =
+    Boolean(loyaltySettings.is_active) &&
+    typeof loyaltySettings.orders_needed === 'number' &&
+    loyaltySettings.orders_needed > 0;
+  const totalNeeded = hasLoyaltyTarget ? Math.max(1, loyaltySettings.orders_needed || 5) : 0;
+  const stamps = hasLoyaltyTarget ? Math.min(totalNeeded, card.stamps_count) : 0;
+  const remaining = hasLoyaltyTarget ? Math.max(0, totalNeeded - stamps) : 0;
   const rewardDesc = describeLoyaltyReward(loyaltySettings, menuItems);
 
   const latestActiveOrder =
@@ -140,7 +150,7 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
         <div>
           <p className="text-xs font-bold text-[#9C6F14]">
             {currentUser
-              ? `${currentUser.email}`
+              ? t(`مسجل دخول بـ: ${currentUser.email}`, `Signed in as: ${currentUser.email}`)
               : t('ملف العميل المحلي — بدون تسجيل إجباري', 'Customer Profile — Works Without Login')}
           </p>
           <h1 className="mt-0.5 text-2xl font-black text-[#12100E]">
@@ -213,7 +223,14 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
               )}
             </div>
 
-            {!activePhone ? (
+            {!hasLoyaltyTarget ? (
+              <p className="text-xs leading-relaxed text-[#FAF6EE]/75">
+                {t(
+                  'برنامج كارت الولاء غير مفعل حالياً من الإدارة.',
+                  'Loyalty Card target is not currently configured by admin.'
+                )}
+              </p>
+            ) : !activePhone ? (
               <p className="text-xs leading-relaxed text-[#FAF6EE]/75">
                 {t(
                   'أدخل رقم موبايلك الأساسي في البيانات بالأسفل واحفظه ليتم ربط أختام كارت الولاء به تلقائياً.',
@@ -256,7 +273,8 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
             )}
 
             {/* Stamp Circles */}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            {hasLoyaltyTarget && (
+              <div className="flex flex-wrap items-center gap-3 pt-2">
               {Array.from({ length: totalNeeded }).map((_, idx) => {
                 const filled = idx < stamps || card.is_reward_unlocked;
                 return (
@@ -286,7 +304,8 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
               >
                 <Gift className="h-5 w-5" />
               </div>
-            </div>
+              </div>
+            )}
           </div>
 
           <button
@@ -457,6 +476,19 @@ export default function AccountPage({ onNavigate, onOpenAuth }: AccountPageProps
                   dir="ltr"
                   value={additionalPhone}
                   onChange={(e) => setAdditionalPhone(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="gb-input text-left font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#12100E]/80">
+                  {t('رقم الواتساب (اختياري)', 'WhatsApp Number (Optional)')}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
                   placeholder="01XXXXXXXXX"
                   className="gb-input text-left font-mono-num"
                 />

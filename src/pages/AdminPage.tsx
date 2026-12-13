@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
-  AlertTriangle,
   Award,
   BarChart3,
   Bell,
@@ -11,17 +10,16 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  CreditCard,
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileDown,
   FileSpreadsheet,
-  KeyRound,
+  FileText,
   Lock,
   MapPin,
-  CreditCard,
-  Eye,
-  FileText,
   Menu,
   MessageCircle,
   Package,
@@ -32,8 +30,8 @@ import {
   Send,
   Settings,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
+  Star,
   Tag,
   Trash2,
   User,
@@ -50,6 +48,7 @@ import {
 import { AdminMenuLinkQrPanel } from '../components/admin/AdminMenuLinkQrPanel';
 import {
   AdminPermissionsPanel,
+  AdminReviewsAnalyticsPanel,
   AdminSettingsOpsPanel,
   AdminTablesPanel,
   AdminWhatsappSettingsPanel,
@@ -60,6 +59,7 @@ import DeliveryMap from '../components/DeliveryMap';
 import {
   BRAND,
   BRAND_LOGO,
+  DEFAULT_NOTIFICATION_TEMPLATES,
   formatEgp,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_LABELS_EN,
@@ -71,7 +71,15 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import { describeLoyaltyReward } from '../services/paymentController';
 import { hasPermission, useStore } from '../store/useStore';
-import { AppPage, Branch, LoyaltyRewardType, Order, OrderStatus } from '../types';
+import {
+  AppPage,
+  Branch,
+  LoyaltyRewardType,
+  NotificationTemplate,
+  Order,
+  OrderStatus,
+} from '../types';
+import { downloadOrdersReportExcel } from '../utils/excelExport';
 import {
   buildMenuLinkUrl,
   buildMenuTargetKey,
@@ -89,6 +97,7 @@ type AdminTab =
   | 'orders'
   | 'shifts'
   | 'reports'
+  | 'reviews'
   | 'costs'
   | 'coupons'
   | 'permissions'
@@ -110,9 +119,9 @@ function localDateKey(isoOrDate: string): string {
 export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const {
     currentUser,
+    usersList,
     deliveryDrivers,
     menuItems,
-    lowStockItems,
     branches,
     orders,
     expenses,
@@ -122,11 +131,13 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     notifications,
     qrTracking,
     advanceOrderStatus,
+    confirmClosedOrder,
     assignOrderToDelivery,
     confirmOrderWhatsapp,
-    autoCancelExpiredWhatsappOrders,
     cancelOrder,
     updateLoyaltySettings,
+    updateRestaurantSettings,
+    saveConfigToServer,
     addBranch,
     updateBranch,
     deleteBranch,
@@ -141,12 +152,33 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const isDelivery = currentUser?.role === 'delivery';
   const isCustomStaff = Boolean(currentUser && !isAdmin && !isCashier && !isDelivery);
 
-  const canOrders = isAdmin || isCashier || isDelivery || (isCustomStaff && hasPermission(currentUser, 'viewOrders'));
-  const canMenu = isAdmin || (isCustomStaff && hasPermission(currentUser, 'editMenu'));
-  const canBranches = isAdmin || (isCustomStaff && hasPermission(currentUser, 'manageBranches'));
+  const rolePermsMatrix = restaurantSettings.rolePermissions;
+  const matrixForRole = isCashier
+    ? rolePermsMatrix?.cashier
+    : isDelivery
+    ? rolePermsMatrix?.delivery
+    : undefined;
+
+  const canOrders =
+    isAdmin ||
+    (matrixForRole ? Boolean(matrixForRole.orders) : isCashier || isDelivery) ||
+    (isCustomStaff && hasPermission(currentUser, 'viewOrders'));
+  const canMenu =
+    isAdmin ||
+    (matrixForRole ? Boolean(matrixForRole.menu) : false) ||
+    (isCustomStaff && hasPermission(currentUser, 'editMenu'));
+  const canBranches =
+    isAdmin ||
+    (matrixForRole ? Boolean(matrixForRole.reservations) : false) ||
+    (isCustomStaff && hasPermission(currentUser, 'manageBranches'));
   const canLoyalty = isAdmin || (isCustomStaff && hasPermission(currentUser, 'manageLoyalty'));
   const canNotifs = isAdmin || (isCustomStaff && hasPermission(currentUser, 'sendNotifications'));
-  const canReports = isAdmin || (isCustomStaff && hasPermission(currentUser, 'viewReports'));
+  const canReports =
+    isAdmin ||
+    (matrixForRole ? Boolean(matrixForRole.reports) : false) ||
+    (isCustomStaff && hasPermission(currentUser, 'viewReports'));
+  const canSettings = isAdmin || (matrixForRole ? Boolean(matrixForRole.settings) : false);
+  const canReviews = isAdmin || (matrixForRole ? Boolean(matrixForRole.reviews) : isCashier);
   const canShifts = isAdmin || isCashier || canReports;
 
   const tabs: { id: AdminTab; label: string; icon: typeof BarChart3; allowed: boolean; keywords: string[] }[] = [
@@ -154,6 +186,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     { id: 'orders', label: t('الطلبات', 'Orders'), icon: FileSpreadsheet, allowed: canOrders, keywords: ['طلب', 'طلبات', 'orders'] },
     { id: 'shifts', label: t('الورديات', 'Shifts'), icon: Clock, allowed: canShifts, keywords: ['وردية', 'الورديات', 'shifts', 'closing'] },
     { id: 'reports', label: t('التقارير', 'Reports'), icon: BarChart3, allowed: canReports, keywords: ['تقرير', 'التقارير', 'reports', 'finance'] },
+    { id: 'reviews', label: t('التقييمات والتحليلات', 'Reviews & Analytics'), icon: Star, allowed: canReviews, keywords: ['تقييم', 'تقييمات', 'reviews', 'analytics'] },
     { id: 'costs', label: t('تكلفة الأصناف', 'Item Costs'), icon: Edit3, allowed: canMenu || canReports, keywords: ['تكلفة', 'أصناف', 'costs'] },
     { id: 'coupons', label: t('الخصومات', 'Discounts'), icon: Tag, allowed: canMenu, keywords: ['خصم', 'خصومات', 'discounts', 'coupons'] },
     { id: 'permissions', label: t('الفريق والصلاحيات', 'Team & Permissions'), icon: Users, allowed: isAdmin, keywords: ['فريق', 'صلاحيات', 'team', 'permissions'] },
@@ -163,9 +196,9 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     { id: 'whatsapp', label: t('إعدادات الواتساب', 'WhatsApp Settings'), icon: MessageCircle, allowed: isAdmin, keywords: ['واتساب', 'whatsapp', 'تواصل'] },
     { id: 'menu', label: t('المنيو والأقسام', 'Menu & Categories'), icon: UtensilsCrossed, allowed: canMenu, keywords: ['منيو', 'أقسام', 'menu'] },
     { id: 'tables', label: t('الطاولات والحجز', 'Tables'), icon: CalendarClock, allowed: canBranches, keywords: ['طاولة', 'طاولات', 'tables'] },
-    { id: 'settings', label: t('الإعدادات العامة', 'Settings'), icon: Settings, allowed: isAdmin, keywords: ['إعدادات', 'settings'] },
+    { id: 'settings', label: t('الإعدادات العامة', 'Settings'), icon: Settings, allowed: canSettings, keywords: ['إعدادات', 'settings'] },
     { id: 'loyalty', label: t('كارت الولاء', 'Loyalty Card'), icon: Award, allowed: canLoyalty, keywords: ['ولاء', 'loyalty'] },
-    { id: 'branches', label: t('الفروع', 'Branches'), icon: MapPin, allowed: canBranches, keywords: ['فروع', 'branches'] },
+    { id: 'branches', label: t('الفروع', 'Branches'), icon: MapPin, allowed: isAdmin || canBranches, keywords: ['فروع', 'branches'] },
     { id: 'notifications', label: t('الإشعارات', 'Notifications'), icon: Bell, allowed: canNotifs, keywords: ['إشعارات', 'notifications'] },
   ];
 
@@ -218,9 +251,14 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   const [copiedBranchId, setCopiedBranchId] = useState<string | null>(null);
 
   // Notifications Tab state
-  const [notifTitle, setNotifTitle] = useState('مطعم النمر');
+  const [notifTitle, setNotifTitle] = useState(restaurantSettings.heroTitleAr || BRAND.name);
   const [notifBody, setNotifBody] = useState('');
   const [notifMsg, setNotifMsg] = useState('');
+  const [notifTemplates, setNotifTemplates] = useState<NotificationTemplate[]>(
+    restaurantSettings.notificationTemplates || DEFAULT_NOTIFICATION_TEMPLATES
+  );
+  const [tplSaving, setTplSaving] = useState(false);
+  const [tplMsg, setTplMsg] = useState('');
   const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
@@ -418,19 +456,6 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   );
   const extraItems = menuItems.filter((m) => m.category === 'sides');
   const cardsList = Object.values(loyaltyCards);
-
-  const handleAutoCancelExpired = () => {
-    const res = autoCancelExpiredWhatsappOrders();
-    setOrderActionMsg(
-      res.count > 0
-        ? t(
-            `تم إلغاء ${res.count} طلب غير مؤكد تجاوز ١٥ دقيقة وإرجاع المخزون.`,
-            `Auto-cancelled ${res.count} unconfirmed orders (>15m) & restored stock.`
-          )
-        : t('لا توجد طلبات غير مؤكدة تجاوزت ١٥ دقيقة.', 'No unconfirmed orders older than 15 minutes.')
-    );
-    window.setTimeout(() => setOrderActionMsg(''), 3500);
-  };
 
   return (
     <>
@@ -651,6 +676,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
             {/* Dedicated Single-Render Tabs */}
             {activeTab === 'shifts' && canShifts && <AdminReportsFinancePanels key="shifts" initialSubTab="shifts" />}
             {activeTab === 'reports' && canReports && <AdminReportsFinancePanels key="reports" initialSubTab="analytics" />}
+            {activeTab === 'reviews' && canReviews && <AdminReviewsAnalyticsPanel key="reviews" />}
             {activeTab === 'costs' && (canMenu || canReports) && <AdminReportsFinancePanels key="costs" initialSubTab="costs" />}
             {activeTab === 'coupons' && canMenu && <AdminCouponsOffersPanel key="coupons" />}
             {activeTab === 'permissions' && isAdmin && <AdminPermissionsPanel key="permissions" />}
@@ -660,35 +686,16 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
             {activeTab === 'whatsapp' && isAdmin && <AdminWhatsappSettingsPanel key="whatsapp" />}
             {activeTab === 'menu' && canMenu && <AdminMenuManagerPanel key="menu" />}
             {activeTab === 'tables' && canBranches && <AdminTablesPanel key="tables" />}
-            {activeTab === 'settings' && isAdmin && (
+            {activeTab === 'settings' && canSettings && (
               <AdminSettingsOpsPanel
                 key="settings"
                 onCredentialsUpdated={() => onNavigate?.('admin-login')}
               />
             )}
 
-        {/* 1. DAY SUMMARY + LOW STOCK ALERTS */}
+        {/* 1. DAY SUMMARY */}
         {activeTab === 'summary' && (isAdmin || isCashier) && (
           <div className="space-y-6">
-            {lowStockItems.length > 0 && (
-              <div className="space-y-2 rounded-2xl border border-amber-400/60 bg-amber-50 p-4 text-xs text-amber-950">
-                <p className="flex items-center gap-1.5 font-black">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
-                  <span>{t('تنبيه انخفاض المخزون:', 'Low Stock Alerts:')}</span>
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {lowStockItems.map((item) => (
-                    <span
-                      key={item.id}
-                      className="rounded-lg bg-white/85 px-2.5 py-1 font-extrabold text-amber-950"
-                    >
-                      {lang === 'en' ? item.nameEn || item.name : item.name}{' '}
-                      {t(`قرب يخلص، باقي ${item.stockQuantity}`, `low stock (${item.stockQuantity} left)`)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
               <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-4">
@@ -808,14 +815,18 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                 <option value="delivered">{t('تم التوصيل', 'Delivered')}</option>
                 <option value="cancelled">{t('ملغي', 'Cancelled')}</option>
               </select>
-              {isAdmin && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#1B6B3A]/25 bg-[#1B6B3A]/10 px-3 py-2 text-xs font-extrabold text-[#1B6B3A]">
+                <Clock className="h-3.5 w-3.5" />
+                <span>{t('مدة تأكيد الطلب: مفتوح دائما', 'Order Confirmation: Always Open')}</span>
+              </span>
+              {!isDelivery && (
                 <button
                   type="button"
-                  onClick={handleAutoCancelExpired}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#9E1C22]/30 bg-[#9E1C22]/8 px-3.5 py-2.5 text-xs font-extrabold text-[#9E1C22] hover:bg-[#9E1C22] hover:text-white"
+                  onClick={() => downloadOrdersReportExcel(filteredAdminOrders, lang, todayKey, usersList)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-3.5 py-2.5 text-xs font-extrabold text-[#D4A43A]"
                 >
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>{t('إلغاء تلقائي (>١٥ د بدون واتساب)', 'Auto-Cancel >15m')}</span>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{t('تصدير Excel', 'Export Excel')}</span>
                 </button>
               )}
             </div>
@@ -828,10 +839,8 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
 
             <div className="space-y-3">
               {filteredAdminOrders.map((ord) => {
-                const ageMin = Math.floor(
-                  (Date.now() - new Date(ord.createdAt).getTime()) / 60_000
-                );
-                const needsWhatsappConfirm = ord.status === 'new' && !ord.whatsappConfirmed;
+                const isClosedPending =
+                  Boolean(ord.placedWhileClosed) && !ord.confirmedWhileClosed && ord.status === 'new';
 
                 return (
                   <div
@@ -850,18 +859,29 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                           <span className="font-mono-num text-xs text-[#12100E]/65">
                             ({ord.phone})
                           </span>
-                          {needsWhatsappConfirm && (
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-black ${
+                              ord.orderType === 'pickup'
+                                ? 'bg-sky-100 text-sky-900'
+                                : 'bg-[#FAF6EE] text-[#9C6F14] border border-[#D4A43A]/35'
+                            }`}
+                          >
+                            {ord.orderType === 'pickup'
+                              ? t('استلام من المطعم', 'Pickup')
+                              : t('دليفري', 'Delivery')}
+                          </span>
+                          {isClosedPending && (
                             <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900">
-                              {t(
-                                `بانتظار تأكيد واتساب (${ageMin} د)`,
-                                `Awaiting WhatsApp (${ageMin}m)`
-                              )}
+                              {t('طلب أثناء الإغلاق - بانتظار التأكيد', 'Placed While Closed')}
                             </span>
                           )}
                         </div>
                         <p className="mt-0.5 text-xs text-[#12100E]/65">
                           {lang === 'en' ? ord.branchNameEn || ord.branchName : ord.branchName} ·{' '}
-                          {ord.writtenAddress}
+                          {ord.orderType === 'pickup'
+                            ? `${t('استلام من الفرع', 'Branch Pickup')}${ord.pickupTime ? ` (${ord.pickupTime})` : ''}`
+                            : ord.writtenAddress}
+                          {ord.deliveryEta ? ` · ETA: ${ord.deliveryEta}` : ''}
                         </p>
                       </div>
                       <div className={lang === 'en' ? 'text-right' : 'text-left'}>
@@ -888,7 +908,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                     {ord.status !== 'cancelled' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#12100E]/8 pt-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          {!isDelivery && ord.status !== 'delivered' && (
+                          {!isDelivery && ord.status !== 'delivered' && ord.orderType !== 'pickup' && (
                             <select
                               value={ord.assignedDeliveryUid || ''}
                               onChange={(e) => {
@@ -907,7 +927,23 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                             </select>
                           )}
 
-                          {!isDelivery && needsWhatsappConfirm && (
+                          {!isDelivery && isClosedPending && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                confirmClosedOrder(ord.id);
+                                setOrderActionMsg(
+                                  t(`تم تأكيد الطلب ${ord.code} وتحويله للمطبخ.`, `Order ${ord.code} confirmed!`)
+                                );
+                                window.setTimeout(() => setOrderActionMsg(''), 3000);
+                              }}
+                              className="rounded-xl bg-[#1B6B3A] px-3 py-1.5 text-xs font-extrabold text-white"
+                            >
+                              {t('تأكيد الطلب', 'Confirm Order')}
+                            </button>
+                          )}
+
+                          {!isDelivery && !ord.whatsappConfirmed && (
                             <button
                               type="button"
                               onClick={() => confirmOrderWhatsapp(ord.id)}
@@ -1032,19 +1068,36 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-extrabold text-[#12100E]">
-                    {t('عدد الطلبات المطلوبة (الافتراضي 5)', 'Orders Needed (Default 5)')}
+                    {t('عدد الطلبات المطلوبة (اتركه فارغاً لغير محدد)', 'Orders Needed (Blank = Unlimited)')}
                   </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={loyaltySettings.orders_needed}
-                    onChange={(e) => {
-                      const num = Math.max(1, Math.min(20, Number(e.target.value) || 5));
-                      updateLoyaltySettings({ orders_needed: num });
-                    }}
-                    className="gb-input font-mono-num"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      placeholder={t('غير محدد', 'Not set')}
+                      value={loyaltySettings.orders_needed ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (!raw) {
+                          updateLoyaltySettings({ orders_needed: null });
+                          return;
+                        }
+                        const num = Math.max(1, Math.min(100, Number(raw) || 1));
+                        updateLoyaltySettings({ orders_needed: num });
+                      }}
+                      className="gb-input font-mono-num flex-1"
+                    />
+                    {loyaltySettings.orders_needed !== null && (
+                      <button
+                        type="button"
+                        onClick={() => updateLoyaltySettings({ orders_needed: null })}
+                        className="rounded-xl border border-[#12100E]/15 bg-[#FAF6EE] px-3 py-2.5 text-xs font-bold text-[#9E1C22]"
+                      >
+                        {t('مسح', 'Clear')}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="rounded-xl bg-[#FAF6EE] p-3 text-xs">
                   <p className="font-bold text-[#12100E]/65">{t('المكافأة النشطة:', 'Active Reward:')}</p>
@@ -1127,7 +1180,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                   >
                     <p className="font-mono-num font-black">{card.phone}</p>
                     <span className="font-mono-num font-black text-[#9C6F14]">
-                      {card.stamps_count} / {loyaltySettings.orders_needed}
+                      {card.stamps_count} / {loyaltySettings.orders_needed ?? '∞'}
                       {card.is_reward_unlocked ? ' 🎁' : ''}
                     </span>
                   </div>
@@ -1312,7 +1365,7 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                 const origin =
                   typeof window !== 'undefined'
                     ? window.location.origin
-                    : 'https://elmotam.pages.dev';
+                    : 'https://restaurant.local';
                 const branchMenuUrl = buildMenuLinkUrl(origin, 'branch', branch.id, false);
                 const branchQrUrl = buildMenuLinkUrl(origin, 'branch', branch.id, true);
                 const targetKey = buildMenuTargetKey('branch', branch.id);
@@ -1538,54 +1591,167 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
 
 
 
-        {/* 12. NOTIFICATIONS */}
+        {/* 12. NOTIFICATIONS & TEMPLATES (#29, #32) */}
         {activeTab === 'notifications' && canNotifs && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <form
-              onSubmit={handleSendCustomNotification}
-              className="space-y-3.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6"
-            >
-              <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
-                <Bell className="h-5 w-5 text-[#9C6F14]" />
-                <span>{t('إرسال إشعار فوري للعملاء', 'Send Push Notification')}</span>
-              </h2>
-              <input
-                type="text"
-                value={notifTitle}
-                onChange={(e) => setNotifTitle(e.target.value)}
-                placeholder={t('عنوان الإشعار', 'Title')}
-                className="gb-input"
-              />
-              <textarea
-                rows={3}
-                required
-                value={notifBody}
-                onChange={(e) => setNotifBody(e.target.value)}
-                placeholder={t('نص الإشعار أو العرض...', 'Notification text...')}
-                className="gb-input resize-none"
-              />
-              {notifMsg && <p className="text-xs font-bold text-[#1B6B3A]">{notifMsg}</p>}
-              <button
-                type="submit"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0D0C0B] py-3 text-xs font-extrabold text-[#D4A43A]"
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form
+                onSubmit={handleSendCustomNotification}
+                className="space-y-3.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6"
               >
-                <Send className="h-4 w-4" />
-                <span>{t('إرسال الإشعار الآن', 'Send Now')}</span>
-              </button>
-            </form>
+                <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+                  <Bell className="h-5 w-5 text-[#9C6F14]" />
+                  <span>{t('إرسال إشعار فوري للعملاء', 'Send Push Notification')}</span>
+                </h2>
+                <input
+                  type="text"
+                  value={notifTitle}
+                  onChange={(e) => setNotifTitle(e.target.value)}
+                  placeholder={t('عنوان الإشعار', 'Title')}
+                  className="gb-input"
+                />
+                <textarea
+                  rows={3}
+                  required
+                  value={notifBody}
+                  onChange={(e) => setNotifBody(e.target.value)}
+                  placeholder={t('نص الإشعار أو العرض...', 'Notification text...')}
+                  className="gb-input resize-none"
+                />
+                {notifMsg && <p className="text-xs font-bold text-[#1B6B3A]">{notifMsg}</p>}
+                <button
+                  type="submit"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0D0C0B] py-3 text-xs font-extrabold text-[#D4A43A]"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>{t('إرسال الإشعار الآن', 'Send Now')}</span>
+                </button>
+              </form>
 
-            <div className="space-y-2.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
-              <h3 className="text-sm font-black text-[#12100E]">
-                {t('سجل الإشعارات المرسلة', 'Sent Notifications')} ({notifications.length})
-              </h3>
-              <div className="max-h-72 space-y-2 overflow-y-auto">
-                {notifications.map((n) => (
+              <div className="space-y-2.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
+                <h3 className="text-sm font-black text-[#12100E]">
+                  {t('سجل الإشعارات المرسلة', 'Sent Notifications')} ({notifications.length})
+                </h3>
+                <div className="max-h-72 space-y-2 overflow-y-auto">
+                  {notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className="rounded-xl border border-[#12100E]/8 bg-[#FAF6EE] p-3 text-xs"
+                    >
+                      <p className="font-extrabold text-[#12100E]">{n.title}</p>
+                      <p className="mt-0.5 text-[#12100E]/80">{n.body}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Notification Templates Editor (#29, #32) */}
+            <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-black text-[#12100E]">
+                    {t('قوالب إشعارات حالة الطلب والتقييم', 'Automated Order & Rating Notification Templates')}
+                  </h3>
+                  <p className="text-xs text-[#12100E]/65">
+                    {t(
+                      'استخدم {code} ليتم استبداله تلقائياً برقم الطلب.',
+                      'Use {code} as a placeholder for the order number.'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={tplSaving}
+                  onClick={async () => {
+                    setTplSaving(true);
+                    setTplMsg('');
+                    updateRestaurantSettings({ notificationTemplates: notifTemplates });
+                    const res = await saveConfigToServer({ notificationTemplates: notifTemplates });
+                    setTplSaving(false);
+                    if (res.ok) {
+                      setTplMsg(t('تم حفظ قوالب الإشعارات بنجاح.', 'Notification templates saved!'));
+                      window.setTimeout(() => setTplMsg(''), 2500);
+                    }
+                  }}
+                  className="rounded-xl bg-[#D4A43A] px-5 py-2 text-xs font-black text-[#0D0C0B] disabled:opacity-60"
+                >
+                  {tplSaving ? t('جاري الحفظ...', 'Saving...') : t('حفظ قوالب الإشعارات', 'Save Templates')}
+                </button>
+              </div>
+              {tplMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{tplMsg}</p>}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {notifTemplates.map((tpl, idx) => (
                   <div
-                    key={n.id}
-                    className="rounded-xl border border-[#12100E]/8 bg-[#FAF6EE] p-3 text-xs"
+                    key={tpl.id}
+                    className="space-y-2.5 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 text-xs"
                   >
-                    <p className="font-extrabold text-[#12100E]">{n.title}</p>
-                    <p className="mt-0.5 text-[#12100E]/80">{n.body}</p>
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono-num rounded bg-[#0D0C0B] px-2 py-0.5 text-[10px] font-black text-[#D4A43A]">
+                        {tpl.triggerType}
+                      </span>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold">
+                        <input
+                          type="checkbox"
+                          checked={tpl.active}
+                          onChange={(e) =>
+                            setNotifTemplates((prev) =>
+                              prev.map((p, i) => (i === idx ? { ...p, active: e.target.checked } : p))
+                            )
+                          }
+                          className="accent-[#0D0C0B]"
+                        />
+                        <span>{t('مفعّل', 'Active')}</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={tpl.titleAr}
+                        onChange={(e) =>
+                          setNotifTemplates((prev) =>
+                            prev.map((p, i) => (i === idx ? { ...p, titleAr: e.target.value } : p))
+                          )
+                        }
+                        placeholder="العنوان (AR)"
+                        className="gb-input"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={tpl.titleEn}
+                        onChange={(e) =>
+                          setNotifTemplates((prev) =>
+                            prev.map((p, i) => (i === idx ? { ...p, titleEn: e.target.value } : p))
+                          )
+                        }
+                        placeholder="Title (EN)"
+                        className="gb-input text-left"
+                      />
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={tpl.messageAr}
+                      onChange={(e) =>
+                        setNotifTemplates((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, messageAr: e.target.value } : p))
+                        )
+                      }
+                      placeholder="نص الإشعار (AR)"
+                      className="gb-input resize-none"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={tpl.messageEn}
+                      onChange={(e) =>
+                        setNotifTemplates((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, messageEn: e.target.value } : p))
+                        )
+                      }
+                      placeholder="Message (EN)"
+                      className="gb-input text-left"
+                    />
                   </div>
                 ))}
               </div>
@@ -1726,13 +1892,16 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                       </a>
                     )}
                     <a
-                      href={`https://wa.me/${viewingOrder.phone.replace(/[^0-9]/g, '')}`}
+                      href={`https://wa.me/${(viewingOrder.whatsappNumber || viewingOrder.phone).replace(/[^0-9]/g, '')}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-green-50 border border-green-300 px-2.5 py-1 text-xs font-bold text-green-800 hover:bg-green-100"
                     >
                       <MessageCircle className="h-3.5 w-3.5 text-green-600" />
-                      <span>{t('واتساب', 'WhatsApp')}</span>
+                      <span>
+                        {t('واتساب', 'WhatsApp')}
+                        {viewingOrder.whatsappNumber ? ` (${viewingOrder.whatsappNumber})` : ''}
+                      </span>
                     </a>
                   </div>
                 </div>
@@ -1741,10 +1910,16 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                 <div className="rounded-2xl border border-[#12100E]/10 bg-[#FAF6EE] p-4 space-y-2">
                   <p className="text-[11px] font-black text-[#9C6F14] flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5" />
-                    <span>{t('عنوان التوصيل والفرع', 'Delivery & Branch')}</span>
+                    <span>
+                      {viewingOrder.orderType === 'pickup'
+                        ? t('استلام من المطعم', 'Pickup from Branch')
+                        : t('عنوان التوصيل والفرع', 'Delivery & Branch')}
+                    </span>
                   </p>
                   <p className="text-xs font-extrabold leading-relaxed text-[#12100E]">
-                    {viewingOrder.writtenAddress || t('استلام من الفرع', 'Pickup from branch')}
+                    {viewingOrder.orderType === 'pickup'
+                      ? `${t('استلام من الفرع', 'Branch Pickup')}${viewingOrder.pickupTime ? ` — ${viewingOrder.pickupTime}` : ''}`
+                      : viewingOrder.writtenAddress || t('استلام من الفرع', 'Pickup from branch')}
                   </p>
                   <div className="text-[11px] text-[#12100E]/70 font-semibold space-y-0.5">
                     <p>
@@ -1753,6 +1928,18 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                     {viewingOrder.deliveryZoneName && (
                       <p>
                         {t('المنطقة:', 'Zone:')} {viewingOrder.deliveryZoneName}
+                      </p>
+                    )}
+                    {viewingOrder.deliveryEta && (
+                      <p className="text-[#1B6B3A] font-extrabold">
+                        {t('وقت الوصول المتوقع:', 'Estimated ETA:')} {viewingOrder.deliveryEta}
+                      </p>
+                    )}
+                    {viewingOrder.placedWhileClosed && (
+                      <p className="text-amber-800 font-extrabold">
+                        {viewingOrder.confirmedWhileClosed
+                          ? t('تم استلامه أثناء الإغلاق وتأكيده', 'Placed while closed (Confirmed)')
+                          : t('تم استلامه أثناء الإغلاق وبانتظار التأكيد', 'Placed while closed (Pending)')}
                       </p>
                     )}
                   </div>
