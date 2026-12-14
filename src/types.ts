@@ -178,6 +178,11 @@ export interface RestaurantSettings {
   welcomeMessageAr?: string;
   brandingVersion?: number;
   logoUrl?: string;
+  googleClientId?: string;
+  dbGoogleClientId?: string;
+  googleSecretConfigured?: boolean;
+  googleEnvConfigured?: boolean;
+  googleOauthConfigured?: boolean;
   orderNumberPrefix?: string;
   orderSequence?: number;
   availableTablesToShow?: number;

@@ -1,3 +1,13 @@
+import bcrypt from 'bcryptjs';
+
+if (typeof bcrypt.setRandomFallback === 'function') {
+  bcrypt.setRandomFallback((len) => {
+    const buf = new Uint8Array(len);
+    crypto.getRandomValues(buf);
+    return Array.from(buf);
+  });
+}
+
 const ALLOWED_IMAGE_TYPES = new Map([
   ['image/png', 'png'],
   ['image/jpeg', 'jpg'],
@@ -212,26 +222,39 @@ function bytesToHex(bytes) {
     .join('');
 }
 
-async function hashPassword(password, salt) {
+async function legacyHashPassword(password, salt) {
   const encoder = new TextEncoder();
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`${salt}:${password}`));
   return bytesToHex(new Uint8Array(digest));
 }
 
 async function createSaltedPasswordHash(password) {
-  const saltBytes = new Uint8Array(16);
-  crypto.getRandomValues(saltBytes);
-  const salt = bytesToHex(saltBytes);
-  const hash = await hashPassword(password, salt);
-  return `${salt}:${hash}`;
+  return bcrypt.hash(String(password), 8);
 }
 
 async function verifySaltedPasswordHash(password, storedValue) {
-  if (typeof storedValue !== 'string' || !storedValue.includes(':')) return false;
+  if (typeof storedValue !== 'string' || !storedValue) return false;
+  if (storedValue.startsWith('$2a$') || storedValue.startsWith('$2b$') || storedValue.startsWith('$2y$')) {
+    return bcrypt.compare(String(password), storedValue);
+  }
+  if (!storedValue.includes(':')) return false;
   const [salt, expectedHash] = storedValue.split(':');
   if (!salt || !expectedHash) return false;
-  const computed = await hashPassword(password, salt);
+  const computed = await legacyHashPassword(password, salt);
   return constantTimeEqual(computed, expectedHash);
+}
+
+async function verifyUserRowPassword(password, row) {
+  if (!row || !row.password_hash) return false;
+  const hash = String(row.password_hash);
+  if (hash.startsWith('$2a$') || hash.startsWith('$2b$') || hash.startsWith('$2y$') || hash.includes(':')) {
+    return verifySaltedPasswordHash(password, hash);
+  }
+  if (row.password_salt) {
+    const computed = await legacyHashPassword(password, String(row.password_salt));
+    return constantTimeEqual(computed, hash);
+  }
+  return false;
 }
 
 function normalizeImageMime(mime) {
@@ -483,6 +506,8 @@ async function ensureExtendedSchema(db) {
     await safeAlter(db, "ALTER TABLE settings ADD COLUMN youtube_url TEXT NOT NULL DEFAULT ''");
     await safeAlter(db, 'ALTER TABLE settings ADD COLUMN telegram_enabled INTEGER NOT NULL DEFAULT 0');
     await safeAlter(db, "ALTER TABLE settings ADD COLUMN telegram_url TEXT NOT NULL DEFAULT ''");
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN google_client_id TEXT NOT NULL DEFAULT ''");
+    await safeAlter(db, "ALTER TABLE settings ADD COLUMN google_client_secret TEXT NOT NULL DEFAULT ''");
 
     await safeAlter(db, 'ALTER TABLE reservations ADD COLUMN guests_count INTEGER');
 
@@ -571,18 +596,64 @@ async function ensureAdminsTable(env) {
   const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM admins').first();
   const count = Number(countRow?.cnt || 0);
   if (count === 0) {
-    const defaultEmail = String(env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
+    const envEmail = typeof env.ADMIN_EMAIL === 'string' ? env.ADMIN_EMAIL.trim().toLowerCase() : '';
     const seedSecret = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
-    if (seedSecret) {
+    if (envEmail && seedSecret) {
       const hashed = await createSaltedPasswordHash(seedSecret);
       await env.DB.prepare(
         `INSERT OR IGNORE INTO admins (id, email, password_hash, created_at) VALUES ('admin1', ?, ?, ?)`
       )
-        .bind(defaultEmail, hashed, Date.now())
+        .bind(envEmail, hashed, Date.now())
         .run();
     }
   }
   return true;
+}
+
+async function hasAnyAdminAccount(env) {
+  if (!env.DB) return false;
+  try {
+    await ensureAdminsTable(env);
+    const adminRow = await env.DB.prepare('SELECT id FROM admins LIMIT 1').first();
+    if (adminRow) return true;
+    const userAdmin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").first();
+    return Boolean(userAdmin);
+  } catch {
+    return false;
+  }
+}
+
+async function resolveAdminEmail(env) {
+  if (env.DB) {
+    try {
+      await ensureAdminsTable(env);
+      const adminRow = await env.DB.prepare('SELECT email FROM admins LIMIT 1').first();
+      if (adminRow?.email) return String(adminRow.email).trim().toLowerCase();
+      const userAdmin = await env.DB.prepare("SELECT email FROM users WHERE role = 'admin' LIMIT 1").first();
+      if (userAdmin?.email) return String(userAdmin.email).trim().toLowerCase();
+    } catch {
+      // ignore
+    }
+  }
+  return typeof env.ADMIN_EMAIL === 'string' ? env.ADMIN_EMAIL.trim().toLowerCase() : '';
+}
+
+async function resolveGoogleOAuthConfig(env) {
+  const envClientId = typeof env.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
+  const envClientSecret = typeof env.GOOGLE_CLIENT_SECRET === 'string' ? env.GOOGLE_CLIENT_SECRET.trim() : '';
+  const settings = await readSettingsRow(env.DB);
+  const dbClientId = String(settings.google_client_id || '').trim();
+  const dbClientSecret = String(settings.google_client_secret || '').trim();
+  const clientId = envClientId || dbClientId;
+  const clientSecret = envClientSecret || dbClientSecret;
+  return {
+    clientId,
+    clientSecret,
+    dbClientId,
+    hasEnvCredentials: Boolean(envClientId && envClientSecret),
+    hasSecret: Boolean(clientSecret),
+    configured: Boolean(clientId && clientSecret),
+  };
 }
 
 async function authenticateRequest(request, env, allowGraceSeconds = 0) {
@@ -591,11 +662,11 @@ async function authenticateRequest(request, env, allowGraceSeconds = 0) {
 
   const configuredToken = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
   if (configuredToken && constantTimeEqual(token, configuredToken)) {
-    const adminEmail = String(env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
+    const adminEmail = await resolveAdminEmail(env);
     return {
       uid: 'admin1',
       email: adminEmail,
-      name: 'Admin',
+      name: 'الإدارة',
       role: 'admin',
       provider: 'token',
       displayNameSet: true,
@@ -656,6 +727,8 @@ const DEFAULT_SETTINGS_FALLBACK = {
   youtube_url: '',
   telegram_enabled: 0,
   telegram_url: '',
+  google_client_id: '',
+  google_client_secret: '',
   updated_at: '',
 };
 
@@ -671,7 +744,7 @@ async function readSettingsRow(db) {
                 welcome_message, branding_version, hotline, whatsapp_number, address, tables_count,
                 facebook_enabled, facebook_url, instagram_enabled, instagram_url,
                 tiktok_enabled, tiktok_url, youtube_enabled, youtube_url,
-                telegram_enabled, telegram_url, updated_at
+                telegram_enabled, telegram_url, google_client_id, google_client_secret, updated_at
          FROM settings WHERE id = 1`
       )
       .first();
@@ -858,6 +931,13 @@ export default {
       // 3. Public Settings & White-Label Extended Config
       if (pathname === '/api/settings/public' && request.method === 'GET') {
         const s = await readSettingsRow(env.DB);
+        const envGoogleClientId = typeof env.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
+        const envGoogleClientSecret =
+          typeof env.GOOGLE_CLIENT_SECRET === 'string' ? env.GOOGLE_CLIENT_SECRET.trim() : '';
+        const dbGoogleClientId = String(s.google_client_id || '').trim();
+        const dbGoogleClientSecret = String(s.google_client_secret || '').trim();
+        const effectiveGoogleClientId = envGoogleClientId || dbGoogleClientId;
+        const effectiveHasGoogleSecret = Boolean(envGoogleClientSecret || dbGoogleClientSecret);
         return jsonResponse(
           {
             ok: true,
@@ -880,6 +960,11 @@ export default {
             youtube_url: s.youtube_url || '',
             telegram_enabled: Number(s.telegram_enabled || 0) === 1 ? 1 : 0,
             telegram_url: s.telegram_url || '',
+            google_client_id: effectiveGoogleClientId,
+            db_google_client_id: dbGoogleClientId,
+            google_secret_configured: effectiveHasGoogleSecret,
+            google_env_configured: Boolean(envGoogleClientId && envGoogleClientSecret),
+            google_oauth_configured: Boolean(effectiveGoogleClientId && effectiveHasGoogleSecret),
             updated_at: s.updated_at || null,
           },
           200,
@@ -1008,6 +1093,56 @@ export default {
       }
 
       // 4. Auth Endpoints
+      if (pathname === '/api/auth/admin-status' && request.method === 'GET') {
+        const configured = await hasAnyAdminAccount(env);
+        return jsonResponse({ ok: true, setupRequired: !configured });
+      }
+
+      if (pathname === '/api/admin/bootstrap' && request.method === 'POST') {
+        if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
+        const alreadyConfigured = await hasAnyAdminAccount(env);
+        if (alreadyConfigured) {
+          return jsonResponse({ ok: false, error: 'Admin account is already configured.' }, 403);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+        }
+        const email = String(body.email || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        const confirmPassword = String(body.confirmPassword || '');
+        if (!EMAIL_PATTERN.test(email)) {
+          return jsonResponse({ ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' }, 400);
+        }
+        if (password.length < 8) {
+          return jsonResponse({ ok: false, error: 'كلمة السر يجب أن تكون 8 أحرف على الأقل.' }, 400);
+        }
+        if (password !== confirmPassword) {
+          return jsonResponse({ ok: false, error: 'كلمتا المرور غير متطابقتين.' }, 400);
+        }
+        await ensureAdminsTable(env);
+        const passwordHash = await createSaltedPasswordHash(password);
+        await env.DB.prepare(
+          `INSERT INTO admins (id, email, password_hash, created_at) VALUES ('admin1', ?, ?, ?)`
+        )
+          .bind(email, passwordHash, Date.now())
+          .run();
+
+        const secret = await getJwtSecret(env);
+        const userObj = {
+          uid: 'admin1',
+          email,
+          name: 'الإدارة',
+          role: 'admin',
+          provider: 'email',
+          displayNameSet: true,
+        };
+        const token = secret ? await signJwt(userObj, secret) : '';
+        return jsonResponse({ ok: true, token, user: userObj, redirectTo: '/admin' }, 201);
+      }
+
       if (pathname === '/api/auth/register' && request.method === 'POST') {
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
         let body;
@@ -1029,21 +1164,18 @@ export default {
         if (password.length < 4) {
           return jsonResponse({ ok: false, error: 'كلمة المرور يجب ألا تقل عن 4 أحرف.' }, 400);
         }
-        const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+        const existing = await env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
         if (existing) {
           return jsonResponse({ ok: false, error: 'هذا البريد الإلكتروني مسجل بالفعل.' }, 409);
         }
-        const saltBytes = new Uint8Array(16);
-        crypto.getRandomValues(saltBytes);
-        const salt = bytesToHex(saltBytes);
-        const passwordHash = await hashPassword(password, salt);
+        const passwordHash = await createSaltedPasswordHash(password);
         const id = `usr_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
         const createdAt = new Date().toISOString();
         await env.DB.prepare(
           `INSERT INTO users (id, email, password_hash, password_salt, name, display_name, display_name_set, whatsapp_number, role, provider, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'customer', 'email', ?)`
+           VALUES (?, ?, ?, '', ?, ?, 1, ?, 'customer', 'email', ?)`
         )
-          .bind(id, email, passwordHash, salt, name, name, whatsappNumber, createdAt)
+          .bind(id, email, passwordHash, name, name, whatsappNumber, createdAt)
           .run();
 
         const secret = await getJwtSecret(env);
@@ -1057,7 +1189,7 @@ export default {
           displayNameSet: true,
         };
         const token = await signJwt(userPayload, secret);
-        return jsonResponse({ ok: true, token, user: userPayload }, 201);
+        return jsonResponse({ ok: true, token, user: userPayload, redirectTo: '/menu' }, 201);
       }
 
       if (pathname === '/api/auth/login' && request.method === 'POST') {
@@ -1074,6 +1206,7 @@ export default {
           return jsonResponse({ ok: false, error: 'البريد الإلكتروني وكلمة المرور مطلوبان.' }, 400);
         }
 
+        // 1. Check dedicated D1 admins table (bcrypt compare + legacy fallback)
         try {
           await ensureAdminsTable(env);
           const adminRow = await env.DB.prepare(
@@ -1097,32 +1230,17 @@ export default {
               displayNameSet: true,
             };
             const token = await signJwt(userObj, secret);
-            return jsonResponse({ ok: true, token, user: userObj });
-          }
-
-          const envAdminEmail = String(env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
-          const envAdminToken = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
-          if (envAdminToken && email === envAdminEmail && constantTimeEqual(password, envAdminToken)) {
-            const secret = await getJwtSecret(env);
-            const userObj = {
-              uid: 'admin1',
-              email: envAdminEmail,
-              name: 'الإدارة',
-              role: 'admin',
-              provider: 'email',
-              displayNameSet: true,
-            };
-            const token = await signJwt(userObj, secret);
-            return jsonResponse({ ok: true, token, user: userObj });
+            return jsonResponse({ ok: true, token, user: userObj, redirectTo: '/admin' });
           }
         } catch {
           // continue to users table check
         }
 
+        // 2. Check D1 users table (including users.role == 'admin' / 'cashier' / 'delivery' / 'customer')
         let row = null;
         try {
           row = await env.DB.prepare(
-            'SELECT id, email, password_hash, password_salt, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE email = ?'
+            'SELECT id, email, password_hash, password_salt, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE lower(email) = ?'
           )
             .bind(email)
             .first();
@@ -1130,24 +1248,48 @@ export default {
           row = null;
         }
 
-        if (row && row.password_hash && row.password_salt) {
-          const computed = await hashPassword(password, row.password_salt);
-          if (!constantTimeEqual(computed, row.password_hash)) {
+        if (row && row.password_hash) {
+          const validUser = await verifyUserRowPassword(password, row);
+          if (!validUser) {
             return jsonResponse({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
           }
           const secret = await getJwtSecret(env);
-          const resolvedName = row.display_name || row.name;
+          const resolvedRole = String(row.role || 'customer').toLowerCase();
+          const resolvedName = row.display_name || row.name || '';
           const userObj = {
             uid: row.id,
             email: row.email,
             name: resolvedName,
-            role: row.role || 'customer',
+            role: resolvedRole,
             provider: row.provider || 'email',
             whatsappNumber: row.whatsapp_number || '',
             displayNameSet: row.display_name_set !== 0,
           };
           const token = await signJwt(userObj, secret);
-          return jsonResponse({ ok: true, token, user: userObj });
+          const redirectTo =
+            resolvedRole === 'admin'
+              ? '/admin'
+              : resolvedRole === 'cashier' || resolvedRole === 'delivery'
+              ? '/cashier'
+              : '/menu';
+          return jsonResponse({ ok: true, token, user: userObj, redirectTo });
+        }
+
+        // 3. Optional env ADMIN_EMAIL + ADMIN_API_TOKEN login when explicitly configured in env
+        const envAdminEmail = typeof env.ADMIN_EMAIL === 'string' ? env.ADMIN_EMAIL.trim().toLowerCase() : '';
+        const envAdminToken = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
+        if (envAdminEmail && envAdminToken && email === envAdminEmail && constantTimeEqual(password, envAdminToken)) {
+          const secret = await getJwtSecret(env);
+          const userObj = {
+            uid: 'admin1',
+            email: envAdminEmail,
+            name: 'الإدارة',
+            role: 'admin',
+            provider: 'email',
+            displayNameSet: true,
+          };
+          const token = await signJwt(userObj, secret);
+          return jsonResponse({ ok: true, token, user: userObj, redirectTo: '/admin' });
         }
 
         return jsonResponse({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
@@ -1165,16 +1307,31 @@ export default {
         let userObj = authUser;
         if (env.DB && authUser.role !== 'guest' && authUser.provider !== 'token') {
           try {
+            const adminMatch = authUser.email
+              ? await env.DB.prepare('SELECT id, email FROM admins WHERE lower(email) = ? OR id = ?')
+                  .bind(authUser.email.toLowerCase(), authUser.uid)
+                  .first()
+              : null;
             const row = await env.DB.prepare(
-              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE id = ?'
+              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE id = ? OR lower(email) = ?'
             )
-              .bind(authUser.uid)
+              .bind(authUser.uid, (authUser.email || '').toLowerCase())
               .first();
-            if (row) {
+            if (adminMatch) {
+              userObj = {
+                uid: adminMatch.id || authUser.uid,
+                email: adminMatch.email || authUser.email,
+                name: 'الإدارة',
+                role: 'admin',
+                provider: authUser.provider || 'email',
+                whatsappNumber: row?.whatsapp_number || '',
+                displayNameSet: true,
+              };
+            } else if (row) {
               userObj = {
                 uid: row.id,
                 email: row.email,
-                name: row.display_name || row.name,
+                name: row.display_name || row.name || '',
                 role: row.role || authUser.role,
                 provider: row.provider || authUser.provider,
                 whatsappNumber: row.whatsapp_number || '',
@@ -1209,7 +1366,7 @@ export default {
 
         if (env.DB && authUser.role !== 'guest') {
           await env.DB.prepare(
-            'UPDATE users SET name = ?, display_name = ?, display_name_set = 1, whatsapp_number = COALESCE(NULLIF(?, \'\'), whatsapp_number) WHERE id = ?'
+            "UPDATE users SET name = ?, display_name = ?, display_name_set = 1, whatsapp_number = COALESCE(NULLIF(?, ''), whatsapp_number) WHERE id = ?"
           )
             .bind(displayName, displayName, whatsappNumber, authUser.uid)
             .run();
@@ -1247,29 +1404,59 @@ export default {
         if (!user) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
-        return jsonResponse({ ok: true, user });
+        let syncedUser = user;
+        if (env.DB && user.role !== 'guest' && user.provider !== 'token') {
+          try {
+            const adminMatch = user.email
+              ? await env.DB.prepare('SELECT id, email FROM admins WHERE lower(email) = ? OR id = ?')
+                  .bind(user.email.toLowerCase(), user.uid)
+                  .first()
+              : null;
+            const row = await env.DB.prepare(
+              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE id = ? OR lower(email) = ?'
+            )
+              .bind(user.uid, (user.email || '').toLowerCase())
+              .first();
+            if (adminMatch) {
+              syncedUser = {
+                ...user,
+                uid: adminMatch.id || user.uid,
+                email: adminMatch.email || user.email,
+                role: 'admin',
+                displayNameSet: true,
+              };
+            } else if (row) {
+              syncedUser = {
+                ...user,
+                uid: row.id,
+                email: row.email,
+                name: row.display_name || row.name || '',
+                role: row.role || user.role,
+                provider: row.provider || user.provider,
+                whatsappNumber: row.whatsapp_number || '',
+                displayNameSet: row.display_name_set === 1,
+              };
+            }
+          } catch {
+            // keep token claims if DB lookup fails
+          }
+        }
+        return jsonResponse({ ok: true, user: syncedUser });
       }
 
       // 4c. Admin Account Credentials Read & Update
       if (pathname === '/api/admin/credentials' && request.method === 'GET') {
-        if (!(await isAuthorizedAdmin(request, env))) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser || authUser.role !== 'admin') {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
-        let email = String(env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
-        if (env.DB) {
-          try {
-            await ensureAdminsTable(env);
-            const row = await env.DB.prepare("SELECT email FROM admins WHERE id = 'admin1'").first();
-            if (row?.email) email = String(row.email);
-          } catch {
-            // fallback
-          }
-        }
-        return jsonResponse({ ok: true, email });
+        const resolved = await resolveAdminEmail(env);
+        return jsonResponse({ ok: true, email: resolved || authUser.email || '' });
       }
 
       if (pathname === '/api/admin/change-credentials' && request.method === 'POST') {
-        if (!(await isAuthorizedAdmin(request, env))) {
+        const authUser = await authenticateRequest(request, env);
+        if (!authUser || authUser.role !== 'admin') {
           return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
         }
         if (!env.DB) {
@@ -1309,24 +1496,34 @@ export default {
 
         await ensureAdminsTable(env);
         const existingAdmin = await env.DB.prepare(
-          "SELECT id, email, password_hash FROM admins WHERE id = 'admin1'"
-        ).first();
+          "SELECT id, email, password_hash FROM admins WHERE id = 'admin1' OR lower(email) = ?"
+        )
+          .bind((authUser.email || '').toLowerCase())
+          .first();
+        const existingUserAdmin = await env.DB.prepare(
+          "SELECT id, email, password_hash, password_salt FROM users WHERE role = 'admin' AND (id = ? OR lower(email) = ?)"
+        )
+          .bind(authUser.uid, (authUser.email || '').toLowerCase())
+          .first();
 
         const configuredToken = typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
         const tokenMatches = Boolean(configuredToken && constantTimeEqual(currentPassword, configuredToken));
-        const hashMatches = Boolean(
+        const adminHashMatches = Boolean(
           existingAdmin?.password_hash &&
             (await verifySaltedPasswordHash(currentPassword, existingAdmin.password_hash))
         );
+        const userHashMatches = Boolean(
+          existingUserAdmin && (await verifyUserRowPassword(currentPassword, existingUserAdmin))
+        );
 
-        if (!tokenMatches && !hashMatches) {
+        if (!tokenMatches && !adminHashMatches && !userHashMatches) {
           return jsonResponse({ ok: false, success: false, error: 'كلمة السر الحالية غير صحيحة.' }, 401);
         }
 
         const nextHashed = await createSaltedPasswordHash(newPassword);
         if (existingAdmin) {
-          await env.DB.prepare("UPDATE admins SET email = ?, password_hash = ? WHERE id = 'admin1'")
-            .bind(newEmail, nextHashed)
+          await env.DB.prepare('UPDATE admins SET email = ?, password_hash = ? WHERE id = ?')
+            .bind(newEmail, nextHashed, existingAdmin.id)
             .run();
         } else {
           await env.DB.prepare(
@@ -1336,43 +1533,63 @@ export default {
             .run();
         }
 
+        if (existingUserAdmin) {
+          await env.DB.prepare('UPDATE users SET email = ?, password_hash = ?, password_salt = \'\' WHERE id = ?')
+            .bind(newEmail, nextHashed, existingUserAdmin.id)
+            .run();
+        }
+
         return jsonResponse({
           ok: true,
           success: true,
           email: newEmail,
-          message: 'تم تغيير بيانات الإدارة، سجل دخولك من جديد',
+          message: 'تم تغيير باسورد الإدارة بنجاح، سجل دخولك من جديد',
         });
       }
 
       if (pathname === '/api/auth/google' && request.method === 'GET') {
-        const clientId = typeof env.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
-        const clientSecret =
-          typeof env.GOOGLE_CLIENT_SECRET === 'string' ? env.GOOGLE_CLIENT_SECRET.trim() : '';
+        const googleCfg = await resolveGoogleOAuthConfig(env);
         const isCheck = url.searchParams.get('check') === '1';
 
-        if (!clientId || !clientSecret) {
+        if (!googleCfg.configured) {
           if (isCheck || (request.headers.get('Accept') || '').includes('application/json')) {
             return jsonResponse(
               {
                 ok: false,
                 configured: false,
-                error: 'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
+                error: 'مفاتيح تسجيل الدخول بجوجل غير مضافة بعد.',
               },
               503
             );
           }
-          return Response.redirect(new URL('/?google_auth=not_configured', request.url).toString(), 302);
+          return Response.redirect(new URL('/login?google_auth=failed', request.url).toString(), 302);
         }
 
         if (isCheck) {
           return jsonResponse({ ok: true, configured: true, url: '/api/auth/google' });
         }
 
+        let redirectUri = `${url.origin}/api/auth/google/callback`;
+        const requestedRedirectUri = url.searchParams.get('redirect_uri') || '';
+        if (requestedRedirectUri) {
+          try {
+            const parsedRedirect = new URL(requestedRedirectUri);
+            if (parsedRedirect.origin === url.origin && parsedRedirect.pathname === '/api/auth/google/callback') {
+              redirectUri = parsedRedirect.toString();
+            }
+          } catch {
+            // keep safe same-origin default
+          }
+        }
+
         const secret = await getJwtSecret(env);
-        const state = await signJwt({ nonce: crypto.randomUUID(), purpose: 'google_oauth' }, secret, 600);
-        const redirectUri = `${url.origin}/api/auth/google/callback`;
+        const state = await signJwt(
+          { nonce: crypto.randomUUID(), purpose: 'google_oauth', redirectUri },
+          secret,
+          600
+        );
         const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-        authUrl.searchParams.set('client_id', clientId);
+        authUrl.searchParams.set('client_id', googleCfg.clientId);
         authUrl.searchParams.set('redirect_uri', redirectUri);
         authUrl.searchParams.set('response_type', 'code');
         authUrl.searchParams.set('scope', 'openid email profile');
@@ -1384,81 +1601,95 @@ export default {
       if (pathname === '/api/auth/google/callback' && request.method === 'GET') {
         const code = url.searchParams.get('code') || '';
         const state = url.searchParams.get('state') || '';
-        const clientId = typeof env.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
-        const clientSecret =
-          typeof env.GOOGLE_CLIENT_SECRET === 'string' ? env.GOOGLE_CLIENT_SECRET.trim() : '';
+        const googleCfg = await resolveGoogleOAuthConfig(env);
 
-        if (!code || !state || !clientId || !clientSecret) {
-          return Response.redirect(new URL('/?google_auth=failed', request.url).toString(), 302);
+        if (!code || !state || !googleCfg.configured) {
+          return Response.redirect(new URL('/login?google_auth=failed', request.url).toString(), 302);
         }
 
         const secret = await getJwtSecret(env);
         const verifiedState = await verifyJwt(state, secret);
         if (!verifiedState || verifiedState.purpose !== 'google_oauth') {
-          return Response.redirect(new URL('/?google_auth=invalid_state', request.url).toString(), 302);
+          return Response.redirect(new URL('/login?google_auth=invalid_state', request.url).toString(), 302);
         }
 
-        const redirectUri = `${url.origin}/api/auth/google/callback`;
+        const redirectUri =
+          typeof verifiedState.redirectUri === 'string' && verifiedState.redirectUri.startsWith(url.origin)
+            ? verifiedState.redirectUri
+            : `${url.origin}/api/auth/google/callback`;
         const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
             code,
-            client_id: clientId,
-            client_secret: clientSecret,
+            client_id: googleCfg.clientId,
+            client_secret: googleCfg.clientSecret,
             redirect_uri: redirectUri,
             grant_type: 'authorization_code',
           }),
         });
         if (!tokenRes.ok) {
-          return Response.redirect(new URL('/?google_auth=token_error', request.url).toString(), 302);
+          return Response.redirect(new URL('/login?google_auth=token_error', request.url).toString(), 302);
         }
         const tokenJson = await tokenRes.json();
         const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
           headers: { Authorization: `Bearer ${tokenJson.access_token}` },
         });
         if (!userInfoRes.ok) {
-          return Response.redirect(new URL('/?google_auth=profile_error', request.url).toString(), 302);
+          return Response.redirect(new URL('/login?google_auth=profile_error', request.url).toString(), 302);
         }
         const profile = await userInfoRes.json();
         const email = String(profile.email || '').trim().toLowerCase();
-        const gmailName = String(profile.name || email.split('@')[0] || 'عميل جوجل').trim();
         const avatarUrl = profile.picture ? String(profile.picture) : null;
         if (!email) {
-          return Response.redirect(new URL('/?google_auth=no_email', request.url).toString(), 302);
+          return Response.redirect(new URL('/login?google_auth=no_email', request.url).toString(), 302);
         }
 
         let uid = `usr_g_${crypto.randomUUID().slice(0, 8)}`;
         let role = 'customer';
-        let finalName = gmailName;
+        let finalName = '';
         let displayNameSet = false;
         let whatsappNumber = '';
+
         if (env.DB) {
           try {
+            await ensureAdminsTable(env);
+            const adminMatch = await env.DB.prepare('SELECT id, email FROM admins WHERE lower(email) = ?')
+              .bind(email)
+              .first();
             const existing = await env.DB.prepare(
-              'SELECT id, role, name, display_name, display_name_set, whatsapp_number FROM users WHERE email = ?'
+              'SELECT id, role, name, display_name, display_name_set, whatsapp_number FROM users WHERE lower(email) = ?'
             )
               .bind(email)
               .first();
-            if (existing) {
+
+            if (adminMatch || existing?.role === 'admin') {
+              uid = existing?.id || adminMatch?.id || 'admin1';
+              role = 'admin';
+              displayNameSet = true;
+              finalName = (existing?.display_name || existing?.name || 'الإدارة').trim();
+              whatsappNumber = existing?.whatsapp_number || '';
+              if (existing) {
+                await env.DB.prepare('UPDATE users SET provider = ?, avatar_url = ? WHERE id = ?')
+                  .bind('google', avatarUrl, uid)
+                  .run();
+              }
+            } else if (existing) {
               uid = existing.id;
               role = existing.role || 'customer';
-              displayNameSet = existing.display_name_set === 1;
+              const savedDisplay = String(existing.display_name || '').trim();
+              displayNameSet = Boolean(existing.display_name_set === 1 && savedDisplay.length >= 2);
               whatsappNumber = existing.whatsapp_number || '';
-              if (displayNameSet && existing.display_name) {
-                finalName = existing.display_name;
-              } else {
-                finalName = existing.name || gmailName;
-              }
+              finalName = displayNameSet ? savedDisplay : '';
               await env.DB.prepare('UPDATE users SET provider = ?, avatar_url = ? WHERE id = ?')
                 .bind('google', avatarUrl, uid)
                 .run();
             } else {
               await env.DB.prepare(
                 `INSERT INTO users (id, email, name, display_name, display_name_set, role, provider, avatar_url, created_at)
-                 VALUES (?, ?, ?, '', 0, 'customer', 'google', ?, ?)`
+                 VALUES (?, ?, '', '', 0, 'customer', 'google', ?, ?)`
               )
-                .bind(uid, email, gmailName, avatarUrl, new Date().toISOString())
+                .bind(uid, email, avatarUrl, new Date().toISOString())
                 .run();
             }
           } catch {
@@ -1479,8 +1710,11 @@ export default {
           },
           secret
         );
-        const redirectTarget = new URL(`/?token=${encodeURIComponent(sessionToken)}`, request.url);
-        if (!displayNameSet) {
+
+        const targetPath =
+          role === 'admin' ? '/admin' : role === 'cashier' || role === 'delivery' ? '/cashier' : '/menu';
+        const redirectTarget = new URL(`${targetPath}?token=${encodeURIComponent(sessionToken)}`, request.url);
+        if (role === 'customer' && !displayNameSet) {
           redirectTarget.searchParams.set('needs_name', '1');
         }
         return Response.redirect(redirectTarget.toString(), 302);
@@ -1812,6 +2046,16 @@ export default {
             : Number(existing.telegram_enabled || 0);
         const telegramUrl =
           body.telegram_url !== undefined ? String(body.telegram_url).trim() : existing.telegram_url || '';
+        const googleClientId =
+          body.google_client_id !== undefined
+            ? String(body.google_client_id).trim()
+            : existing.google_client_id || '';
+        const googleClientSecret =
+          body.clear_google_secret === true
+            ? ''
+            : body.google_client_secret !== undefined && String(body.google_client_secret).trim() !== ''
+            ? String(body.google_client_secret).trim()
+            : existing.google_client_secret || '';
 
         const now = new Date().toISOString();
 
@@ -1833,6 +2077,8 @@ export default {
             youtube_url = ?,
             telegram_enabled = ?,
             telegram_url = ?,
+            google_client_id = ?,
+            google_client_secret = ?,
             branding_version = COALESCE(branding_version, 1) + 1,
             updated_at = ?
           WHERE id = 1
@@ -1854,6 +2100,8 @@ export default {
             youtubeUrl,
             telegramEnabled,
             telegramUrl,
+            googleClientId,
+            googleClientSecret,
             now
           )
           .run();
@@ -1879,6 +2127,8 @@ export default {
           'SELECT branding_version FROM settings WHERE id = 1'
         ).first();
 
+        const googleCfgAfter = await resolveGoogleOAuthConfig(env);
+
         return jsonResponse({
           ok: true,
           welcome_message: welcomeMessage,
@@ -1893,6 +2143,10 @@ export default {
           youtube_url: youtubeUrl,
           telegram_enabled: telegramEnabled,
           telegram_url: telegramUrl,
+          google_client_id: googleCfgAfter.clientId,
+          db_google_client_id: googleClientId,
+          google_secret_configured: googleCfgAfter.hasSecret,
+          google_oauth_configured: googleCfgAfter.configured,
           updatedAt: now,
         });
       }
@@ -2817,12 +3071,8 @@ export default {
           body = {};
         }
 
-        const adminRow = env.DB
-          ? await env.DB.prepare("SELECT email FROM admins WHERE id = 'admin1'").first()
-          : null;
-        const targetEmail = String(
-          body.email || adminRow?.email || env.ADMIN_EMAIL || 'admin@alnimr.com'
-        ).trim();
+        const resolvedAdmin = await resolveAdminEmail(env);
+        const targetEmail = String(body.email || resolvedAdmin || '').trim();
 
         const summary = {
           targetEmail,

@@ -25,10 +25,18 @@ import { buildMenuTargetKey } from './utils/qrExport';
 
 function resolveInitialPage(): AppPage {
   const path = window.location.pathname.replace(/\/+$/, '');
+  if (path === '/admin') return 'admin';
   if (path === '/admin-login') return 'admin-login';
+  if (path === '/cashier') return 'cashier';
   if (path === '/cashier-login') return 'cashier-login';
   if (path === '/login') return 'login';
   if (path === '/menu') return 'menu';
+  if (path === '/branches') return 'branches';
+  if (path === '/reservations') return 'reservations';
+  if (path === '/cart') return 'cart';
+  if (path === '/orders') return 'orders';
+  if (path === '/account') return 'account';
+  if (path === '/qr') return 'qr';
 
   const hash = window.location.hash.replace('#', '').split('?')[0];
   if (
@@ -92,9 +100,14 @@ function AppShell() {
   const [completeError, setCompleteError] = useState('');
   const [completingProfile, setCompletingProfile] = useState(false);
 
-  const isSecretLoginRoute = activePage === 'admin-login' || activePage === 'cashier-login';
+  const isAdminPortalRoute =
+    activePage === 'admin' || activePage === 'admin-login' || activePage === 'cashier-login';
+  const isSecretLoginRoute =
+    activePage === 'admin-login' ||
+    activePage === 'cashier-login' ||
+    (activePage === 'admin' && (!currentUser || currentUser.role === 'customer'));
   const showLoginGate =
-    !isSecretLoginRoute && authReady && ((!currentUser && !isGuestSession) || activePage === 'login');
+    !isAdminPortalRoute && authReady && ((!currentUser && !isGuestSession) || activePage === 'login');
 
   // Parse deep-linked /menu?branch=...&category=...&qr=... & track real scans/opens once on load
   useEffect(() => {
@@ -153,16 +166,7 @@ function AppShell() {
     }
     const googleAuthParam = searchParams.get('google_auth');
     if (googleAuthParam) {
-      if (googleAuthParam === 'not_configured') {
-        setLoginNotice(
-          t(
-            'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
-            'Google Sign-In activates once Google OAuth keys are configured.'
-          )
-        );
-      } else {
-        setLoginNotice(t('تعذر تسجيل الدخول بجوجل، حاول مرة أخرى.', 'Google sign-in could not be completed.'));
-      }
+      setLoginNotice(t('تعذر تسجيل الدخول بجوجل، حاول مرة أخرى.', 'Google sign-in could not be completed.'));
       const cleanUrl = new URL(window.location.href);
       cleanUrl.searchParams.delete('google_auth');
       window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
@@ -232,16 +236,34 @@ function AppShell() {
       setMenuCategory(categoryFilter);
     }
     setActivePage(page);
-    const path = window.location.pathname.replace(/\/+$/, '');
-    if (
-      (path === '/admin-login' || path === '/cashier-login' || path === '/menu') &&
-      page !== path.slice(1)
-    ) {
-      window.history.replaceState({}, '', '/');
+    const nextPath = page === 'home' ? '/' : `/${page}`;
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (currentPath !== nextPath || window.location.hash) {
+      window.history.pushState({}, '', nextPath);
     }
-    window.location.hash = page === 'home' ? '' : page;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActivePage(resolveInitialPage());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    if (activePage === 'login') {
+      if (currentUser.role === 'admin') {
+        navigate('admin');
+      } else if (currentUser.role === 'cashier' || currentUser.role === 'delivery') {
+        navigate('cashier');
+      } else {
+        navigate('menu');
+      }
+    }
+  }, [authReady, currentUser, activePage]);
 
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-[#FAF6EE] text-[#12100E]">
@@ -270,12 +292,12 @@ function AppShell() {
             } else if (user.role === 'cashier' || user.role === 'delivery') {
               navigate('cashier');
             } else {
-              navigate('home');
+              navigate('menu');
             }
           }}
           onGuestContinue={() => {
             setLoginNotice('');
-            navigate('home');
+            navigate('menu');
           }}
           onNavigate={(p) => navigate(p)}
         />
@@ -330,12 +352,15 @@ function AppShell() {
                   onNavigate={(p) => navigate(p)}
                 />
               )}
-              {activePage === 'admin' && (
-                <AdminPage
-                  onOpenAuth={() => navigate('admin-login')}
-                  onNavigate={(p) => navigate(p)}
-                />
-              )}
+              {activePage === 'admin' &&
+                (!currentUser || currentUser.role === 'customer' ? (
+                  <AdminLoginPage portalType="admin" onNavigate={(p) => navigate(p)} />
+                ) : (
+                  <AdminPage
+                    onOpenAuth={() => navigate('admin')}
+                    onNavigate={(p) => navigate(p)}
+                  />
+                ))}
               {(activePage === 'admin-login' || activePage === 'cashier-login') && (
                 <AdminLoginPage
                   portalType={activePage === 'cashier-login' ? 'cashier' : 'admin'}
@@ -398,6 +423,12 @@ function AppShell() {
                 setCompletingProfile(false);
                 if (!res.ok) {
                   setCompleteError(res.error || t('تعذر الحفظ.', 'Save failed.'));
+                } else {
+                  setCompleteNameInput('');
+                  setCompleteWaInput('');
+                  if (activePage === 'login' || activePage === 'home') {
+                    navigate('menu');
+                  }
                 }
               }}
               className="mt-4 space-y-3"

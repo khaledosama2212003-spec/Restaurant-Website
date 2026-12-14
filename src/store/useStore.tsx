@@ -269,7 +269,12 @@ interface StoreContextValue {
   loginWithServer: (
     email: string,
     password: string
-  ) => Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }>;
+  ) => Promise<{ ok: true; user: UserAccount; redirectTo?: string } | { ok: false; error: string }>;
+  bootstrapAdminAccount: (payload: {
+    email: string;
+    password: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }>;
   registerWithServer: (
     email: string,
     password: string,
@@ -424,6 +429,18 @@ interface StoreContextValue {
   saveWelcomeMessageToServer: (
     welcomeMessage: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  saveGoogleOAuthSettings: (payload: {
+    clientId: string;
+    clientSecret?: string;
+    clearSecret?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    googleClientId?: string;
+    dbGoogleClientId?: string;
+    googleSecretConfigured?: boolean;
+    googleOauthConfigured?: boolean;
+  }>;
   sendAdminNotification: (title: string, body: string) => { ok: boolean; error?: string };
 }
 
@@ -443,25 +460,11 @@ function isoAtOffset(offsetDays = 0, hour = 14): string {
 }
 
 function buildInitialState(): PersistedState {
-  const adminUid = 'usr_admin_owner';
   const cashierUid = 'usr_cashier_main';
   const deliveryUid = 'usr_delivery_main';
   const sampleCustomerUid = 'usr_customer_demo';
 
   const users: Record<string, UserAccount> = {
-    [adminUid]: {
-      uid: adminUid,
-      email: 'admin@alnimr.com',
-      name: 'الإدارة — مطعم النمر',
-      phone: '01001234567',
-      additionalPhone: '',
-      savedAddress: 'شارع طلعت حرب، وسط البلد، القاهرة',
-      preferredBranchId: 'downtown',
-      role: 'admin',
-      permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.admin },
-      createdAt: isoAtOffset(-10, 10),
-      lastLoginAt: isoAtOffset(0, 9),
-    },
     [cashierUid]: {
       uid: cashierUid,
       email: 'cashier@alnimr.eg',
@@ -607,8 +610,8 @@ function buildInitialState(): PersistedState {
     {
       id: 'ord-seed-2',
       code: 'NIMR_1002',
-      customerUid: adminUid,
-      customerEmail: BRAND.adminOwnerEmail,
+      customerUid: sampleCustomerUid,
+      customerEmail: 'ahmed.guest@example.com',
       customerName: 'خالد النمر',
       orderType: 'delivery',
       phone: '01001234567',
@@ -651,9 +654,9 @@ function buildInitialState(): PersistedState {
           id: 'pa-seed-2',
           action: 'submitted',
           at: isoAtOffset(0, 12),
-          byUid: adminUid,
+          byUid: sampleCustomerUid,
           byName: 'خالد النمر',
-          byRole: 'admin',
+          byRole: 'customer',
           note: 'تم إرسال بيانات التحويل',
         },
       ],
@@ -663,9 +666,9 @@ function buildInitialState(): PersistedState {
         {
           status: 'new',
           at: isoAtOffset(0, 12),
-          byUid: adminUid,
+          byUid: sampleCustomerUid,
           byName: 'خالد النمر',
-          byRole: 'admin',
+          byRole: 'customer',
         },
         {
           status: 'preparing',
@@ -771,8 +774,8 @@ function buildInitialState(): PersistedState {
       category: 'خامات ومكونات',
       date: todayStr(0),
       notes: 'توريد صباحي لفرع وسط البلد',
-      createdByUid: adminUid,
-      createdByName: 'خالد النمر (الإدارة)',
+      createdByUid: cashierUid,
+      createdByName: 'محمود الكاشير',
       createdAt: isoAtOffset(0, 9),
       editLogs: [],
     },
@@ -783,8 +786,8 @@ function buildInitialState(): PersistedState {
       category: 'تغليف وتوصيل',
       date: todayStr(-1),
       notes: 'تجهيز طلبات الدليفري',
-      createdByUid: adminUid,
-      createdByName: 'خالد النمر (الإدارة)',
+      createdByUid: cashierUid,
+      createdByName: 'محمود الكاشير',
       createdAt: isoAtOffset(-1, 11),
       editLogs: [],
     },
@@ -845,12 +848,6 @@ function loadState(): PersistedState {
           };
         }
         const mergedUsersAll = { ...initial.users, ...usersMerged };
-        const hasAdminOwner = Object.values(mergedUsersAll).some(
-          (u) => u.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase()
-        );
-        if (!hasAdminOwner) {
-          mergedUsersAll.usr_admin_owner = initial.users.usr_admin_owner;
-        }
         const rawRest = parsed.restaurantSettings ?? ({} as Partial<RestaurantSettings>);
         const migratedHotline =
           !rawRest.hotline || rawRest.hotline.trim() === '17514'
@@ -1598,6 +1595,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             youtube_url?: string;
             telegram_enabled?: number | boolean;
             telegram_url?: string;
+            google_client_id?: string;
+            db_google_client_id?: string;
+            google_secret_configured?: boolean;
+            google_env_configured?: boolean;
+            google_oauth_configured?: boolean;
           };
           if (data.ok) {
             const ver = Number(data.branding_version || 1);
@@ -1616,6 +1618,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 heroTitleEn: data.restaurant_name_en || prev.restaurantSettings.heroTitleEn,
                 logoUrl: serverLogoUrl,
                 brandingVersion: ver,
+                googleClientId:
+                  data.google_client_id !== undefined
+                    ? String(data.google_client_id)
+                    : prev.restaurantSettings.googleClientId,
+                dbGoogleClientId:
+                  data.db_google_client_id !== undefined
+                    ? String(data.db_google_client_id)
+                    : prev.restaurantSettings.dbGoogleClientId,
+                googleSecretConfigured:
+                  data.google_secret_configured !== undefined
+                    ? Boolean(data.google_secret_configured)
+                    : prev.restaurantSettings.googleSecretConfigured,
+                googleEnvConfigured:
+                  data.google_env_configured !== undefined
+                    ? Boolean(data.google_env_configured)
+                    : prev.restaurantSettings.googleEnvConfigured,
+                googleOauthConfigured:
+                  data.google_oauth_configured !== undefined
+                    ? Boolean(data.google_oauth_configured)
+                    : prev.restaurantSettings.googleOauthConfigured,
                 hotline: data.hotline || prev.restaurantSettings.hotline,
                 whatsappNumber: data.whatsapp_number || prev.restaurantSettings.whatsappNumber,
                 socialLinks: {
@@ -1804,25 +1826,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               if (role === 'customer' && (urlNeedsName || serverUser.displayNameSet === false)) {
                 setNeedsNameCompletion(true);
               }
+              if (role === 'admin') {
+                setNeedsNameCompletion(false);
+                setGuestEntered(false);
+                setIsGuestSession(false);
+              }
               const now = new Date().toISOString();
+              const isNameReady = role === 'admin' || serverUser.displayNameSet !== false;
+              const resolvedName = isNameReady
+                ? (serverUser.name || (role === 'admin' ? 'الإدارة' : ''))
+                : '';
               setState((prev) => {
                 const existing = prev.users[serverUser.uid];
                 const mergedUser: UserAccount = existing
                   ? {
                       ...existing,
-                      name: serverUser.name || existing.name,
+                      name: isNameReady ? (resolvedName || existing.name) : '',
                       email: serverUser.email || existing.email,
                       whatsappNumber: serverUser.whatsappNumber || existing.whatsappNumber || '',
-                      displayNameSet: serverUser.displayNameSet !== false,
+                      displayNameSet: isNameReady,
                       role,
+                      permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
                       authProvider: serverUser.provider === 'google' ? 'google' : 'email',
                       lastLoginAt: now,
                     }
                   : {
                       uid: serverUser.uid,
                       email: serverUser.email,
-                      name: serverUser.name || serverUser.email.split('@')[0] || 'عميل',
-                      displayNameSet: serverUser.displayNameSet !== false,
+                      name: resolvedName,
+                      displayNameSet: isNameReady,
                       phone: savedProfileRef.current?.phone || '',
                       additionalPhone: '',
                       whatsappNumber: serverUser.whatsappNumber || savedProfileRef.current?.whatsappNumber || '',
@@ -2058,13 +2090,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const existing = Object.values(state.users).find((u) => u.email.toLowerCase() === email);
     const localSaved = savedCustomerProfile;
 
-    if (email === BRAND.adminOwnerEmail.toLowerCase() || email === 'admin@alnimr.com') {
-      return {
-        ok: false,
-        error: 'يرجى التحقق من البريد الإلكتروني أو كلمة المرور عبر الخادم.',
-      };
-    }
-
     if (existing) {
       if (existing.password && existing.password !== pass) {
         return { ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
@@ -2250,8 +2275,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return mergedUser;
     }
 
-    const defaultRole: UserRole =
-      email === BRAND.adminOwnerEmail.toLowerCase() ? 'admin' : 'customer';
+    const defaultRole: UserRole = 'customer';
 
     const newUid = `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newUser: UserAccount = {
@@ -2292,13 +2316,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = (await res.json()) as {
+      type LoginServerPayload = {
         ok?: boolean;
         token?: string;
-        user?: { uid: string; email: string; name: string; role: string; provider?: string };
+        redirectTo?: string;
+        user?: {
+          uid: string;
+          email: string;
+          name: string;
+          role: string;
+          provider?: string;
+          whatsappNumber?: string;
+          displayNameSet?: boolean;
+        };
         error?: string;
       };
-      if (res.ok && data.ok && data.token && data.user) {
+      let data: LoginServerPayload | null = null;
+      try {
+        data = (await res.json()) as LoginServerPayload;
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذر قراءة استجابة الخادم لتسجيل الدخول. تأكد من تشغيل واجهة API.',
+        };
+      }
+      if (res.ok && data?.ok && data.token && data.user) {
         setAuthToken(data.token);
         setAuthTokenState(data.token);
         setGuestEntered(false);
@@ -2306,14 +2348,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const role = (['admin', 'cashier', 'delivery', 'customer'].includes(data.user.role)
           ? data.user.role
           : 'customer') as UserRole;
+        if (role === 'customer' && data.user.displayNameSet === false) {
+          setNeedsNameCompletion(true);
+        } else {
+          setNeedsNameCompletion(false);
+        }
         const now = new Date().toISOString();
+        const isNameReady = role === 'admin' || data.user.displayNameSet !== false;
         const syncedUser: UserAccount = {
           ...(state.users[data.user.uid] || {}),
           uid: data.user.uid,
           email: data.user.email,
-          name: data.user.name || email.split('@')[0],
+          name: isNameReady ? (data.user.name || (role === 'admin' ? 'الإدارة' : '')) : '',
+          displayNameSet: isNameReady,
           phone: state.users[data.user.uid]?.phone || savedCustomerProfile?.phone || '',
           additionalPhone: state.users[data.user.uid]?.additionalPhone || '',
+          whatsappNumber:
+            data.user.whatsappNumber ||
+            state.users[data.user.uid]?.whatsappNumber ||
+            savedCustomerProfile?.whatsappNumber ||
+            '',
           savedAddress:
             state.users[data.user.uid]?.savedAddress || savedCustomerProfile?.writtenAddress || '',
           preferredBranchId:
@@ -2332,15 +2386,74 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           currentUid: syncedUser.uid,
           users: { ...prev.users, [syncedUser.uid]: syncedUser },
         }));
-        return { ok: true, user: syncedUser };
+        return { ok: true, user: syncedUser, redirectTo: data.redirectTo };
       }
-      if (res.status === 401 || res.status === 400) {
-        return { ok: false, error: data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
-      }
+      return {
+        ok: false,
+        error: data?.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+      };
     } catch {
-      // Fallback to local credential check when offline
+      return {
+        ok: false,
+        error: 'تعذر الاتصال بالخادم للتحقق من بيانات الدخول.',
+      };
     }
-    return signInWithCredentials(email, password);
+  };
+
+  const bootstrapAdminAccount: StoreContextValue['bootstrapAdminAccount'] = async ({
+    email: rawEmail,
+    password,
+    confirmPassword,
+  }) => {
+    const email = rawEmail.trim().toLowerCase();
+    try {
+      const res = await fetch('/api/admin/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, confirmPassword }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        user?: { uid: string; email: string; name: string; role: string };
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.user) {
+        return { ok: false, error: data.error || 'تعذر إنشاء حساب الإدارة.' };
+      }
+      if (data.token) {
+        setAuthToken(data.token);
+        setAuthTokenState(data.token);
+      }
+      setGuestEntered(false);
+      setIsGuestSession(false);
+      setNeedsNameCompletion(false);
+      const now = new Date().toISOString();
+      const adminUser: UserAccount = {
+        uid: data.user.uid,
+        email: data.user.email,
+        name: data.user.name || 'الإدارة',
+        displayNameSet: true,
+        phone: '',
+        additionalPhone: '',
+        savedAddress: '',
+        preferredBranchId: state.branches[0]?.id || 'downtown',
+        role: 'admin',
+        permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.admin },
+        authProvider: 'email',
+        createdAt: now,
+        lastLoginAt: now,
+      };
+      persistAndBroadcast((prev) => ({
+        ...prev,
+        currentUid: adminUser.uid,
+        isDefaultAdminPassword: false,
+        users: { ...prev.users, [adminUser.uid]: adminUser },
+      }));
+      return { ok: true, user: adminUser };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم لإعداد حساب الإدارة.' };
+    }
   };
 
   const registerWithServer: StoreContextValue['registerWithServer'] = async (
@@ -4274,12 +4387,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!email || !email.includes('@')) {
       return { ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' };
     }
-    if (email === BRAND.adminOwnerEmail.toLowerCase() && role !== 'admin') {
-      return { ok: false, error: 'لا يمكن تغيير صلاحية المالك الرئيسي.' };
-    }
 
     const now = new Date().toISOString();
     const existing = Object.values(state.users).find((u) => u.email.toLowerCase() === email);
+    if (existing?.uid === 'admin1' && role !== 'admin') {
+      return { ok: false, error: 'لا يمكن تغيير صلاحية المالك الرئيسي.' };
+    }
     const cleanPass = password?.trim() || '';
     if (!existing && cleanPass.length < 4) {
       return { ok: false, error: 'كلمة المرور يجب ألا تقل عن 4 أحرف.' };
@@ -4335,7 +4448,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (target.uid === currentUser.uid) {
       return { ok: false, error: 'لا يمكنك حذف حسابك الحالي.' };
     }
-    if (target.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase()) {
+    if (target.uid === 'admin1') {
       return { ok: false, error: 'لا يمكن حذف حساب المالك الرئيسي.' };
     }
     persistAndBroadcast((prev) => {
@@ -4352,7 +4465,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     const target = state.users[targetUid];
     if (!target) return { ok: false, error: 'المستخدم غير موجود.' };
-    if (target.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase() && role !== 'admin') {
+    if (target.uid === 'admin1' && role !== 'admin') {
       return { ok: false, error: 'لا يمكن سحب صلاحية الإدارة من المالك الرئيسي.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4616,6 +4729,67 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const saveGoogleOAuthSettings: StoreContextValue['saveGoogleOAuthSettings'] = async ({
+    clientId,
+    clientSecret,
+    clearSecret,
+  }) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    try {
+      const payload: Record<string, unknown> = {
+        google_client_id: clientId.trim(),
+      };
+      if (clearSecret) {
+        payload.clear_google_secret = true;
+      } else if (clientSecret && clientSecret.trim()) {
+        payload.google_client_secret = clientSecret.trim();
+      }
+      const res = await apiFetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        google_client_id?: string;
+        db_google_client_id?: string;
+        google_secret_configured?: boolean;
+        google_oauth_configured?: boolean;
+      };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر حفظ إعدادات جوجل.' };
+      }
+      persistAndBroadcast((prev) => ({
+        ...prev,
+        restaurantSettings: {
+          ...prev.restaurantSettings,
+          googleClientId: data.google_client_id ?? prev.restaurantSettings.googleClientId,
+          dbGoogleClientId: data.db_google_client_id ?? clientId.trim(),
+          googleSecretConfigured:
+            data.google_secret_configured !== undefined
+              ? Boolean(data.google_secret_configured)
+              : prev.restaurantSettings.googleSecretConfigured,
+          googleOauthConfigured:
+            data.google_oauth_configured !== undefined
+              ? Boolean(data.google_oauth_configured)
+              : prev.restaurantSettings.googleOauthConfigured,
+        },
+      }));
+      return {
+        ok: true,
+        googleClientId: data.google_client_id,
+        dbGoogleClientId: data.db_google_client_id,
+        googleSecretConfigured: data.google_secret_configured,
+        googleOauthConfigured: data.google_oauth_configured,
+      };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ إعدادات جوجل.' };
+    }
+  };
+
   const sendAdminNotification: StoreContextValue['sendAdminNotification'] = (title, body) => {
     if (!hasPermission(currentUser, 'sendNotifications')) {
       return { ok: false, error: 'صلاحية إرسال الإشعارات مطلوبة.' };
@@ -4749,6 +4923,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         completeProfileName,
         signInWithCredentials,
         loginWithServer,
+        bootstrapAdminAccount,
         registerWithServer,
         enterAsGuest,
         signInWithEmail,
@@ -4812,6 +4987,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         saveBrandingToServer,
         deleteBrandingLogo,
         saveWelcomeMessageToServer,
+        saveGoogleOAuthSettings,
         sendAdminNotification,
         recordQrScan,
         recordMenuLinkOpen,

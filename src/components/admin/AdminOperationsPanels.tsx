@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   CalendarClock,
+  Check,
   Clock,
+  Copy,
   CreditCard,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Lock,
@@ -21,7 +25,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  BRAND,
   DEFAULT_PAYMENT_GATEWAYS,
   DEFAULT_PERMISSIONS_BY_ROLE,
   DEFAULT_ROLE_PERMISSIONS,
@@ -564,6 +567,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
     updateDeliveryZone,
     deleteDeliveryZone,
     saveConfigToServer,
+    saveGoogleOAuthSettings,
   } = useStore();
   const { lang, t } = useLanguage();
 
@@ -599,9 +603,20 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   const [closeTime, setCloseTime] = useState(restaurantSettings.workingHours.closeTime);
   const [daysOff, setDaysOff] = useState<number[]>(restaurantSettings.workingHours.daysOff || []);
 
+  // Google OAuth Settings
+  const [googleClientIdInput, setGoogleClientIdInput] = useState(
+    restaurantSettings.dbGoogleClientId || restaurantSettings.googleClientId || ''
+  );
+  const [googleClientSecretInput, setGoogleClientSecretInput] = useState('');
+  const [showGoogleSecret, setShowGoogleSecret] = useState(false);
+  const [googleSaving, setGoogleSaving] = useState(false);
+  const [googleMsg, setGoogleMsg] = useState('');
+  const [googleErr, setGoogleErr] = useState('');
+  const [copiedRedirectUri, setCopiedRedirectUri] = useState(false);
+
   // Admin Account Credentials Update
   const [currentAdminEmail, setCurrentAdminEmail] = useState(currentUser?.email || '');
-  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState(currentUser?.email || '');
   const [curPass, setCurPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
@@ -616,6 +631,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
       .then((data: { ok?: boolean; email?: string } | null) => {
         if (active && data?.ok && data.email) {
           setCurrentAdminEmail(data.email);
+          setNewAdminEmail((prev) => prev || data.email || '');
         }
       })
       .catch(() => {});
@@ -778,7 +794,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         setPassErr(res.error || t('تعذر تحديث بيانات الإدارة.', 'Failed to update admin credentials.'));
         return;
       }
-      setPassMsg(res.message || 'تم تغيير بيانات الإدارة، سجل دخولك من جديد');
+      setPassMsg(res.message || 'تم تغيير باسورد الإدارة بنجاح، سجل دخولك من جديد');
       if (onCredentialsUpdated) {
         onCredentialsUpdated();
       }
@@ -786,6 +802,53 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
       setCredSaving(false);
     }
   };
+
+  const handleSaveGoogleOAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGoogleMsg('');
+    setGoogleErr('');
+    setGoogleSaving(true);
+    try {
+      const res = await saveGoogleOAuthSettings({
+        clientId: googleClientIdInput.trim(),
+        clientSecret: googleClientSecretInput.trim() || undefined,
+      });
+      if (!res.ok) {
+        setGoogleErr(res.error || t('تعذر حفظ إعدادات جوجل.', 'Failed to save Google settings.'));
+        return;
+      }
+      setGoogleClientSecretInput('');
+      setGoogleMsg(t('تم حفظ إعدادات تسجيل الدخول بجوجل بنجاح.', 'Google Login settings saved!'));
+      window.setTimeout(() => setGoogleMsg(''), 3500);
+    } finally {
+      setGoogleSaving(false);
+    }
+  };
+
+  const handleClearDbGoogleOAuth = async () => {
+    setGoogleMsg('');
+    setGoogleErr('');
+    setGoogleSaving(true);
+    try {
+      const res = await saveGoogleOAuthSettings({
+        clientId: '',
+        clearSecret: true,
+      });
+      if (!res.ok) {
+        setGoogleErr(res.error || t('تعذر مسح مفاتيح القاعدة.', 'Failed to clear DB Google keys.'));
+        return;
+      }
+      setGoogleClientIdInput('');
+      setGoogleClientSecretInput('');
+      setGoogleMsg(t('تم مسح المفاتيح المحفوظة في قاعدة البيانات.', 'Cleared database Google keys.'));
+      window.setTimeout(() => setGoogleMsg(''), 3500);
+    } finally {
+      setGoogleSaving(false);
+    }
+  };
+
+  const googleCallbackUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/auth/google/callback` : '/api/auth/google/callback';
 
   const handleAddZone = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1327,7 +1390,130 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         </button>
       </form>
 
-      {/* Admin Account Credentials Change */}
+      {/* Google OAuth Configuration */}
+      <form
+        onSubmit={handleSaveGoogleOAuth}
+        className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+              <ShieldCheck className="h-4.5 w-4.5 text-[#1B6B3A]" />
+              <span>{t('تسجيل الدخول بجوجل', 'Google Login Settings')}</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-[#12100E]/65">
+              {t(
+                'يدعم القراءة التلقائية من متغيرات Cloudflare Env أو إدخال المفاتيح هنا لكل عميل.',
+                'Reads Cloudflare Environment Variables first, or falls back to keys saved here.'
+              )}
+            </p>
+          </div>
+          <span
+            className={`rounded-lg px-2.5 py-1 text-[11px] font-black ${
+              restaurantSettings.googleOauthConfigured
+                ? 'bg-[#1B6B3A]/15 text-[#1B6B3A]'
+                : 'bg-[#12100E]/8 text-[#12100E]/65'
+            }`}
+          >
+            {restaurantSettings.googleEnvConfigured
+              ? t('مفعل من Cloudflare Env ✓', 'Active via Cloudflare Env ✓')
+              : restaurantSettings.googleOauthConfigured
+              ? t('مفعل من الإعدادات ✓', 'Active via Settings ✓')
+              : t('في انتظار المفاتيح', 'Keys Not Added Yet')}
+          </span>
+        </div>
+
+        <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-[#12100E]/75">
+              {t('رابط العودة (Authorized Redirect URI) في Google Cloud:', 'Authorized Redirect URI for Google Cloud:')}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(googleCallbackUrl);
+                setCopiedRedirectUri(true);
+                window.setTimeout(() => setCopiedRedirectUri(false), 2000);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#12100E]/15 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#12100E]"
+            >
+              {copiedRedirectUri ? <Check className="h-3.5 w-3.5 text-[#1B6B3A]" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copiedRedirectUri ? t('تم النسخ', 'Copied') : t('نسخ الرابط', 'Copy URI')}</span>
+            </button>
+          </div>
+          <p dir="ltr" className="mt-1.5 break-all font-mono-num text-[11px] font-bold text-[#9C6F14]">
+            {googleCallbackUrl}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('Google Client ID', 'Google Client ID')}
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              value={googleClientIdInput}
+              onChange={(e) => setGoogleClientIdInput(e.target.value)}
+              placeholder="xxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
+              className="gb-input font-mono-num text-left"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('Google Client Secret', 'Google Client Secret')}
+            </label>
+            <div className="relative">
+              <input
+                type={showGoogleSecret ? 'text' : 'password'}
+                dir="ltr"
+                value={googleClientSecretInput}
+                onChange={(e) => setGoogleClientSecretInput(e.target.value)}
+                placeholder={
+                  restaurantSettings.googleSecretConfigured
+                    ? t('مُهيأ ✓ (اتركه فارغاً للإبقاء على الحالي)', 'Configured ✓ (leave blank to keep)')
+                    : 'GOCSPX-...'
+                }
+                className="gb-input pr-10 font-mono-num text-left"
+              />
+              <button
+                type="button"
+                onClick={() => setShowGoogleSecret((prev) => !prev)}
+                className="absolute inset-y-0 right-2.5 flex items-center text-[#12100E]/55"
+                aria-label={t('إظهار المفتاح السري', 'Toggle secret visibility')}
+              >
+                {showGoogleSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {googleErr && <p className="text-xs font-extrabold text-[#9E1C22]">{googleErr}</p>}
+        {googleMsg && <p className="text-xs font-extrabold text-[#1B6B3A]">{googleMsg}</p>}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="submit"
+            disabled={googleSaving}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
+          >
+            {googleSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{t('حفظ مفاتيح جوجل', 'Save Google Keys')}</span>
+          </button>
+          {(restaurantSettings.dbGoogleClientId || googleClientIdInput) && (
+            <button
+              type="button"
+              disabled={googleSaving}
+              onClick={handleClearDbGoogleOAuth}
+              className="rounded-xl border border-[#9E1C22]/25 bg-white px-4 py-2.5 text-xs font-extrabold text-[#9E1C22] hover:bg-[#9E1C22]/5 disabled:opacity-60"
+            >
+              {t('مسح مفاتيح القاعدة', 'Clear DB Keys')}
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* Admin Account Credentials & Password Change */}
       <form
         onSubmit={handleChangeCredentials}
         className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5"
@@ -1335,7 +1521,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
             <KeyRound className="h-4.5 w-4.5 text-[#9C6F14]" />
-            <span>{t('حساب الإدارة', 'Admin Account')}</span>
+            <span>{t('حساب الإدارة — تغيير باسورد الإدارة', 'Admin Account — Change Admin Password')}</span>
           </h2>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1418,7 +1604,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
           className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A] disabled:opacity-60"
         >
           {credSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          <span>{t('حفظ بيانات الإدارة', 'Save Admin Credentials')}</span>
+          <span>{t('تغيير باسورد الإدارة', 'Change Admin Password')}</span>
         </button>
       </form>
     </div>
@@ -1695,7 +1881,7 @@ export function AdminPermissionsPanel() {
               ? u.role
               : 'cashier') as 'admin' | 'cashier' | 'delivery';
             const branch = branches.find((b) => b.id === u.preferredBranchId);
-            const isOwner = u.email.toLowerCase() === BRAND.adminOwnerEmail.toLowerCase();
+            const isOwner = u.uid === 'admin1';
             const isSelf = currentUser?.uid === u.uid;
 
             return (

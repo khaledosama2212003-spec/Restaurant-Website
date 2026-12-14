@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS settings (
   youtube_url TEXT NOT NULL DEFAULT '',
   telegram_enabled INTEGER NOT NULL DEFAULT 0,
   telegram_url TEXT NOT NULL DEFAULT '',
+  google_client_id TEXT NOT NULL DEFAULT '',
+  google_client_secret TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 

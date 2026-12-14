@@ -35,7 +35,6 @@ export const BRAND = {
   googleRating: 5.0,
   vodafoneCashNumber: '01034285561',
   instaPayNumber: '01553813697',
-  adminOwnerEmail: 'admin@alnimr.com',
 };
 
 export const BRAND_LOGO = '/pwa-512x512.png';

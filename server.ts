@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
@@ -206,6 +207,8 @@ interface DevSettingsRecord {
   youtube_url: string;
   telegram_enabled: number;
   telegram_url: string;
+  google_client_id: string;
+  google_client_secret: string;
   updated_at: string;
 }
 
@@ -334,20 +337,39 @@ function constantTimeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function hashPassword(password: string, salt: string): string {
+function legacyHashPassword(password: string, salt: string): string {
   return crypto.createHash('sha256').update(`${salt}:${password}`).digest('hex');
 }
 
 function createSaltedPasswordHash(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  return `${salt}:${hashPassword(password, salt)}`;
+  return bcrypt.hashSync(String(password), 8);
 }
 
 function verifySaltedPasswordHash(password: string, storedValue?: string): boolean {
-  if (!storedValue || !storedValue.includes(':')) return false;
+  if (!storedValue) return false;
+  if (storedValue.startsWith('$2a$') || storedValue.startsWith('$2b$') || storedValue.startsWith('$2y$')) {
+    return bcrypt.compareSync(String(password), storedValue);
+  }
+  if (!storedValue.includes(':')) return false;
   const [salt, expected] = storedValue.split(':');
   if (!salt || !expected) return false;
-  return constantTimeEqual(hashPassword(password, salt), expected);
+  return constantTimeEqual(legacyHashPassword(password, salt), expected);
+}
+
+function verifyUserRowPassword(password: string, row?: DevUserRecord | null): boolean {
+  if (!row || !row.password_hash) return false;
+  if (
+    row.password_hash.startsWith('$2a$') ||
+    row.password_hash.startsWith('$2b$') ||
+    row.password_hash.startsWith('$2y$') ||
+    row.password_hash.includes(':')
+  ) {
+    return verifySaltedPasswordHash(password, row.password_hash);
+  }
+  if (row.password_salt) {
+    return constantTimeEqual(legacyHashPassword(password, row.password_salt), row.password_hash);
+  }
+  return false;
 }
 
 function toBase64Url(input: Buffer | string): string {
@@ -523,6 +545,8 @@ async function startServer() {
     youtube_url: '',
     telegram_enabled: 0,
     telegram_url: '',
+    google_client_id: '',
+    google_client_secret: '',
     updated_at: new Date().toISOString(),
   };
 
@@ -536,9 +560,9 @@ async function startServer() {
   const devTables: Array<{ id: string; branch_id: string; table_number: number; status: string; updated_at: string }> = [];
   const devImages = new Map<string, { contentType: string; buffer: Buffer }>();
 
-  const initialAdminEmail = (process.env.ADMIN_EMAIL || 'admin@alnimr.com').trim().toLowerCase();
+  const initialAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const initialAdminToken = process.env.ADMIN_API_TOKEN?.trim() || '';
-  if (initialAdminToken) {
+  if (initialAdminEmail && initialAdminToken) {
     devAdmins.set('admin1', {
       id: 'admin1',
       email: initialAdminEmail,
@@ -546,6 +570,23 @@ async function startServer() {
       created_at: Date.now(),
     });
   }
+
+  const resolveGoogleOAuthConfig = () => {
+    const envClientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+    const envClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+    const dbClientId = devSettings.google_client_id.trim();
+    const dbClientSecret = devSettings.google_client_secret.trim();
+    const clientId = envClientId || dbClientId;
+    const clientSecret = envClientSecret || dbClientSecret;
+    return {
+      clientId,
+      clientSecret,
+      dbClientId,
+      hasEnvCredentials: Boolean(envClientId && envClientSecret),
+      hasSecret: Boolean(clientSecret),
+      configured: Boolean(clientId && clientSecret),
+    };
+  };
 
   const authenticate = (req: express.Request, allowGraceSeconds = 0) => {
     const authHeader = req.headers.authorization || '';
@@ -558,7 +599,7 @@ async function startServer() {
       return {
         uid: 'admin1',
         email: currentAdmin?.email || initialAdminEmail,
-        name: 'Admin',
+        name: 'الإدارة',
         role: 'admin',
         provider: 'token',
         whatsappNumber: '',
@@ -790,6 +831,7 @@ async function startServer() {
   });
 
   app.get('/api/settings/public', (_req, res) => {
+    const g = resolveGoogleOAuthConfig();
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.json({
       ok: true,
@@ -812,6 +854,11 @@ async function startServer() {
       youtube_url: devSettings.youtube_url,
       telegram_enabled: devSettings.telegram_enabled,
       telegram_url: devSettings.telegram_url,
+      google_client_id: g.clientId,
+      db_google_client_id: g.dbClientId,
+      google_secret_configured: g.hasSecret,
+      google_env_configured: g.hasEnvCredentials,
+      google_oauth_configured: g.configured,
       updated_at: devSettings.updated_at,
     });
   });
@@ -1203,9 +1250,10 @@ async function startServer() {
       return;
     }
     const adminRec = devAdmins.get('admin1');
+    const userAdmin = Array.from(devUsers.values()).find((u) => u.role === 'admin');
     res.json({
       ok: true,
-      email: adminRec?.email || initialAdminEmail,
+      email: adminRec?.email || userAdmin?.email || initialAdminEmail || authUser.email || '',
     });
   });
 
@@ -1250,29 +1298,45 @@ async function startServer() {
     }
 
     const existingAdmin = devAdmins.get('admin1');
+    const existingUserAdmin = Array.from(devUsers.values()).find(
+      (u) => u.role === 'admin' && (u.id === authUser.uid || u.email.toLowerCase() === authUser.email.toLowerCase())
+    );
     const configuredToken = process.env.ADMIN_API_TOKEN?.trim() || '';
     const tokenMatches = Boolean(configuredToken && constantTimeEqual(currentPassword, configuredToken));
     const hashMatches = Boolean(
       existingAdmin && verifySaltedPasswordHash(currentPassword, existingAdmin.password_hash)
     );
+    const userHashMatches = Boolean(
+      existingUserAdmin && verifyUserRowPassword(currentPassword, existingUserAdmin)
+    );
 
-    if (!tokenMatches && !hashMatches) {
+    if (!tokenMatches && !hashMatches && !userHashMatches) {
       res.status(401).json({ ok: false, success: false, error: 'كلمة السر الحالية غير صحيحة.' });
       return;
     }
 
+    const nextHash = createSaltedPasswordHash(newPassword);
     devAdmins.set('admin1', {
       id: 'admin1',
       email: newEmail,
-      password_hash: createSaltedPasswordHash(newPassword),
+      password_hash: nextHash,
       created_at: existingAdmin?.created_at || Date.now(),
     });
+    if (existingUserAdmin) {
+      devUsers.delete(existingUserAdmin.email.toLowerCase());
+      devUsers.set(newEmail, {
+        ...existingUserAdmin,
+        email: newEmail,
+        password_hash: nextHash,
+        password_salt: '',
+      });
+    }
 
     res.json({
       ok: true,
       success: true,
       email: newEmail,
-      message: 'تم تغيير بيانات الإدارة، سجل دخولك من جديد',
+      message: 'تم تغيير باسورد الإدارة بنجاح، سجل دخولك من جديد',
     });
   });
 
@@ -1316,6 +1380,12 @@ async function startServer() {
     if (body.youtube_url !== undefined) devSettings.youtube_url = String(body.youtube_url).trim();
     if (body.telegram_enabled !== undefined) devSettings.telegram_enabled = body.telegram_enabled ? 1 : 0;
     if (body.telegram_url !== undefined) devSettings.telegram_url = String(body.telegram_url).trim();
+    if (body.google_client_id !== undefined) devSettings.google_client_id = String(body.google_client_id).trim();
+    if (body.clear_google_secret === true) {
+      devSettings.google_client_secret = '';
+    } else if (body.google_client_secret !== undefined && String(body.google_client_secret).trim() !== '') {
+      devSettings.google_client_secret = String(body.google_client_secret).trim();
+    }
 
     devAppConfig.socialLinks = {
       facebookEnabled: devSettings.facebook_enabled === 1,
@@ -1332,6 +1402,7 @@ async function startServer() {
 
     devSettings.branding_version += 1;
     devSettings.updated_at = new Date().toISOString();
+    const g = resolveGoogleOAuthConfig();
     res.json({
       ok: true,
       welcome_message: devSettings.welcome_message,
@@ -1346,8 +1417,58 @@ async function startServer() {
       youtube_url: devSettings.youtube_url,
       telegram_enabled: devSettings.telegram_enabled,
       telegram_url: devSettings.telegram_url,
+      google_client_id: g.clientId,
+      db_google_client_id: devSettings.google_client_id,
+      google_secret_configured: g.hasSecret,
+      google_oauth_configured: g.configured,
       updatedAt: devSettings.updated_at,
     });
+  });
+
+  app.get('/api/auth/admin-status', (_req, res) => {
+    const hasAdmin =
+      devAdmins.size > 0 || Array.from(devUsers.values()).some((u) => u.role === 'admin');
+    res.json({ ok: true, setupRequired: !hasAdmin });
+  });
+
+  app.post('/api/admin/bootstrap', (req, res) => {
+    const hasAdmin =
+      devAdmins.size > 0 || Array.from(devUsers.values()).some((u) => u.role === 'admin');
+    if (hasAdmin) {
+      res.status(403).json({ ok: false, error: 'Admin account is already configured.' });
+      return;
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+    if (!EMAIL_PATTERN.test(email)) {
+      res.status(400).json({ ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+      return;
+    }
+    if (password.length < 8) {
+      res.status(400).json({ ok: false, error: 'كلمة السر يجب أن تكون 8 أحرف على الأقل.' });
+      return;
+    }
+    if (password !== confirmPassword) {
+      res.status(400).json({ ok: false, error: 'كلمتا المرور غير متطابقتين.' });
+      return;
+    }
+    devAdmins.set('admin1', {
+      id: 'admin1',
+      email,
+      password_hash: createSaltedPasswordHash(password),
+      created_at: Date.now(),
+    });
+    const userObj = {
+      uid: 'admin1',
+      email,
+      name: 'الإدارة',
+      role: 'admin',
+      provider: 'email',
+      displayNameSet: true,
+    };
+    const token = signJwt(userObj, jwtSecret);
+    res.status(201).json({ ok: true, token, user: userObj, redirectTo: '/admin' });
   });
 
   app.post('/api/auth/register', (req, res) => {
@@ -1371,13 +1492,12 @@ async function startServer() {
       res.status(409).json({ ok: false, error: 'هذا البريد الإلكتروني مسجل بالفعل.' });
       return;
     }
-    const salt = crypto.randomBytes(16).toString('hex');
     const id = `usr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const userRec: DevUserRecord = {
       id,
       email,
-      password_hash: hashPassword(password, salt),
-      password_salt: salt,
+      password_hash: createSaltedPasswordHash(password),
+      password_salt: '',
       name,
       display_name: name,
       display_name_set: 1,
@@ -1397,7 +1517,7 @@ async function startServer() {
       displayNameSet: true,
     };
     const token = signJwt(userObj, jwtSecret);
-    res.status(201).json({ ok: true, token, user: userObj });
+    res.status(201).json({ ok: true, token, user: userObj, redirectTo: '/menu' });
   });
 
   app.post('/api/auth/login', (req, res) => {
@@ -1423,31 +1543,54 @@ async function startServer() {
         displayNameSet: true,
       };
       const token = signJwt(userObj, jwtSecret);
-      res.json({ ok: true, token, user: userObj });
+      res.json({ ok: true, token, user: userObj, redirectTo: '/admin' });
       return;
     }
 
     const row = devUsers.get(email);
-    if (!row || !row.password_hash || !row.password_salt) {
-      res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+    if (row && row.password_hash) {
+      if (!verifyUserRowPassword(password, row)) {
+        res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+        return;
+      }
+      const resolvedRole = String(row.role || 'customer').toLowerCase();
+      const userObj = {
+        uid: row.id,
+        email: row.email,
+        name: row.display_name || row.name || '',
+        role: resolvedRole,
+        provider: row.provider,
+        whatsappNumber: row.whatsapp_number || '',
+        displayNameSet: row.display_name_set !== 0,
+      };
+      const token = signJwt(userObj, jwtSecret);
+      const redirectTo =
+        resolvedRole === 'admin'
+          ? '/admin'
+          : resolvedRole === 'cashier' || resolvedRole === 'delivery'
+          ? '/cashier'
+          : '/menu';
+      res.json({ ok: true, token, user: userObj, redirectTo });
       return;
     }
-    const computed = hashPassword(password, row.password_salt);
-    if (!constantTimeEqual(computed, row.password_hash)) {
-      res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+
+    const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() || '';
+    const envAdminToken = process.env.ADMIN_API_TOKEN?.trim() || '';
+    if (envAdminEmail && envAdminToken && email === envAdminEmail && constantTimeEqual(password, envAdminToken)) {
+      const userObj = {
+        uid: 'admin1',
+        email: envAdminEmail,
+        name: 'الإدارة',
+        role: 'admin',
+        provider: 'email',
+        displayNameSet: true,
+      };
+      const token = signJwt(userObj, jwtSecret);
+      res.json({ ok: true, token, user: userObj, redirectTo: '/admin' });
       return;
     }
-    const userObj = {
-      uid: row.id,
-      email: row.email,
-      name: row.display_name || row.name,
-      role: row.role,
-      provider: row.provider,
-      whatsappNumber: row.whatsapp_number || '',
-      displayNameSet: row.display_name_set !== 0,
-    };
-    const token = signJwt(userObj, jwtSecret);
-    res.json({ ok: true, token, user: userObj });
+
+    res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
   });
 
   app.post('/api/auth/refresh', (req, res) => {
@@ -1458,17 +1601,30 @@ async function startServer() {
     }
     let userObj = authUser;
     if (authUser.email) {
-      const row = devUsers.get(authUser.email.toLowerCase());
-      if (row) {
+      const adminRec = devAdmins.get('admin1');
+      if (adminRec && adminRec.email === authUser.email.toLowerCase()) {
         userObj = {
-          uid: row.id,
-          email: row.email,
-          name: row.display_name || row.name,
-          role: row.role,
-          provider: row.provider,
-          whatsappNumber: row.whatsapp_number || '',
-          displayNameSet: row.display_name_set === 1,
+          uid: adminRec.id,
+          email: adminRec.email,
+          name: 'الإدارة',
+          role: 'admin',
+          provider: authUser.provider || 'email',
+          whatsappNumber: '',
+          displayNameSet: true,
         };
+      } else {
+        const row = devUsers.get(authUser.email.toLowerCase());
+        if (row) {
+          userObj = {
+            uid: row.id,
+            email: row.email,
+            name: row.display_name || row.name || '',
+            role: row.role,
+            provider: row.provider,
+            whatsappNumber: row.whatsapp_number || '',
+            displayNameSet: row.display_name_set === 1,
+          };
+        }
       }
     }
     const freshToken = signJwt(userObj, jwtSecret);
@@ -1529,24 +1685,44 @@ async function startServer() {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    res.json({ ok: true, user });
+    let syncedUser = user;
+    if (user.email && user.role !== 'guest' && user.provider !== 'token') {
+      const adminRec = devAdmins.get('admin1');
+      if (adminRec && adminRec.email === user.email.toLowerCase()) {
+        syncedUser = { ...user, uid: adminRec.id, email: adminRec.email, role: 'admin', displayNameSet: true };
+      } else {
+        const row = devUsers.get(user.email.toLowerCase());
+        if (row) {
+          syncedUser = {
+            ...user,
+            uid: row.id,
+            email: row.email,
+            name: row.display_name || row.name || '',
+            role: row.role,
+            provider: row.provider,
+            whatsappNumber: row.whatsapp_number || '',
+            displayNameSet: row.display_name_set === 1,
+          };
+        }
+      }
+    }
+    res.json({ ok: true, user: syncedUser });
   });
 
   app.get('/api/auth/google', (req, res) => {
-    const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+    const googleCfg = resolveGoogleOAuthConfig();
     const isCheck = req.query.check === '1';
 
-    if (!clientId || !clientSecret) {
+    if (!googleCfg.configured) {
       if (isCheck || (req.headers.accept || '').includes('application/json')) {
         res.status(503).json({
           ok: false,
           configured: false,
-          error: 'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
+          error: 'مفاتيح تسجيل الدخول بجوجل غير مضافة بعد.',
         });
         return;
       }
-      res.redirect('/?google_auth=not_configured');
+      res.redirect('/login?google_auth=failed');
       return;
     }
 
@@ -1556,10 +1732,23 @@ async function startServer() {
     }
 
     const origin = process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
-    const state = signJwt({ nonce: crypto.randomUUID(), purpose: 'google_oauth' }, jwtSecret, 600);
+    let redirectUri = `${origin}/api/auth/google/callback`;
+    const requestedRedirectUri = String(req.query.redirect_uri || '');
+    if (requestedRedirectUri) {
+      try {
+        const parsed = new URL(requestedRedirectUri);
+        if (parsed.pathname === '/api/auth/google/callback' && parsed.origin === `${req.protocol}://${req.get('host')}`) {
+          redirectUri = parsed.toString();
+        }
+      } catch {
+        // keep default
+      }
+    }
+
+    const state = signJwt({ nonce: crypto.randomUUID(), purpose: 'google_oauth', redirectUri }, jwtSecret, 600);
     const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    authUrl.searchParams.set('client_id', clientId);
-    authUrl.searchParams.set('redirect_uri', `${origin}/api/auth/google/callback`);
+    authUrl.searchParams.set('client_id', googleCfg.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
     authUrl.searchParams.set('response_type', 'code');
     authUrl.searchParams.set('scope', 'openid email profile');
     authUrl.searchParams.set('state', state);
@@ -1570,33 +1759,36 @@ async function startServer() {
   app.get('/api/auth/google/callback', async (req, res) => {
     const code = String(req.query.code || '');
     const state = String(req.query.state || '');
-    const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+    const googleCfg = resolveGoogleOAuthConfig();
 
-    if (!code || !state || !clientId || !clientSecret) {
-      res.redirect('/?google_auth=failed');
+    if (!code || !state || !googleCfg.configured) {
+      res.redirect('/login?google_auth=failed');
       return;
     }
     const verified = verifyJwt(state, jwtSecret);
     if (!verified || verified.purpose !== 'google_oauth') {
-      res.redirect('/?google_auth=invalid_state');
+      res.redirect('/login?google_auth=invalid_state');
       return;
     }
     const origin = process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
+    const redirectUri =
+      typeof verified.redirectUri === 'string' && verified.redirectUri.endsWith('/api/auth/google/callback')
+        ? verified.redirectUri
+        : `${origin}/api/auth/google/callback`;
     try {
       const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           code,
-          client_id: clientId,
-          client_secret: clientSecret,
-          redirect_uri: `${origin}/api/auth/google/callback`,
+          client_id: googleCfg.clientId,
+          client_secret: googleCfg.clientSecret,
+          redirect_uri: redirectUri,
           grant_type: 'authorization_code',
         }),
       });
       if (!tokenRes.ok) {
-        res.redirect('/?google_auth=token_error');
+        res.redirect('/login?google_auth=token_error');
         return;
       }
       const tokenJson = (await tokenRes.json()) as { access_token?: string };
@@ -1604,7 +1796,7 @@ async function startServer() {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
       });
       if (!profileRes.ok) {
-        res.redirect('/?google_auth=profile_error');
+        res.redirect('/login?google_auth=profile_error');
         return;
       }
       const profile = (await profileRes.json()) as {
@@ -1614,27 +1806,45 @@ async function startServer() {
       };
       const email = String(profile.email || '').trim().toLowerCase();
       if (!email) {
-        res.redirect('/?google_auth=no_email');
+        res.redirect('/login?google_auth=no_email');
         return;
       }
+      const adminRec = devAdmins.get('admin1');
       const existing = devUsers.get(email);
-      const gmailName = String(profile.name || email.split('@')[0]).trim();
-      const uid = existing ? existing.id : `usr_g_${crypto.randomBytes(4).toString('hex')}`;
-      const role = existing ? existing.role : 'customer';
-      const displayNameSet = existing ? existing.display_name_set === 1 : false;
-      const finalName = displayNameSet && existing?.display_name ? existing.display_name : existing?.name || gmailName;
+      let uid = existing ? existing.id : `usr_g_${crypto.randomBytes(4).toString('hex')}`;
+      let role = existing ? existing.role : 'customer';
+      let displayNameSet = false;
+      let finalName = '';
       const whatsappNumber = existing?.whatsapp_number || '';
 
-      devUsers.set(email, {
-        ...(existing || { id: uid, email, created_at: new Date().toISOString() }),
-        name: finalName,
-        display_name: existing?.display_name || '',
-        display_name_set: displayNameSet ? 1 : 0,
-        whatsapp_number: whatsappNumber,
-        role,
-        provider: 'google',
-        avatar_url: profile.picture || null,
-      });
+      if ((adminRec && adminRec.email === email) || existing?.role === 'admin') {
+        uid = existing?.id || adminRec?.id || 'admin1';
+        role = 'admin';
+        displayNameSet = true;
+        finalName = (existing?.display_name || existing?.name || 'الإدارة').trim();
+      } else if (existing) {
+        const savedDisplay = String(existing.display_name || '').trim();
+        displayNameSet = Boolean(existing.display_name_set === 1 && savedDisplay.length >= 2);
+        finalName = displayNameSet ? savedDisplay : '';
+        devUsers.set(email, {
+          ...existing,
+          provider: 'google',
+          avatar_url: profile.picture || null,
+        });
+      } else {
+        devUsers.set(email, {
+          id: uid,
+          email,
+          name: '',
+          display_name: '',
+          display_name_set: 0,
+          whatsapp_number: '',
+          role: 'customer',
+          provider: 'google',
+          avatar_url: profile.picture || null,
+          created_at: new Date().toISOString(),
+        });
+      }
 
       const sessionToken = signJwt(
         {
@@ -1649,10 +1859,12 @@ async function startServer() {
         },
         jwtSecret
       );
-      const needsParam = !displayNameSet ? '&needs_name=1' : '';
-      res.redirect(`/?token=${encodeURIComponent(sessionToken)}${needsParam}`);
+      const targetPath =
+        role === 'admin' ? '/admin' : role === 'cashier' || role === 'delivery' ? '/cashier' : '/menu';
+      const needsParam = role === 'customer' && !displayNameSet ? '&needs_name=1' : '';
+      res.redirect(`${targetPath}?token=${encodeURIComponent(sessionToken)}${needsParam}`);
     } catch {
-      res.redirect('/?google_auth=failed');
+      res.redirect('/login?google_auth=failed');
     }
   });
 

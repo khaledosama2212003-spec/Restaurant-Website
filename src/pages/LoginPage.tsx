@@ -77,6 +77,8 @@ export default function LoginPage({
     setError('');
     setNotice('');
     setGoogleLoading(true);
+    const callbackUri = `${window.location.origin}/api/auth/google/callback`;
+    const oauthStartUrl = `/api/auth/google?redirect_uri=${encodeURIComponent(callbackUri)}`;
     try {
       const res = await fetch('/api/auth/google?check=1', {
         headers: { Accept: 'application/json' },
@@ -88,23 +90,18 @@ export default function LoginPage({
         error?: string;
       };
       if (res.ok && data.ok && data.configured) {
-        window.location.href = data.url || '/api/auth/google';
+        window.location.href = oauthStartUrl;
         return;
       }
       setNotice(
         data.error ||
           t(
-            'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
-            'Google Sign-In activates once Google OAuth keys are configured.'
+            'مفاتيح تسجيل الدخول بجوجل غير مضافة بعد.',
+            'Google login keys have not been added yet.'
           )
       );
     } catch {
-      setNotice(
-        t(
-          'التسجيل بجوجل هيشتغل بعد إضافة مفاتيح جوجل من الإعدادات',
-          'Google Sign-In activates once Google OAuth keys are configured.'
-        )
-      );
+      window.location.href = oauthStartUrl;
     } finally {
       setGoogleLoading(false);
     }
