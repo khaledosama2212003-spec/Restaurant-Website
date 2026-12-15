@@ -23,6 +23,7 @@ import { CategoryId, HeroSlide, MenuCategory, MenuItem } from '../../types';
 import {
   apiFetch,
   deleteImageFromR2,
+  isManagedR2Url,
   MAX_LOGO_BYTES,
   MAX_MENU_IMAGE_BYTES,
   uploadImageToR2,
@@ -106,7 +107,7 @@ export function AdminMenuManagerPanel() {
         setCatImgErr(uploaded.error);
         return;
       }
-      if (oldUrl && oldUrl.startsWith('/api/images/') && oldUrl !== uploaded.url) {
+      if (isManagedR2Url(oldUrl) && oldUrl !== uploaded.url) {
         void deleteImageFromR2(oldUrl);
       }
       setCatImage(uploaded.url);
@@ -118,7 +119,7 @@ export function AdminMenuManagerPanel() {
   };
 
   const handleDeleteCatFormImage = async () => {
-    if (catImage.startsWith('/api/images/')) {
+    if (isManagedR2Url(catImage)) {
       await deleteImageFromR2(catImage);
     }
     setCatImage('');
@@ -143,7 +144,7 @@ export function AdminMenuManagerPanel() {
         setItemImgErr(uploaded.error);
         return;
       }
-      if (oldUrl && oldUrl.startsWith('/api/images/') && oldUrl !== uploaded.url) {
+      if (isManagedR2Url(oldUrl) && oldUrl !== uploaded.url) {
         void deleteImageFromR2(oldUrl);
       }
       setItemImage(uploaded.url);
@@ -155,7 +156,7 @@ export function AdminMenuManagerPanel() {
   };
 
   const handleDeleteItemFormImage = async () => {
-    if (itemImage.startsWith('/api/images/')) {
+    if (isManagedR2Url(itemImage)) {
       await deleteImageFromR2(itemImage);
     }
     setItemImage('');
@@ -584,7 +585,7 @@ export function AdminMenuManagerPanel() {
                       <button
                         type="button"
                         onClick={async () => {
-                          if (cat.image?.startsWith('/api/images/')) {
+                          if (isManagedR2Url(cat.image)) {
                             await deleteImageFromR2(cat.image);
                           }
                           deleteCategory(cat.id);
@@ -1075,7 +1076,7 @@ export function AdminMenuManagerPanel() {
                         <button
                           type="button"
                           onClick={async () => {
-                            if (item.image?.startsWith('/api/images/')) {
+                            if (isManagedR2Url(item.image)) {
                               await deleteImageFromR2(item.image);
                             }
                             deleteMenuItem(item.id);

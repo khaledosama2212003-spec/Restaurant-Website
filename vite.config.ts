@@ -39,6 +39,7 @@ export default defineConfig(() => {
                 url.pathname === '/manifest.json' ||
                 url.pathname === '/api/settings/public' ||
                 url.pathname.startsWith('/api/branding/') ||
+                url.pathname.startsWith('/api/image/') ||
                 url.pathname.startsWith('/api/images/') ||
                 url.pathname.startsWith('/api/'),
               handler: 'NetworkOnly',

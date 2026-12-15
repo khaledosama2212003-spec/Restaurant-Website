@@ -181,9 +181,38 @@ export async function resizeImageFileForUpload(
 }
 
 export function extractR2KeyFromUrl(url?: string | null): string | null {
-  if (!url || !url.startsWith('/api/images/')) return null;
-  const key = decodeURIComponent(url.slice('/api/images/'.length).split('?')[0]);
-  return key || null;
+  if (!url) return null;
+  const raw = url.trim();
+  if (raw.startsWith('/api/image/')) {
+    const key = decodeURIComponent(raw.slice('/api/image/'.length).split('?')[0]);
+    return key || null;
+  }
+  if (raw.startsWith('/api/images/')) {
+    const key = decodeURIComponent(raw.slice('/api/images/'.length).split('?')[0]);
+    return key || null;
+  }
+  if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.pathname.startsWith('/api/image/')) {
+        return decodeURIComponent(parsed.pathname.slice('/api/image/'.length)) || null;
+      }
+      if (parsed.pathname.startsWith('/api/images/')) {
+        return decodeURIComponent(parsed.pathname.slice('/api/images/'.length)) || null;
+      }
+      if (parsed.hostname.endsWith('.r2.dev') || parsed.hostname.includes('.r2.cloudflarestorage.com')) {
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        return parts.length > 0 ? decodeURIComponent(parts[parts.length - 1]) : null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function isManagedR2Url(url?: string | null): boolean {
+  return Boolean(extractR2KeyFromUrl(url));
 }
 
 export async function uploadImageToR2(
@@ -196,7 +225,7 @@ export async function uploadImageToR2(
     const resized = await resizeImageFileForUpload(file, 800, 600, 'contain');
     const form = new FormData();
     form.append('file', resized);
-    const res = await apiFetch('/api/images', {
+    const res = await apiFetch('/api/upload', {
       method: 'POST',
       body: form,
     });
@@ -225,7 +254,8 @@ export async function uploadProofImageToR2(
     const resized = await resizeImageFileForUpload(file, 800, 600, 'contain');
     const form = new FormData();
     form.append('file', resized);
-    const res = await apiFetch('/api/images/proof', {
+    form.append('purpose', 'proof');
+    const res = await apiFetch('/api/upload?purpose=proof', {
       method: 'POST',
       body: form,
     });
@@ -248,11 +278,16 @@ export async function deleteImageFromR2(
   urlOrKey?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   if (!urlOrKey) return { ok: true };
-  const key = urlOrKey.startsWith('/api/images/') ? extractR2KeyFromUrl(urlOrKey) : urlOrKey;
+  const extracted = extractR2KeyFromUrl(urlOrKey);
+  const key =
+    extracted ||
+    (!urlOrKey.includes('/') && !urlOrKey.startsWith('data:') ? urlOrKey.trim() : null);
   if (!key) return { ok: true };
   try {
-    const res = await apiFetch(`/api/images/${encodeURIComponent(key)}`, {
+    const res = await apiFetch('/api/delete', {
       method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, url: urlOrKey }),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {

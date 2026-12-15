@@ -1,6 +1,6 @@
-name = "restaurant-website"
+name = "nimr-restaurant"
 compatibility_date = "2025-01-01"
-main = "worker.js"
+pages_build_output_dir = "dist"
 
 [[d1_databases]]
 binding = "DB"
@@ -8,9 +8,5 @@ database_name = "nimr_db"
 database_id = "1d07bf43-a9ce-4cc6-9741-bd1349033c5f"
 
 [[r2_buckets]]
-binding = "IMAGES"
+binding = "R2"
 bucket_name = "nimr-images"
-
-[assets]
-directory = "./dist"
-binding = "ASSETS"

@@ -699,8 +699,35 @@ async function startServer() {
   app.get('/api/branding/icon-192', (_req, res) => serveBrandingAsset('192', res));
   app.get('/api/branding/icon-512', (_req, res) => serveBrandingAsset('512', res));
 
-  app.get('/api/images/:key', (req, res) => {
-    const key = req.params.key;
+  const extractR2KeyServer = (rawInput: unknown): string => {
+    const raw = String(rawInput || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('/api/image/')) {
+      return decodeURIComponent(raw.slice('/api/image/'.length).split('?')[0]);
+    }
+    if (raw.startsWith('/api/images/')) {
+      return decodeURIComponent(raw.slice('/api/images/'.length).split('?')[0]);
+    }
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      try {
+        const u = new URL(raw);
+        if (u.pathname.startsWith('/api/image/')) {
+          return decodeURIComponent(u.pathname.slice('/api/image/'.length));
+        }
+        if (u.pathname.startsWith('/api/images/')) {
+          return decodeURIComponent(u.pathname.slice('/api/images/'.length));
+        }
+        const parts = u.pathname.split('/').filter(Boolean);
+        return decodeURIComponent(parts[parts.length - 1] || '');
+      } catch {
+        return raw;
+      }
+    }
+    return decodeURIComponent(raw.split('?')[0]);
+  };
+
+  const serveR2DevImage = (req: express.Request, res: express.Response) => {
+    const key = decodeURIComponent(String(req.params.key || '').split('?')[0]);
     if (!SAFE_KEY_PATTERN.test(key)) {
       res.status(400).json({ ok: false, error: 'Invalid image key' });
       return;
@@ -718,48 +745,23 @@ async function startServer() {
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(item.buffer);
-  });
+  };
 
-  // Authenticated customer proof upload
-  app.post('/api/images/proof', async (req, res) => {
+  app.get('/api/image/:key', serveR2DevImage);
+  app.get('/api/images/:key', serveR2DevImage);
+
+  const handleUploadR2DevImage = async (
+    req: express.Request,
+    res: express.Response,
+    forcePurpose = ''
+  ) => {
     const authUser = authenticate(req);
     if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
       return;
     }
     const reqContentType = (req.headers['content-type'] || '').toLowerCase();
-    if (!reqContentType.includes('multipart/form-data')) {
-      res.status(400).json({ ok: false, success: false, error: 'Multipart FormData required' });
-      return;
-    }
-    try {
-      const webReq = await readWebRequest(req);
-      const form = await webReq.formData();
-      const uploaded = form.get('file') || form.get('image');
-      const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
-      if (!extracted.ok) {
-        res.status(400).json({ ok: false, success: false, error: extracted.error });
-        return;
-      }
-      const key = `proof-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${extracted.ext}`;
-      devImages.set(key, { contentType: extracted.contentType, buffer: extracted.buffer });
-      res.status(201).json({ ok: true, success: true, key, url: `/api/images/${key}` });
-    } catch {
-      res.status(400).json({ ok: false, success: false, error: 'Invalid FormData' });
-    }
-  });
-
-  app.post('/api/images', async (req, res) => {
-    const authUser = authenticate(req);
-    if (!authUser) {
-      res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
-      return;
-    }
-    if (!checkRolePermission(authUser, 'menu') && !checkRolePermission(authUser, 'settings')) {
-      res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
-      return;
-    }
-    const reqContentType = (req.headers['content-type'] || '').toLowerCase();
+    let purpose = forcePurpose || String(req.query.purpose || '').trim();
     let buffer: Buffer;
     let contentType: string;
     let ext: string;
@@ -768,6 +770,15 @@ async function startServer() {
       try {
         const webReq = await readWebRequest(req);
         const form = await webReq.formData();
+        if (!purpose) {
+          purpose = String(form.get('purpose') || '').trim();
+        }
+        if (purpose !== 'proof') {
+          if (!checkRolePermission(authUser, 'menu') && !checkRolePermission(authUser, 'settings')) {
+            res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
+            return;
+          }
+        }
         const uploaded = form.get('file') || form.get('image');
         const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
         if (!extracted.ok) {
@@ -782,6 +793,12 @@ async function startServer() {
         return;
       }
     } else {
+      if (purpose !== 'proof') {
+        if (!checkRolePermission(authUser, 'menu') && !checkRolePermission(authUser, 'settings')) {
+          res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
+          return;
+        }
+      }
       contentType = normalizeImageMime(reqContentType);
       const foundExt = ALLOWED_IMAGE_TYPES.get(contentType);
       if (!foundExt) {
@@ -806,12 +823,17 @@ async function startServer() {
       ext = foundExt;
     }
 
-    const key = `img-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    const prefix = purpose === 'proof' ? 'proof' : 'img';
+    const key = `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
     devImages.set(key, { contentType, buffer });
-    res.status(201).json({ ok: true, success: true, key, url: `/api/images/${key}` });
-  });
+    res.status(201).json({ ok: true, success: true, key, url: `/api/image/${key}` });
+  };
 
-  app.delete('/api/images/:key', (req, res) => {
+  app.post('/api/upload', (req, res) => void handleUploadR2DevImage(req, res));
+  app.post('/api/images/proof', (req, res) => void handleUploadR2DevImage(req, res, 'proof'));
+  app.post('/api/images', (req, res) => void handleUploadR2DevImage(req, res));
+
+  const handleDeleteR2DevImage = (req: express.Request, res: express.Response) => {
     const authUser = authenticate(req);
     if (!authUser) {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
@@ -821,14 +843,27 @@ async function startServer() {
       res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
-    const key = req.params.key;
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const rawKey =
+      req.params.key ||
+      (typeof req.query.key === 'string' ? req.query.key : '') ||
+      (typeof req.query.url === 'string' ? req.query.url : '') ||
+      body.key ||
+      body.url ||
+      '';
+    const key = extractR2KeyServer(rawKey);
     if (!SAFE_KEY_PATTERN.test(key)) {
       res.status(400).json({ ok: false, success: false, error: 'Invalid image key' });
       return;
     }
     devImages.delete(key);
     res.json({ ok: true, success: true, deleted: key });
-  });
+  };
+
+  app.delete('/api/delete', handleDeleteR2DevImage);
+  app.post('/api/delete', handleDeleteR2DevImage);
+  app.delete('/api/image/:key', handleDeleteR2DevImage);
+  app.delete('/api/images/:key', handleDeleteR2DevImage);
 
   app.get('/api/settings/public', (_req, res) => {
     const g = resolveGoogleOAuthConfig();
@@ -1097,7 +1132,7 @@ async function startServer() {
               keysToDelete.push(devSettings.logo_key);
             }
             devSettings.logo_key = newLogoKey;
-            devSettings.logo_url = `/api/images/${newLogoKey}`;
+            devSettings.logo_url = `/api/image/${newLogoKey}`;
 
             const icon192File = form.get('icon192');
             if (icon192File && typeof icon192File === 'object' && typeof (icon192File as Blob).arrayBuffer === 'function') {
@@ -1169,7 +1204,7 @@ async function startServer() {
           devImages.set(key, { contentType: parsedLogo.contentType, buffer: parsedLogo.buffer });
           if (devSettings.logo_key && devSettings.logo_key !== key) keysToDelete.push(devSettings.logo_key);
           devSettings.logo_key = key;
-          devSettings.logo_url = `/api/images/${key}`;
+          devSettings.logo_url = `/api/image/${key}`;
           devSettings.icon_192_key = key;
           devSettings.icon_512_key = key;
         }

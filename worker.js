@@ -299,6 +299,61 @@ async function extractUploadedFile(file, maxBytes) {
   return { ok: true, contentType, ext, bytes: new Uint8Array(buf) };
 }
 
+export function peekR2Bucket(env) {
+  return (
+    env?.R2 ||
+    env?.BUCKET ||
+    env?.IMAGES ||
+    env?.R2_BUCKET ||
+    env?.NIMR_IMAGES ||
+    null
+  );
+}
+
+export function resolveR2Bucket(env) {
+  const bucket = peekR2Bucket(env);
+  if (!bucket) {
+    console.error('R2 binding missing, checked R2, BUCKET, IMAGES');
+  }
+  return bucket;
+}
+
+export function buildR2ImageUrl(key, env) {
+  const safeKey = encodeURIComponent(key);
+  const publicBase =
+    typeof env?.R2_PUBLIC_URL === 'string' ? env.R2_PUBLIC_URL.trim().replace(/\/+$/, '') : '';
+  if (publicBase) {
+    return `${publicBase}/${safeKey}`;
+  }
+  return `/api/image/${safeKey}`;
+}
+
+export function extractR2Key(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('/api/image/')) {
+    return decodeURIComponent(raw.slice('/api/image/'.length).split('?')[0]);
+  }
+  if (raw.startsWith('/api/images/')) {
+    return decodeURIComponent(raw.slice('/api/images/'.length).split('?')[0]);
+  }
+  try {
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      const u = new URL(raw);
+      if (u.pathname.startsWith('/api/image/')) {
+        return decodeURIComponent(u.pathname.slice('/api/image/'.length));
+      }
+      if (u.pathname.startsWith('/api/images/')) {
+        return decodeURIComponent(u.pathname.slice('/api/images/'.length));
+      }
+      return decodeURIComponent(u.pathname.split('/').pop() || '');
+    }
+  } catch {
+    // ignore URL parse error
+  }
+  return decodeURIComponent(raw.split('?')[0]);
+}
+
 async function getJwtSecret(env) {
   const envSecret =
     (typeof env.JWT_SECRET === 'string' && env.JWT_SECRET.trim()) ||
@@ -306,10 +361,11 @@ async function getJwtSecret(env) {
     '';
   if (envSecret) return envSecret;
 
-  if (!env.IMAGES) return null;
+  const r2 = peekR2Bucket(env);
+  if (!r2) return null;
   const r2Key = '.jwt_signing_key';
   try {
-    const existing = await env.IMAGES.get(r2Key);
+    const existing = await r2.get(r2Key);
     if (existing) {
       const val = (await existing.text()).trim();
       if (val.length >= 32) return val;
@@ -317,7 +373,7 @@ async function getJwtSecret(env) {
     const randomBytes = new Uint8Array(32);
     crypto.getRandomValues(randomBytes);
     const generated = bytesToHex(randomBytes);
-    await env.IMAGES.put(r2Key, generated, {
+    await r2.put(r2Key, generated, {
       httpMetadata: { contentType: 'text/plain' },
     });
     return generated;
@@ -773,15 +829,16 @@ async function serveBrandingAsset(request, env, mode) {
   if (mode === '192' && settings.icon_192_key) candidateKeys.push(settings.icon_192_key);
   if (mode === '512' && settings.icon_512_key) candidateKeys.push(settings.icon_512_key);
   if (settings.logo_key) candidateKeys.push(settings.logo_key);
-  if (typeof settings.logo_url === 'string' && settings.logo_url.startsWith('/api/images/')) {
-    const extracted = decodeURIComponent(settings.logo_url.slice('/api/images/'.length).split('?')[0]);
-    if (SAFE_KEY_PATTERN.test(extracted)) candidateKeys.push(extracted);
+  if (typeof settings.logo_url === 'string') {
+    const extracted = extractR2Key(settings.logo_url);
+    if (extracted && SAFE_KEY_PATTERN.test(extracted)) candidateKeys.push(extracted);
   }
 
-  if (env.IMAGES) {
+  const r2 = peekR2Bucket(env);
+  if (r2) {
     for (const key of candidateKeys) {
       if (!key || !SAFE_KEY_PATTERN.test(key)) continue;
-      const obj = await env.IMAGES.get(key);
+      const obj = await r2.get(key);
       if (obj) {
         return new Response(obj.body, {
           status: 200,
@@ -796,15 +853,168 @@ async function serveBrandingAsset(request, env, mode) {
   }
 
   const fallbackPath = mode === '192' ? '/pwa-192x192.png' : '/pwa-512x512.png';
-  const assetRes = await env.ASSETS.fetch(new Request(new URL(fallbackPath, request.url)));
-  return new Response(assetRes.body, {
-    status: assetRes.status,
-    headers: {
-      'Content-Type': 'image/png',
-      'Cache-Control': 'no-cache, must-revalidate',
-      'X-Content-Type-Options': 'nosniff',
-    },
+  if (env.ASSETS) {
+    const assetRes = await env.ASSETS.fetch(new Request(new URL(fallbackPath, request.url)));
+    return new Response(assetRes.body, {
+      status: assetRes.status,
+      headers: {
+        'Content-Type': 'image/png',
+        'Cache-Control': 'no-cache, must-revalidate',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+  return new Response(null, { status: 404 });
+}
+
+export async function handleR2Upload(request, env, forcePurpose = '') {
+  const authUser = await authenticateRequest(request, env);
+  if (!authUser) {
+    return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+  }
+
+  const url = new URL(request.url);
+  const reqContentType = (request.headers.get('Content-Type') || '').toLowerCase();
+  const r2 = resolveR2Bucket(env);
+  if (!r2) {
+    return jsonResponse(
+      { ok: false, success: false, error: 'R2 binding missing, checked R2, BUCKET, IMAGES' },
+      503
+    );
+  }
+
+  let purpose = forcePurpose || url.searchParams.get('purpose') || '';
+  let fileBytes;
+  let finalContentType;
+  let ext;
+
+  if (reqContentType.includes('multipart/form-data')) {
+    let form;
+    try {
+      form = await request.formData();
+    } catch {
+      return jsonResponse({ ok: false, success: false, error: 'Invalid FormData' }, 400);
+    }
+    if (!purpose) {
+      purpose = String(form.get('purpose') || '').trim();
+    }
+    if (purpose !== 'proof') {
+      const canUpload =
+        (await checkRolePermission(env.DB, authUser, 'menu')) ||
+        (await checkRolePermission(env.DB, authUser, 'settings'));
+      if (!canUpload) {
+        return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
+      }
+    }
+    const uploaded = form.get('file') || form.get('image');
+    const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
+    if (!extracted.ok) {
+      return jsonResponse({ ok: false, success: false, error: extracted.error }, 400);
+    }
+    fileBytes = extracted.bytes;
+    finalContentType = extracted.contentType;
+    ext = extracted.ext;
+  } else {
+    if (purpose !== 'proof') {
+      const canUpload =
+        (await checkRolePermission(env.DB, authUser, 'menu')) ||
+        (await checkRolePermission(env.DB, authUser, 'settings'));
+      if (!canUpload) {
+        return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
+      }
+    }
+    finalContentType = normalizeImageMime(reqContentType);
+    ext = ALLOWED_IMAGE_TYPES.get(finalContentType);
+    if (!ext) {
+      return jsonResponse(
+        { ok: false, success: false, error: 'نوع الملف غير مدعوم. المسموح فقط: PNG, JPG, WEBP.' },
+        400
+      );
+    }
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength === 0 || buf.byteLength > MAX_MENU_IMAGE_BYTES) {
+      return jsonResponse({ ok: false, success: false, error: 'ملف الصورة غير صالح.' }, 400);
+    }
+    fileBytes = new Uint8Array(buf);
+  }
+
+  const prefix = purpose === 'proof' ? 'proof' : 'img';
+  const key = `${prefix}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${ext}`;
+  await r2.put(key, fileBytes, {
+    httpMetadata: { contentType: finalContentType },
   });
+  return jsonResponse(
+    { ok: true, success: true, key, url: buildR2ImageUrl(key, env) },
+    201
+  );
+}
+
+export async function handleR2Serve(request, env, rawKey) {
+  const r2 = resolveR2Bucket(env);
+  if (!r2) {
+    return jsonResponse(
+      { ok: false, error: 'R2 binding missing, checked R2, BUCKET, IMAGES' },
+      503
+    );
+  }
+  const key = decodeURIComponent(String(rawKey || '').split('?')[0]);
+  if (!SAFE_KEY_PATTERN.test(key)) {
+    return jsonResponse({ ok: false, error: 'Invalid image key' }, 400);
+  }
+  const obj = await r2.get(key);
+  if (!obj) {
+    return jsonResponse({ ok: false, error: 'Image not found' }, 404);
+  }
+  const headers = new Headers();
+  headers.set('Content-Type', obj.httpMetadata?.contentType || 'application/octet-stream');
+  const isBrandAsset = key.startsWith('logo-') || key.startsWith('icon-');
+  headers.set(
+    'Cache-Control',
+    isBrandAsset ? 'no-cache, must-revalidate' : 'public, max-age=31536000, immutable'
+  );
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(obj.body, { headers });
+}
+
+export async function handleR2Delete(request, env, keyOverride = '') {
+  const authUser = await authenticateRequest(request, env);
+  if (!authUser) {
+    return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
+  }
+  const canDelete =
+    (await checkRolePermission(env.DB, authUser, 'menu')) ||
+    (await checkRolePermission(env.DB, authUser, 'settings'));
+  if (!canDelete) {
+    return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
+  }
+  const r2 = resolveR2Bucket(env);
+  if (!r2) {
+    return jsonResponse(
+      { ok: false, success: false, error: 'R2 binding missing, checked R2, BUCKET, IMAGES' },
+      503
+    );
+  }
+
+  let rawKey = keyOverride;
+  if (!rawKey) {
+    const url = new URL(request.url);
+    rawKey = url.searchParams.get('key') || url.searchParams.get('url') || '';
+  }
+  if (!rawKey && request.method !== 'GET' && request.method !== 'HEAD') {
+    try {
+      const body = await request.json();
+      rawKey = body?.key || body?.url || '';
+    } catch {
+      // ignore empty/non-JSON body
+    }
+  }
+
+  const key = extractR2Key(rawKey);
+  if (!SAFE_KEY_PATTERN.test(key)) {
+    return jsonResponse({ ok: false, success: false, error: 'Invalid image key' }, 400);
+  }
+  await r2.delete(key);
+  return jsonResponse({ ok: true, success: true, deleted: key });
 }
 
 function deterministicTranslate(text) {
@@ -910,10 +1120,11 @@ export default {
 
       // 1. Health Check
       if ((pathname === '/api/' || pathname === '/api/health') && request.method === 'GET') {
+        const r2 = peekR2Bucket(env);
         return jsonResponse({
           ok: true,
           db: Boolean(env.DB),
-          r2: Boolean(env.IMAGES),
+          r2: Boolean(r2),
         });
       }
 
@@ -1745,6 +1956,8 @@ export default {
         let next512Key = existing.icon_512_key || '';
         const keysToDelete = [];
 
+        const r2 = resolveR2Bucket(env);
+
         if (contentType.includes('multipart/form-data')) {
           let form;
           try {
@@ -1761,9 +1974,9 @@ export default {
 
           const logoFile = form.get('logo');
           if (logoFile && typeof logoFile === 'object' && typeof logoFile.arrayBuffer === 'function') {
-            if (!env.IMAGES) {
+            if (!r2) {
               return jsonResponse(
-                { ok: false, success: false, error: 'R2 image storage is not configured' },
+                { ok: false, success: false, error: 'R2 binding missing, checked R2, BUCKET, IMAGES' },
                 503
               );
             }
@@ -1773,19 +1986,19 @@ export default {
             }
             const ts = Date.now();
             const newLogoKey = `logo-${ts}.${extracted.ext}`;
-            await env.IMAGES.put(newLogoKey, extracted.bytes, {
+            await r2.put(newLogoKey, extracted.bytes, {
               httpMetadata: { contentType: extracted.contentType },
             });
             if (existing.logo_key && existing.logo_key !== newLogoKey) keysToDelete.push(existing.logo_key);
             nextLogoKey = newLogoKey;
-            nextLogoUrl = `/api/images/${newLogoKey}`;
+            nextLogoUrl = buildR2ImageUrl(newLogoKey, env);
 
             const icon192File = form.get('icon192');
             if (icon192File && typeof icon192File === 'object' && typeof icon192File.arrayBuffer === 'function') {
               const ext192 = await extractUploadedFile(icon192File, MAX_LOGO_BYTES);
               if (ext192.ok) {
                 const key192 = `icon-192-${ts}.${ext192.ext}`;
-                await env.IMAGES.put(key192, ext192.bytes, {
+                await r2.put(key192, ext192.bytes, {
                   httpMetadata: { contentType: ext192.contentType },
                 });
                 if (existing.icon_192_key && existing.icon_192_key !== key192) {
@@ -1805,7 +2018,7 @@ export default {
               const ext512 = await extractUploadedFile(icon512File, MAX_LOGO_BYTES);
               if (ext512.ok) {
                 const key512 = `icon-512-${ts}.${ext512.ext}`;
-                await env.IMAGES.put(key512, ext512.bytes, {
+                await r2.put(key512, ext512.bytes, {
                   httpMetadata: { contentType: ext512.contentType },
                 });
                 if (existing.icon_512_key && existing.icon_512_key !== key512) {
@@ -1845,19 +2058,26 @@ export default {
                 400
               );
             }
-            if (parsedLogo && env.IMAGES) {
+            if (parsedLogo && !r2) {
+              return jsonResponse(
+                { ok: false, success: false, error: 'R2 binding missing, checked R2, BUCKET, IMAGES' },
+                503
+              );
+            }
+            if (parsedLogo && r2) {
               const newLogoKey = `logo-${ts}.${parsedLogo.ext}`;
-              await env.IMAGES.put(newLogoKey, parsedLogo.bytes, {
+              await r2.put(newLogoKey, parsedLogo.bytes, {
                 httpMetadata: { contentType: parsedLogo.contentType },
               });
               if (existing.logo_key && existing.logo_key !== newLogoKey) keysToDelete.push(existing.logo_key);
               nextLogoKey = newLogoKey;
-              nextLogoUrl = `/api/images/${newLogoKey}`;
+              nextLogoUrl = buildR2ImageUrl(newLogoKey, env);
               next192Key = newLogoKey;
               next512Key = newLogoKey;
             } else if (typeof body.logoUrl === 'string' && body.logoUrl.trim()) {
               const cleanUrl = body.logoUrl.trim().split('?')[0];
               if (
+                cleanUrl.startsWith('/api/image/') ||
                 cleanUrl.startsWith('/api/images/') ||
                 cleanUrl.startsWith('https://') ||
                 cleanUrl.startsWith('/')
@@ -1867,9 +2087,9 @@ export default {
             }
 
             const parsed192 = body.icon192DataUrl ? parseDataUrl(body.icon192DataUrl, MAX_LOGO_BYTES) : null;
-            if (parsed192 && env.IMAGES) {
+            if (parsed192 && r2) {
               const new192Key = `icon-192-${ts}.png`;
-              await env.IMAGES.put(new192Key, parsed192.bytes, {
+              await r2.put(new192Key, parsed192.bytes, {
                 httpMetadata: { contentType: 'image/png' },
               });
               if (existing.icon_192_key && existing.icon_192_key !== new192Key) {
@@ -1879,9 +2099,9 @@ export default {
             }
 
             const parsed512 = body.icon512DataUrl ? parseDataUrl(body.icon512DataUrl, MAX_LOGO_BYTES) : null;
-            if (parsed512 && env.IMAGES) {
+            if (parsed512 && r2) {
               const new512Key = `icon-512-${ts}.png`;
-              await env.IMAGES.put(new512Key, parsed512.bytes, {
+              await r2.put(new512Key, parsed512.bytes, {
                 httpMetadata: { contentType: 'image/png' },
               });
               if (existing.icon_512_key && existing.icon_512_key !== new512Key) {
@@ -1902,7 +2122,7 @@ export default {
           next512Key = '';
         }
 
-        await deleteR2Keys(env.IMAGES, keysToDelete);
+        await deleteR2Keys(r2, keysToDelete);
 
         await env.DB.prepare(`
           UPDATE settings SET
@@ -1949,10 +2169,11 @@ export default {
 
         const existing = await readSettingsRow(env.DB);
         const keysToDelete = [existing.logo_key, existing.icon_192_key, existing.icon_512_key];
-        if (typeof existing.logo_url === 'string' && existing.logo_url.startsWith('/api/images/')) {
-          keysToDelete.push(decodeURIComponent(existing.logo_url.slice('/api/images/'.length).split('?')[0]));
+        const extractedLogoKey = extractR2Key(existing.logo_url);
+        if (extractedLogoKey) {
+          keysToDelete.push(extractedLogoKey);
         }
-        await deleteR2Keys(env.IMAGES, keysToDelete);
+        await deleteR2Keys(peekR2Bucket(env), keysToDelete);
 
         await env.DB.prepare(`
           UPDATE settings SET
@@ -2284,141 +2505,35 @@ export default {
         });
       }
 
-      // 7. Public R2 Image Serve
+      // 7. Public R2 Image Serve (/api/image/:key and legacy /api/images/:key)
+      if (pathname.startsWith('/api/image/') && request.method === 'GET') {
+        return handleR2Serve(request, env, pathname.slice('/api/image/'.length));
+      }
+
       if (pathname.startsWith('/api/images/') && request.method === 'GET') {
-        if (!env.IMAGES) {
-          return jsonResponse({ ok: false, error: 'Image storage is not configured' }, 503);
-        }
-        const key = decodeURIComponent(pathname.slice('/api/images/'.length));
-        if (!SAFE_KEY_PATTERN.test(key)) {
-          return jsonResponse({ ok: false, error: 'Invalid image key' }, 400);
-        }
-        const obj = await env.IMAGES.get(key);
-        if (!obj) {
-          return jsonResponse({ ok: false, error: 'Image not found' }, 404);
-        }
-        const headers = new Headers();
-        headers.set('Content-Type', obj.httpMetadata?.contentType || 'application/octet-stream');
-        const isBrandAsset = key.startsWith('logo-') || key.startsWith('icon-');
-        headers.set(
-          'Cache-Control',
-          isBrandAsset ? 'no-cache, must-revalidate' : 'public, max-age=31536000, immutable'
-        );
-        headers.set('X-Content-Type-Options', 'nosniff');
-        return new Response(obj.body, { headers });
+        return handleR2Serve(request, env, pathname.slice('/api/images/'.length));
       }
 
-      // 8a. Authenticated Customer Deposit Proof Upload (PNG/JPG/WEBP)
+      // 8a. R2 Image Upload (/api/upload, /api/images, /api/images/proof)
+      if (pathname === '/api/upload' && request.method === 'POST') {
+        return handleR2Upload(request, env);
+      }
+
       if (pathname === '/api/images/proof' && request.method === 'POST') {
-        const authUser = await authenticateRequest(request, env);
-        if (!authUser) {
-          return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
-        }
-        if (!env.IMAGES) {
-          return jsonResponse({ ok: false, success: false, error: 'Image storage is not configured' }, 503);
-        }
-        const reqContentType = (request.headers.get('Content-Type') || '').toLowerCase();
-        if (!reqContentType.includes('multipart/form-data')) {
-          return jsonResponse({ ok: false, success: false, error: 'Multipart FormData required' }, 400);
-        }
-        let form;
-        try {
-          form = await request.formData();
-        } catch {
-          return jsonResponse({ ok: false, success: false, error: 'Invalid FormData' }, 400);
-        }
-        const uploaded = form.get('file') || form.get('image');
-        const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
-        if (!extracted.ok) {
-          return jsonResponse({ ok: false, success: false, error: extracted.error }, 400);
-        }
-        const key = `proof-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${extracted.ext}`;
-        await env.IMAGES.put(key, extracted.bytes, {
-          httpMetadata: { contentType: extracted.contentType },
-        });
-        return jsonResponse({ ok: true, success: true, key, url: `/api/images/${key}` }, 201);
+        return handleR2Upload(request, env, 'proof');
       }
 
-      // 8b. Staff/Admin R2 Image Upload (Menu & Category Images)
       if (pathname === '/api/images' && request.method === 'POST') {
-        const authUser = await authenticateRequest(request, env);
-        if (!authUser) {
-          return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
-        }
-        const canUpload =
-          (await checkRolePermission(env.DB, authUser, 'menu')) ||
-          (await checkRolePermission(env.DB, authUser, 'settings'));
-        if (!canUpload) {
-          return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
-        }
-        if (!env.IMAGES) {
-          return jsonResponse({ ok: false, success: false, error: 'Image storage is not configured' }, 503);
-        }
-
-        const reqContentType = (request.headers.get('Content-Type') || '').toLowerCase();
-        let fileBytes;
-        let finalContentType;
-        let ext;
-
-        if (reqContentType.includes('multipart/form-data')) {
-          let form;
-          try {
-            form = await request.formData();
-          } catch {
-            return jsonResponse({ ok: false, success: false, error: 'Invalid FormData' }, 400);
-          }
-          const uploaded = form.get('file') || form.get('image');
-          const extracted = await extractUploadedFile(uploaded, MAX_MENU_IMAGE_BYTES);
-          if (!extracted.ok) {
-            return jsonResponse({ ok: false, success: false, error: extracted.error }, 400);
-          }
-          fileBytes = extracted.bytes;
-          finalContentType = extracted.contentType;
-          ext = extracted.ext;
-        } else {
-          finalContentType = normalizeImageMime(reqContentType);
-          ext = ALLOWED_IMAGE_TYPES.get(finalContentType);
-          if (!ext) {
-            return jsonResponse(
-              { ok: false, success: false, error: 'نوع الملف غير مدعوم. المسموح فقط: PNG, JPG, WEBP.' },
-              400
-            );
-          }
-          const buf = await request.arrayBuffer();
-          if (buf.byteLength === 0 || buf.byteLength > MAX_MENU_IMAGE_BYTES) {
-            return jsonResponse({ ok: false, success: false, error: 'ملف الصورة غير صالح.' }, 400);
-          }
-          fileBytes = buf;
-        }
-
-        const key = `img-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.${ext}`;
-        await env.IMAGES.put(key, fileBytes, {
-          httpMetadata: { contentType: finalContentType },
-        });
-        return jsonResponse({ ok: true, success: true, key, url: `/api/images/${key}` }, 201);
+        return handleR2Upload(request, env);
       }
 
-      // 8c. Admin R2 Image Delete
+      // 8b. Admin R2 Image Delete (/api/delete and legacy /api/images/:key)
+      if (pathname === '/api/delete' && (request.method === 'DELETE' || request.method === 'POST')) {
+        return handleR2Delete(request, env);
+      }
+
       if (pathname.startsWith('/api/images/') && request.method === 'DELETE') {
-        const authUser = await authenticateRequest(request, env);
-        if (!authUser) {
-          return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
-        }
-        const canDelete =
-          (await checkRolePermission(env.DB, authUser, 'menu')) ||
-          (await checkRolePermission(env.DB, authUser, 'settings'));
-        if (!canDelete) {
-          return jsonResponse({ ok: false, success: false, error: 'Forbidden' }, 403);
-        }
-        if (!env.IMAGES) {
-          return jsonResponse({ ok: false, success: false, error: 'Image storage is not configured' }, 503);
-        }
-        const key = decodeURIComponent(pathname.slice('/api/images/'.length).split('?')[0]);
-        if (!SAFE_KEY_PATTERN.test(key)) {
-          return jsonResponse({ ok: false, success: false, error: 'Invalid image key' }, 400);
-        }
-        await env.IMAGES.delete(key);
-        return jsonResponse({ ok: true, success: true, deleted: key });
+        return handleR2Delete(request, env, pathname.slice('/api/images/'.length).split('?')[0]);
       }
 
       // 9. Public Menu & Public Settings Read
