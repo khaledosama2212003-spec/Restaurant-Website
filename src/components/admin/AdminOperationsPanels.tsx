@@ -1621,27 +1621,37 @@ export function AdminPermissionsPanel() {
     upsertStaffUserByEmail,
     setUserRole,
     deleteStaffUser,
+    updateUserActive,
+    resetStaffUserPassword,
+    fetchStaffUsers,
     updateRestaurantSettings,
     saveConfigToServer,
   } = useStore();
   const { lang, t } = useLanguage();
 
+  useEffect(() => {
+    fetchStaffUsers();
+  }, []);
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'admin' | 'cashier' | 'delivery'>('cashier');
+  const [role, setRole] = useState<UserRole>('cashier');
   const [branchId, setBranchId] = useState(branches[0]?.id || 'downtown');
   const [search, setSearch] = useState('');
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const [resetModalUid, setResetModalUid] = useState<string | null>(null);
+  const [newPassInput, setNewPassInput] = useState('');
+  const [resetMsg, setResetMsg] = useState('');
   const [matrix, setMatrix] = useState<RolePermissionsMatrix>(
     restaurantSettings.rolePermissions || DEFAULT_ROLE_PERMISSIONS
   );
   const [matrixSaving, setMatrixSaving] = useState(false);
   const [matrixMsg, setMatrixMsg] = useState('');
 
-  const roleDetails: Record<'admin' | 'cashier' | 'delivery', { labelAr: string; labelEn: string; permsAr: string; permsEn: string }> = {
+  const roleDetails: Record<string, { labelAr: string; labelEn: string; permsAr: string; permsEn: string }> = {
     admin: {
       labelAr: 'إدارة',
       labelEn: 'Admin',
@@ -1660,22 +1670,40 @@ export function AdminPermissionsPanel() {
       permsAr: 'الطلبات الخاصة به فقط',
       permsEn: 'Own assigned orders only',
     },
+    accountant: {
+      labelAr: 'محاسب',
+      labelEn: 'Accountant',
+      permsAr: 'التقارير والماليات',
+      permsEn: 'Reports & Finance',
+    },
+    sales: {
+      labelAr: 'مبيعات',
+      labelEn: 'Sales',
+      permsAr: 'الطلبات والعملاء',
+      permsEn: 'Orders & Customers',
+    },
+    warehouse: {
+      labelAr: 'مخازن',
+      labelEn: 'Warehouse',
+      permsAr: 'إدارة المنيو والمخزون',
+      permsEn: 'Menu & Stock management',
+    },
   };
 
-  const handleUpsert = (e: React.FormEvent) => {
+  const handleUpsert = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg('');
     setErrMsg('');
-    const res = upsertStaffUserByEmail(
+    const res = await upsertStaffUserByEmail(
       email,
       name,
       role,
-      { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+      { ...(DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier) },
       password,
       branchId
     );
     if (!res.ok) {
-      setErrMsg(res.error || t('تعذر حفظ الحساب.', 'Could not save account.'));
+      setErrMsg(res.error || 'الإيميل موجود قبل كده');
       return;
     }
     setName('');
@@ -1684,34 +1712,50 @@ export function AdminPermissionsPanel() {
     setRole('cashier');
     setBranchId(branches[0]?.id || 'downtown');
     setShowAddForm(false);
-    setMsg(t('تم إنشاء/تحديث حساب الموظف بنجاح!', 'Staff account saved successfully!'));
+    setMsg('تم إنشاء المستخدم بنجاح');
     window.setTimeout(() => setMsg(''), 3000);
+    await fetchStaffUsers();
   };
 
-  // STRICTLY filter OUT all customer accounts — show ONLY admin, cashier, delivery
+  const handleResetPasswordSubmit = async (targetUid: string) => {
+    setResetMsg('');
+    const res = await resetStaffUserPassword(targetUid, newPassInput);
+    if (!res.ok) {
+      setResetMsg(res.error || 'تعذر تغيير كلمة المرور');
+      return;
+    }
+    setResetMsg(res.message || 'تم تغيير كلمة المرور بنجاح');
+    setTimeout(() => {
+      setResetModalUid(null);
+      setNewPassInput('');
+      setResetMsg('');
+    }, 2000);
+  };
+
+  // Filter out customer accounts — show staff and admins
   const staffOnlyUsers = usersList.filter(
-    (u) => u.role === 'admin' || u.role === 'cashier' || u.role === 'delivery'
+    (u) => u.role !== 'customer'
   );
 
   const filteredStaff = staffOnlyUsers.filter((u) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
-    return u.email.toLowerCase().includes(q) || u.name.toLowerCase().includes(q);
+    return (u.email || '').toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q);
   });
 
   return (
     <div className="space-y-6">
-      {/* Header + Single "إضافة حساب" Button */}
+      {/* Header + Add Button */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
         <div>
           <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
             <ShieldCheck className="h-5 w-5 text-[#9C6F14]" />
-            <span>{t('الفريق والصلاحيات', 'Team & Permissions')}</span>
+            <span>{t('الفريق والصلاحيات والمستخدمين', 'Team & Permissions & Users')}</span>
           </h2>
           <p className="mt-0.5 text-xs text-[#12100E]/65">
             {t(
-              'إدارة حسابات الإدارة والكاشير والمناديب فقط (لا يظهر العملاء هنا).',
-              'Manage Admin, Cashier, and Delivery staff accounts only.'
+              'إدارة حسابات الإدارة والكاشير والمناديب والموظفين مع صلاحيات مخصصة وباسورد.',
+              'Manage staff accounts with roles, permissions, active status and passwords.'
             )}
           </p>
         </div>
@@ -1725,7 +1769,7 @@ export function AdminPermissionsPanel() {
           className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A43A] px-4 py-2.5 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
         >
           {showAddForm ? <X className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-          <span>{showAddForm ? t('إغلاق النموذج', 'Close Form') : t('إضافة حساب', 'Add Account')}</span>
+          <span>{showAddForm ? t('إغلاق النموذج', 'Close Form') : t('إضافة مستخدم جديد', 'Add New User')}</span>
         </button>
       </div>
 
@@ -1735,7 +1779,7 @@ export function AdminPermissionsPanel() {
         </p>
       )}
 
-      {/* Create Email & Password Form */}
+      {/* Create User Form */}
       {showAddForm && (
         <form
           onSubmit={handleUpsert}
@@ -1744,7 +1788,7 @@ export function AdminPermissionsPanel() {
           <div className="flex items-center gap-2 text-[#9C6F14]">
             <Lock className="h-4.5 w-4.5" />
             <h3 className="text-sm font-black text-[#12100E]">
-              {t('إنشاء إيميل وباسورد لحساب جديد', 'Create Email & Password')}
+              {t('إنشاء مستخدم جديد (إيميل + باسورد)', 'Create New User (Email + Password)')}
             </h3>
           </div>
 
@@ -1792,12 +1836,15 @@ export function AdminPermissionsPanel() {
               <label className="mb-1 block text-xs font-bold">{t('الصلاحية *', 'Role *')}</label>
               <select
                 value={role}
-                onChange={(e) => setRole(e.target.value as 'admin' | 'cashier' | 'delivery')}
+                onChange={(e) => setRole(e.target.value as UserRole)}
                 className="gb-input"
               >
                 <option value="admin">{t('إدارة', 'Admin')}</option>
                 <option value="cashier">{t('كاشير', 'Cashier')}</option>
                 <option value="delivery">{t('مندوب', 'Delivery')}</option>
+                <option value="accountant">{t('محاسب', 'Accountant')}</option>
+                <option value="sales">{t('مبيعات', 'Sales')}</option>
+                <option value="warehouse">{t('مخازن', 'Warehouse')}</option>
               </select>
             </div>
 
@@ -1817,47 +1864,28 @@ export function AdminPermissionsPanel() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-4 py-3 text-xs">
-            <span className="font-black text-[#9C6F14]">
-              {t('صلاحيات الدور المختار:', 'Role Permissions:')}{' '}
-            </span>
-            <span className="font-bold text-[#12100E]">
-              {lang === 'en' ? roleDetails[role].permsEn : roleDetails[role].permsAr}
-            </span>
-          </div>
-
-          {errMsg && <p className="text-xs font-extrabold text-[#9E1C22]">{errMsg}</p>}
+          {errMsg && (
+            <p className="rounded-xl border border-[#9E1C22]/25 bg-[#9E1C22]/10 px-4 py-2.5 text-xs font-extrabold text-[#9E1C22]">
+              {errMsg}
+            </p>
+          )}
 
           <div className="flex items-center gap-2">
             <button
               type="submit"
               className="rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-extrabold text-[#D4A43A]"
             >
-              {t('حفظ الحساب', 'Save Account')}
+              {t('حفظ وإنشاء المستخدم', 'Save & Create User')}
             </button>
           </div>
         </form>
       )}
 
-      {/* Role Permissions Summary Strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {(['admin', 'cashier', 'delivery'] as const).map((rKey) => (
-          <div key={rKey} className="rounded-xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5 text-xs">
-            <p className="font-black text-[#9C6F14]">
-              {lang === 'en' ? roleDetails[rKey].labelEn : roleDetails[rKey].labelAr}
-            </p>
-            <p className="mt-1 font-bold text-[#12100E]/75">
-              {lang === 'en' ? roleDetails[rKey].permsEn : roleDetails[rKey].permsAr}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      {/* Single Staff Team List */}
+      {/* Staff Team List with Edit / Delete / Activate / Reset Password */}
       <div className="space-y-3 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-black text-[#12100E]">
-            {t('حسابات الفريق (إدارة / كاشير / مندوب)', 'Team Accounts')} ({filteredStaff.length})
+            {t('قائمة المستخدمين والموظفين', 'Users & Staff List')} ({filteredStaff.length})
           </h3>
           <div className="relative w-full sm:w-64">
             <Search
@@ -1877,24 +1905,31 @@ export function AdminPermissionsPanel() {
 
         <div className="space-y-2.5">
           {filteredStaff.map((u) => {
-            const rKey = (u.role === 'admin' || u.role === 'cashier' || u.role === 'delivery'
-              ? u.role
-              : 'cashier') as 'admin' | 'cashier' | 'delivery';
+            const rKey = (u.role || 'cashier');
+            const details = roleDetails[rKey] || roleDetails.cashier;
             const branch = branches.find((b) => b.id === u.preferredBranchId);
-            const isOwner = u.uid === 'admin1';
+            const isOwner = u.uid === 'admin1' || u.email === 'khaledalnimr2212003@gmail.com';
             const isSelf = currentUser?.uid === u.uid;
+            const isActive = (u as any).active !== 0;
 
             return (
               <div
                 key={u.uid}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4"
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
+                  isActive ? 'border-[#12100E]/10 bg-[#FAF6EE]' : 'border-red-200 bg-red-50/50 opacity-75'
+                }`}
               >
                 <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-black text-[#12100E]">{u.name}</p>
                     <span className="rounded-md bg-[#0D0C0B] px-2 py-0.5 text-[10px] font-black text-[#D4A43A]">
-                      {lang === 'en' ? roleDetails[rKey].labelEn : roleDetails[rKey].labelAr}
+                      {lang === 'en' ? details.labelEn : details.labelAr}
                     </span>
+                    {!isActive && (
+                      <span className="rounded-md bg-[#9E1C22] px-2 py-0.5 text-[10px] font-bold text-white">
+                        {t('موقوف', 'Inactive')}
+                      </span>
+                    )}
                     {branch && (
                       <span className="rounded-md border border-[#12100E]/12 bg-white px-2 py-0.5 text-[10px] font-bold text-[#12100E]/75">
                         {lang === 'en' ? branch.nameEn || branch.name : branch.name}
@@ -1905,26 +1940,69 @@ export function AdminPermissionsPanel() {
                     {u.email}
                   </p>
                   <p className="text-[11px] font-semibold text-[#9C6F14]">
-                    {lang === 'en' ? roleDetails[rKey].permsEn : roleDetails[rKey].permsAr}
+                    {lang === 'en' ? details.permsEn : details.permsAr}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={rKey}
                     disabled={isOwner}
-                    onChange={(e) => setUserRole(u.uid, e.target.value as UserRole)}
+                    onChange={async (e) => {
+                      await setUserRole(u.uid, e.target.value as UserRole);
+                      await fetchStaffUsers();
+                    }}
                     className="gb-input !w-auto !min-h-[38px] !py-1 text-xs font-extrabold disabled:opacity-60"
                   >
                     <option value="admin">{t('إدارة', 'Admin')}</option>
                     <option value="cashier">{t('كاشير', 'Cashier')}</option>
                     <option value="delivery">{t('مندوب', 'Delivery')}</option>
+                    <option value="accountant">{t('محاسب', 'Accountant')}</option>
+                    <option value="sales">{t('مبيعات', 'Sales')}</option>
+                    <option value="warehouse">{t('مخازن', 'Warehouse')}</option>
                   </select>
+
+                  {/* Activate / Deactivate button */}
+                  {!isOwner && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await updateUserActive(u.uid, !isActive);
+                        await fetchStaffUsers();
+                      }}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                        isActive
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'border-green-300 bg-green-50 text-green-800 hover:bg-green-100'
+                      }`}
+                    >
+                      {isActive ? t('إيقاف', 'Deactivate') : t('تنشيط', 'Activate')}
+                    </button>
+                  )}
+
+                  {/* Reset Password button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetModalUid(u.uid);
+                      setNewPassInput('');
+                      setResetMsg('');
+                    }}
+                    className="rounded-lg border border-[#12100E]/20 bg-white p-2 text-[#12100E] hover:bg-[#12100E] hover:text-[#D4A43A]"
+                    title={t('تغيير كلمة المرور', 'Reset Password')}
+                  >
+                    <Lock className="h-4 w-4" />
+                  </button>
 
                   {!isOwner && !isSelf && (
                     <button
                       type="button"
-                      onClick={() => deleteStaffUser(u.uid)}
+                      onClick={async () => {
+                        if (window.confirm(t('هل أنت متأكد من حذف هذا المستخدم؟', 'Are you sure you want to delete this user?'))) {
+                          await deleteStaffUser(u.uid);
+                          await fetchStaffUsers();
+                        }
+                      }}
                       className="rounded-lg border border-[#9E1C22]/25 bg-white p-2 text-[#9E1C22] hover:bg-[#9E1C22] hover:text-white"
                       title={t('حذف الحساب', 'Delete Account')}
                     >
@@ -1937,6 +2015,49 @@ export function AdminPermissionsPanel() {
           })}
         </div>
       </div>
+
+      {/* Reset Password Modal */}
+      {resetModalUid && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-[#FFFDF9] p-6 shadow-xl">
+            <h3 className="text-base font-black text-[#12100E]">
+              {t('إعادة تعيين كلمة المرور للمستخدم', 'Reset User Password')}
+            </h3>
+            <p className="text-xs text-[#12100E]/70">
+              {t('أدخل كلمة المرور الجديدة (4 أحرف على الأقل):', 'Enter new password (at least 4 characters):')}
+            </p>
+            <input
+              type="password"
+              dir="ltr"
+              value={newPassInput}
+              onChange={(e) => setNewPassInput(e.target.value)}
+              placeholder="••••••"
+              className="gb-input text-left"
+            />
+            {resetMsg && (
+              <p className={`text-xs font-bold ${resetMsg.includes('نجاح') ? 'text-[#1B6B3A]' : 'text-[#9E1C22]'}`}>
+                {resetMsg}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetModalUid(null)}
+                className="rounded-xl border border-[#12100E]/20 px-4 py-2 text-xs font-bold"
+              >
+                {t('إلغاء', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleResetPasswordSubmit(resetModalUid)}
+                className="rounded-xl bg-[#0D0C0B] px-5 py-2 text-xs font-extrabold text-[#D4A43A]"
+              >
+                {t('حفظ كلمة المرور', 'Save Password')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Role Permissions Matrix (#20) */}
       <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">

@@ -162,6 +162,18 @@ const DEFAULT_APP_CONFIG = {
   ],
 };
 
+type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin' | 'accountant' | 'sales' | 'warehouse';
+
+const DEFAULT_PERMISSIONS_BY_ROLE: Record<string, any> = {
+  customer: { viewOrders: false, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  delivery: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  accountant: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: true },
+  sales: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: true, sendNotifications: true, viewReports: false },
+  warehouse: { viewOrders: false, editMenu: true, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  admin: { viewOrders: true, editMenu: true, manageBranches: true, manageLoyalty: true, sendNotifications: true, viewReports: true },
+};
+
 interface DevUserRecord {
   id: string;
   email: string;
@@ -169,12 +181,14 @@ interface DevUserRecord {
   password_salt?: string;
   name: string;
   display_name?: string;
-  display_name_set: number;
+  display_name_set?: number;
   whatsapp_number?: string;
   role: string;
-  provider: string;
+  provider?: string;
   avatar_url?: string | null;
   created_at: string;
+  active?: number;
+  permissions?: string;
 }
 
 interface DevAdminRecord {
@@ -335,6 +349,10 @@ function constantTimeEqual(a: string, b: string): boolean {
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sha256Hex(text: string): string {
+  return crypto.createHash('sha256').update(String(text)).digest('hex');
 }
 
 function legacyHashPassword(password: string, salt: string): string {
@@ -1559,21 +1577,20 @@ async function startServer() {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     if (!email || !password) {
-      res.status(400).json({ ok: false, error: 'البريد الإلكتروني وكلمة المرور مطلوبان.' });
+      res.status(400).json({ ok: false, error: 'الإيميل أو الباسورد غلط' });
       return;
     }
 
-    const adminRec = devAdmins.get('admin1');
-    if (adminRec && adminRec.email === email) {
-      if (!verifySaltedPasswordHash(password, adminRec.password_hash)) {
-        res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
-        return;
-      }
+    const envAdminEmail = (process.env.ADMIN_EMAIL || 'khaledalnimr2212003@gmail.com').trim().toLowerCase();
+    const envAdminPassword = (process.env.ADMIN_PASSWORD || process.env.ADMIN_API_TOKEN || '').trim();
+
+    if (envAdminEmail && envAdminPassword && email === envAdminEmail && (password === envAdminPassword || constantTimeEqual(password, envAdminPassword))) {
       const userObj = {
-        uid: adminRec.id,
-        email: adminRec.email,
-        name: 'الإدارة',
+        uid: 'admin1',
+        email: envAdminEmail,
+        name: 'خالد النمر (المالك)',
         role: 'admin',
+        permissions: DEFAULT_ROLE_PERMISSIONS.admin,
         provider: 'email',
         displayNameSet: true,
       };
@@ -1583,49 +1600,169 @@ async function startServer() {
     }
 
     const row = devUsers.get(email);
-    if (row && row.password_hash) {
-      if (!verifyUserRowPassword(password, row)) {
-        res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+    if (row) {
+      if (row.active === 0) {
+        res.status(401).json({ ok: false, error: 'الحساب موقوف، تواصل مع الإدارة' });
+        return;
+      }
+      const hashedInput = sha256Hex(password);
+      const valid = constantTimeEqual(hashedInput, row.password_hash || '') || verifyUserRowPassword(password, row);
+      if (!valid) {
+        res.status(401).json({ ok: false, error: 'الإيميل أو الباسورد غلط' });
         return;
       }
       const resolvedRole = String(row.role || 'customer').toLowerCase();
+      const parsedPerms = row.permissions ? (typeof row.permissions === 'string' ? JSON.parse(row.permissions) : row.permissions) : (DEFAULT_PERMISSIONS_BY_ROLE[resolvedRole as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.customer);
       const userObj = {
         uid: row.id,
         email: row.email,
-        name: row.display_name || row.name || '',
+        name: row.name || email.split('@')[0],
         role: resolvedRole,
-        provider: row.provider,
-        whatsappNumber: row.whatsapp_number || '',
-        displayNameSet: row.display_name_set !== 0,
-      };
-      const token = signJwt(userObj, jwtSecret);
-      const redirectTo =
-        resolvedRole === 'admin'
-          ? '/admin'
-          : resolvedRole === 'cashier' || resolvedRole === 'delivery'
-          ? '/cashier'
-          : '/menu';
-      res.json({ ok: true, token, user: userObj, redirectTo });
-      return;
-    }
-
-    const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() || '';
-    const envAdminToken = process.env.ADMIN_API_TOKEN?.trim() || '';
-    if (envAdminEmail && envAdminToken && email === envAdminEmail && constantTimeEqual(password, envAdminToken)) {
-      const userObj = {
-        uid: 'admin1',
-        email: envAdminEmail,
-        name: 'الإدارة',
-        role: 'admin',
+        permissions: parsedPerms,
         provider: 'email',
         displayNameSet: true,
       };
       const token = signJwt(userObj, jwtSecret);
-      res.json({ ok: true, token, user: userObj, redirectTo: '/admin' });
+      const redirectTo = resolvedRole === 'admin' ? '/admin' : resolvedRole === 'cashier' || resolvedRole === 'delivery' || resolvedRole === 'accountant' || resolvedRole === 'sales' || resolvedRole === 'warehouse' ? '/cashier' : '/menu';
+      res.json({ ok: true, token, user: userObj, redirectTo });
       return;
     }
 
-    res.status(401).json({ ok: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+    res.status(401).json({ ok: false, error: 'الإيميل أو الباسورد غلط' });
+  });
+
+  // Admin Users CRUD (/api/admin/users)
+  app.get('/api/admin/users', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const users = Array.from(devUsers.values()).map(u => ({
+      ...u,
+      permissions: u.permissions ? (typeof u.permissions === 'string' ? JSON.parse(u.permissions) : u.permissions) : (DEFAULT_PERMISSIONS_BY_ROLE[u.role as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.customer)
+    }));
+    res.json({ ok: true, users });
+  });
+
+  app.post('/api/admin/users', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const role = String(req.body?.role || 'cashier').trim();
+    const permissions = req.body?.permissions ? req.body.permissions : (DEFAULT_PERMISSIONS_BY_ROLE[role as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.cashier);
+
+    if (!name || !email || !password) {
+      res.status(400).json({ ok: false, error: 'الاسم والإيميل وباسورد الحساب مطلوبين.' });
+      return;
+    }
+    if (devUsers.has(email)) {
+      res.status(400).json({ ok: false, error: 'الإيميل موجود قبل كده' });
+      return;
+    }
+    const id = `usr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const hashedPassword = sha256Hex(password);
+    const userRec = {
+      id,
+      name,
+      email,
+      password_hash: hashedPassword,
+      role,
+      permissions: typeof permissions === 'string' ? permissions : JSON.stringify(permissions),
+      created_at: new Date().toISOString(),
+      active: 1,
+    };
+    devUsers.set(email, userRec);
+    res.status(201).json({ ok: true, success: true, message: 'تم إنشاء المستخدم بنجاح', id });
+  });
+
+  app.patch('/api/admin/users/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const targetId = req.params.id;
+    let targetUser: any = null;
+    for (const [em, u] of devUsers.entries()) {
+      if (u.id === targetId) {
+        targetUser = u;
+        break;
+      }
+    }
+    if (!targetUser) {
+      res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+      return;
+    }
+    if (req.body?.name !== undefined) targetUser.name = String(req.body.name).trim();
+    if (req.body?.role !== undefined) targetUser.role = String(req.body.role).trim();
+    if (req.body?.active !== undefined) targetUser.active = req.body.active ? 1 : 0;
+    if (req.body?.permissions !== undefined) targetUser.permissions = typeof req.body.permissions === 'string' ? req.body.permissions : JSON.stringify(req.body.permissions);
+
+    res.json({ ok: true, success: true, message: 'تم تحديث المستخدم بنجاح' });
+  });
+
+  app.delete('/api/admin/users/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const isOwner = authUser.uid === 'admin1' || authUser.email === (process.env.ADMIN_EMAIL || 'khaledalnimr2212003@gmail.com').toLowerCase();
+    if (!isOwner) {
+      res.status(403).json({ ok: false, error: 'معندكش صلاحية لحذف المستخدمين (الإدارة العليا فقط)' });
+      return;
+    }
+    const targetId = req.params.id;
+    if (targetId === 'admin1') {
+      res.status(400).json({ ok: false, error: 'لا يمكن حذف حساب المالك الرئيسي' });
+      return;
+    }
+    let foundEmail = '';
+    for (const [em, u] of devUsers.entries()) {
+      if (u.id === targetId) {
+        foundEmail = em;
+        break;
+      }
+    }
+    if (foundEmail) {
+      devUsers.delete(foundEmail);
+      res.json({ ok: true, success: true, deleted: targetId });
+      return;
+    }
+    res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+  });
+
+  app.post('/api/admin/users/:id/reset-password', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser || authUser.role !== 'admin') {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const targetId = req.params.id;
+    const newPassword = String(req.body?.newPassword || '').trim();
+    if (newPassword.length < 4) {
+      res.status(400).json({ ok: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف' });
+      return;
+    }
+    let targetUser: any = null;
+    for (const [em, u] of devUsers.entries()) {
+      if (u.id === targetId) {
+        targetUser = u;
+        break;
+      }
+    }
+    if (!targetUser) {
+      res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+      return;
+    }
+    targetUser.password_hash = sha256Hex(newPassword);
+    res.json({ ok: true, success: true, message: 'تم تغيير كلمة المرور بنجاح' });
   });
 
   app.post('/api/auth/refresh', (req, res) => {
@@ -1655,7 +1792,7 @@ async function startServer() {
             email: row.email,
             name: row.display_name || row.name || '',
             role: row.role,
-            provider: row.provider,
+            provider: row.provider || 'email',
             whatsappNumber: row.whatsapp_number || '',
             displayNameSet: row.display_name_set === 1,
           };
@@ -1734,7 +1871,7 @@ async function startServer() {
             email: row.email,
             name: row.display_name || row.name || '',
             role: row.role,
-            provider: row.provider,
+            provider: row.provider || 'email',
             whatsappNumber: row.whatsapp_number || '',
             displayNameSet: row.display_name_set === 1,
           };

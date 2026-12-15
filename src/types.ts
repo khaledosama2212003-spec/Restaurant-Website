@@ -1,4 +1,11 @@
-export type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin';
+export type UserRole =
+  | 'customer'
+  | 'cashier'
+  | 'delivery'
+  | 'admin'
+  | 'accountant'
+  | 'sales'
+  | 'warehouse';
 
 export interface UserPermissions {
   viewOrders: boolean;
@@ -26,6 +33,9 @@ export type RolePermissionsMatrix = {
   delivery: Record<RoleSectionKey, boolean>;
   cashier: Record<RoleSectionKey, boolean>;
   admin: Record<RoleSectionKey, boolean>;
+  accountant?: Record<RoleSectionKey, boolean>;
+  sales?: Record<RoleSectionKey, boolean>;
+  warehouse?: Record<RoleSectionKey, boolean>;
 };
 
 export interface PaymentGatewaysConfig {

@@ -399,9 +399,12 @@ interface StoreContextValue {
     permissions: UserPermissions,
     password?: string,
     branchId?: string
-  ) => { ok: boolean; error?: string };
-  deleteStaffUser: (targetUid: string) => { ok: boolean; error?: string };
-  setUserRole: (targetUid: string, role: UserRole) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string; message?: string }>;
+  deleteStaffUser: (targetUid: string) => Promise<{ ok: boolean; error?: string }>;
+  setUserRole: (targetUid: string, role: UserRole) => Promise<{ ok: boolean; error?: string }>;
+  updateUserActive: (targetUid: string, active: boolean) => Promise<{ ok: boolean; error?: string }>;
+  resetStaffUserPassword: (targetUid: string, newPassword: string) => Promise<{ ok: boolean; error?: string; message?: string }>;
+  fetchStaffUsers: () => Promise<void>;
   updateUserPermissions: (
     targetUid: string,
     permissions: UserPermissions
@@ -4369,7 +4372,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   // TEAM & PERMISSIONS
-  const upsertStaffUserByEmail: StoreContextValue['upsertStaffUserByEmail'] = (
+  const fetchStaffUsers = async () => {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    try {
+      const res = await apiFetch('/api/admin/users');
+      if (res.ok) {
+        const data = await res.json() as { users?: UserAccount[] };
+        const usersListSafe = data?.users || [];
+        if (Array.isArray(usersListSafe)) {
+          persistAndBroadcast((prev) => {
+            const nextUsers = { ...prev.users };
+            for (const u of usersListSafe) {
+              const uId = u.uid || (u as any).id;
+              nextUsers[uId] = {
+                ...u,
+                uid: uId,
+                permissions: u.permissions || DEFAULT_PERMISSIONS_BY_ROLE[u.role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier,
+              };
+            }
+            return { ...prev, users: nextUsers };
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const upsertStaffUserByEmail: StoreContextValue['upsertStaffUserByEmail'] = async (
     rawEmail,
     name,
     role,
@@ -4380,86 +4410,63 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
-    if (role !== 'admin' && role !== 'cashier' && role !== 'delivery') {
-      return { ok: false, error: 'يرجى اختيار صلاحية صالحة (إدارة / كاشير / مندوب).' };
-    }
     const email = rawEmail.trim().toLowerCase();
     if (!email || !email.includes('@')) {
       return { ok: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' };
     }
-
-    const now = new Date().toISOString();
-    const existing = Object.values(state.users).find((u) => u.email.toLowerCase() === email);
-    if (existing?.uid === 'admin1' && role !== 'admin') {
-      return { ok: false, error: 'لا يمكن تغيير صلاحية المالك الرئيسي.' };
-    }
     const cleanPass = password?.trim() || '';
-    if (!existing && cleanPass.length < 4) {
-      return { ok: false, error: 'كلمة المرور يجب ألا تقل عن 4 أحرف.' };
-    }
-    if (existing && cleanPass && cleanPass.length < 4) {
+    if (!cleanPass || cleanPass.length < 4) {
       return { ok: false, error: 'كلمة المرور يجب ألا تقل عن 4 أحرف.' };
     }
 
-    const uid = existing ? existing.uid : `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const resolvedBranchId =
-      branchId || existing?.preferredBranchId || state.branches[0]?.id || 'downtown';
-
-    const record: UserAccount = existing
-      ? {
-          ...existing,
-          name: name.trim() || existing.name,
-          password: cleanPass || existing.password,
-          preferredBranchId: resolvedBranchId,
-          role,
-          permissions,
-        }
-      : {
-          uid,
-          email,
-          password: cleanPass,
-          name: name.trim() || email.split('@')[0],
-          phone: '',
-          additionalPhone: '',
-          savedAddress: '',
-          preferredBranchId: resolvedBranchId,
-          role,
-          permissions,
-          createdAt: now,
-          lastLoginAt: now,
-        };
-
-    persistAndBroadcast((prev) => ({
-      ...prev,
-      users: {
-        ...prev.users,
-        [uid]: record,
-      },
-    }));
-    return { ok: true };
+    try {
+      const res = await apiFetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, password: cleanPass, role, permissions, branchId }),
+      });
+      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string; message?: string; id?: string };
+      if (!res.ok || data.success === false || !data.ok) {
+        return { ok: false, error: data.error || 'الإيميل موجود قبل كده' };
+      }
+      await fetchStaffUsers();
+      return { ok: true, message: data.message || 'تم إنشاء المستخدم بنجاح' };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'تعذر الاتصال بالخادم لحفظ المستخدم.' };
+    }
   };
 
-  const deleteStaffUser: StoreContextValue['deleteStaffUser'] = (targetUid) => {
+  const deleteStaffUser: StoreContextValue['deleteStaffUser'] = async (targetUid) => {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const target = state.users[targetUid];
-    if (!target) return { ok: false, error: 'الحساب غير موجود.' };
-    if (target.uid === currentUser.uid) {
+    if (target?.uid === currentUser.uid) {
       return { ok: false, error: 'لا يمكنك حذف حسابك الحالي.' };
     }
-    if (target.uid === 'admin1') {
+    if (target?.uid === 'admin1') {
       return { ok: false, error: 'لا يمكن حذف حساب المالك الرئيسي.' };
     }
-    persistAndBroadcast((prev) => {
-      const nextUsers = { ...prev.users };
-      delete nextUsers[targetUid];
-      return { ...prev, users: nextUsers };
-    });
-    return { ok: true };
+    try {
+      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string };
+      if (!res.ok || data.success === false || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر حذف الحساب من الخادم.' };
+      }
+      persistAndBroadcast((prev) => {
+        const nextUsers = { ...prev.users };
+        delete nextUsers[targetUid];
+        return { ...prev, users: nextUsers };
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'تعذر الاتصال بالخادم' };
+    }
   };
 
-  const setUserRole: StoreContextValue['setUserRole'] = (targetUid, role) => {
+  const setUserRole: StoreContextValue['setUserRole'] = async (targetUid, role) => {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
@@ -4468,18 +4475,87 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (target.uid === 'admin1' && role !== 'admin') {
       return { ok: false, error: 'لا يمكن سحب صلاحية الإدارة من المالك الرئيسي.' };
     }
-    persistAndBroadcast((prev) => ({
-      ...prev,
-      users: {
-        ...prev.users,
-        [targetUid]: {
-          ...prev.users[targetUid],
-          role,
-          permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+    const nextPerms = DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier;
+    try {
+      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role, permissions: nextPerms, name: target.name, active: (target as any).active ?? 1 }),
+      });
+      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string };
+      if (!res.ok || data.success === false || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر تحديث دور المستخدم' };
+      }
+      persistAndBroadcast((prev) => ({
+        ...prev,
+        users: {
+          ...prev.users,
+          [targetUid]: {
+            ...prev.users[targetUid],
+            role,
+            permissions: nextPerms,
+          },
         },
-      },
-    }));
-    return { ok: true };
+      }));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'تعذر الاتصال بالخادم' };
+    }
+  };
+
+  const updateUserActive: StoreContextValue['updateUserActive'] = async (targetUid, active) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    const target = state.users[targetUid];
+    if (!target) return { ok: false, error: 'المستخدم غير موجود.' };
+    try {
+      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: active ? 1 : 0, name: target.name, role: target.role, permissions: target.permissions }),
+      });
+      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string };
+      if (!res.ok || data.success === false || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر تحديث حالة المستخدم' };
+      }
+      persistAndBroadcast((prev) => ({
+        ...prev,
+        users: {
+          ...prev.users,
+          [targetUid]: {
+            ...prev.users[targetUid],
+            active: active ? 1 : 0,
+          } as any,
+        },
+      }));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'تعذر الاتصال بالخادم' };
+    }
+  };
+
+  const resetStaffUserPassword: StoreContextValue['resetStaffUserPassword'] = async (targetUid, newPassword) => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'صلاحية الإدارة فقط.' };
+    }
+    if (!newPassword || newPassword.trim().length < 4) {
+      return { ok: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف.' };
+    }
+    try {
+      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword: newPassword.trim() }),
+      });
+      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string; message?: string };
+      if (!res.ok || data.success === false || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر تغيير كلمة المرور' };
+      }
+      return { ok: true, message: data.message || 'تم تغيير كلمة المرور بنجاح' };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'تعذر الاتصال بالخادم' };
+    }
   };
 
   const updateUserPermissions: StoreContextValue['updateUserPermissions'] = (
@@ -4980,6 +5056,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         upsertStaffUserByEmail,
         deleteStaffUser,
         setUserRole,
+        updateUserActive,
+        resetStaffUserPassword,
+        fetchStaffUsers,
         updateUserPermissions,
         updateLoyaltySettings,
         updateRestaurantSettings,

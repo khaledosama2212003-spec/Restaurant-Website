@@ -43,19 +43,13 @@ CREATE TABLE IF NOT EXISTS app_config (
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
-  email TEXT UNIQUE NOT NULL,
-  password_hash TEXT,
-  password_salt TEXT,
-  name TEXT NOT NULL,
-  display_name TEXT,
-  display_name_set INTEGER NOT NULL DEFAULT 0,
-  whatsapp_number TEXT,
-  phone TEXT,
-  saved_address TEXT,
-  role TEXT NOT NULL DEFAULT 'customer',
-  provider TEXT NOT NULL DEFAULT 'email',
-  avatar_url TEXT,
-  created_at TEXT NOT NULL
+  name TEXT,
+  email TEXT UNIQUE,
+  password TEXT,
+  role TEXT,
+  permissions TEXT,
+  created_at TEXT,
+  active INTEGER DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS menu_items (
