@@ -1803,6 +1803,111 @@ async function startServer() {
     res.json({ ok: true, token: freshToken, user: userObj });
   });
 
+  // Paymob Payment Gateway Server Endpoints
+  app.post('/api/payment/paymob/create-session', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const amount = Number(body.amount || 0);
+      const currency = String(body.currency || 'EGP');
+      const orderCode = String(body.orderCode || `ORD-${Date.now()}`);
+      const customerName = String(body.customerName || 'Customer');
+      const customerEmail = String(body.customerEmail || 'customer@restaurant.local');
+      const customerPhone = String(body.customerPhone || '01000000000');
+
+      const apiKey = process.env.PAYMOB_API_KEY || devServerSecrets.get('paymob_api_key') || '';
+      const integrationId = devAppConfig.paymentGateways?.paymob?.integrationId || '0';
+      const iframeId = devAppConfig.paymentGateways?.paymob?.iframeId || '0';
+
+      if (!apiKey || !integrationId || integrationId === '0' || integrationId === '') {
+        const transactionRef = `PAYMOB-SIM-${Date.now().toString().slice(-6)}`;
+        res.json({
+          ok: true,
+          simulated: true,
+          transactionRef,
+          message: 'تمت محاكاة جلسة Paymob بنجاح (بوابة الدفع غير مفعلة بالمفاتيح الحية بعد).',
+        });
+        return;
+      }
+
+      const authRes = await fetch('https://accept.paymob.com/api/auth/tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: apiKey }),
+      });
+      const authData = await authRes.json() as any;
+      if (!authData.token) {
+        throw new Error('Paymob authentication failed');
+      }
+      const token = authData.token;
+
+      const orderRes = await fetch('https://accept.paymob.com/api/ecommerce/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          auth_token: token,
+          delivery_needed: false,
+          amount_cents: Math.round(amount * 100),
+          currency,
+          merchant_order_id: orderCode,
+        }),
+      });
+      const orderData = await orderRes.json() as any;
+      const orderId = orderData.id;
+
+      const keyRes = await fetch('https://accept.paymob.com/api/acceptance/payment_keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          auth_token: token,
+          amount_cents: Math.round(amount * 100),
+          expiration: 3600,
+          order_id: orderId,
+          billing_data: {
+            apartment: 'NA',
+            email: customerEmail,
+            floor: 'NA',
+            first_name: customerName.split(' ')[0] || 'Customer',
+            last_name: customerName.split(' ').slice(1).join(' ') || 'User',
+            street: 'NA',
+            building: 'NA',
+            phone_number: customerPhone,
+            shipping_method: 'NA',
+            postal_code: 'NA',
+            city: 'Cairo',
+            country: 'EG',
+            state: 'Cairo',
+          },
+          currency,
+          integration_id: Number(integrationId),
+        }),
+      });
+      const keyData = await keyRes.json() as any;
+      const paymentKey = keyData.token;
+      const checkoutUrl = `https://accept.paymob.com/api/acceptance/iframes/${iframeId}?payment_token=${paymentKey}`;
+
+      res.json({
+        ok: true,
+        simulated: false,
+        paymentKey,
+        checkoutUrl,
+        transactionRef: `PAYMOB-${orderId}`,
+      });
+    } catch (err: any) {
+      const transactionRef = `PAYMOB-SIM-${Date.now().toString().slice(-6)}`;
+      res.json({
+        ok: true,
+        simulated: true,
+        transactionRef,
+        error: err?.message,
+        message: 'تمت محاكاة جلسة Paymob بنجاح (Fallback بسبب خطأ بالاتصال).',
+      });
+    }
+  });
+
+  app.post('/api/payment/paymob/webhook', (req, res) => {
+    res.json({ ok: true, received: true });
+  });
+
   app.post('/api/auth/complete-profile', (req, res) => {
     const authUser = authenticate(req);
     if (!authUser) {

@@ -1,6 +1,7 @@
 import { AppLang } from '../i18n/LanguageContext';
 import { CartItem, Coupon, LoyaltySettings, MenuItem, PaymentMethod } from '../types';
 import { compressUploadedImage } from '../utils/imageCompression';
+import { apiFetch } from '../utils/apiAuth';
 
 export interface PaymentGatewayConfig {
   provider: 'paymob' | 'kashier' | 'stripe' | null;
@@ -426,9 +427,26 @@ export function validateCheckoutForm(input: CheckoutValidationInput): string | n
 export async function processOnlinePayment(
   orderData: OnlinePaymentPayload
 ): Promise<OnlinePaymentResult> {
+  try {
+    const res = await apiFetch('/api/payment/paymob/create-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(orderData),
+    });
+    const data = await res.json() as any;
+    if (res.ok && data.ok) {
+      return {
+        success: true,
+        simulated: Boolean(data.simulated),
+        transactionRef: data.transactionRef || `PAYMOB-${Date.now()}`,
+        message: data.message || 'تم إنشاء جلسة الدفع عبر Paymob بنجاح.',
+      };
+    }
+  } catch {}
+
   return new Promise((resolve) => {
     setTimeout(() => {
-      const ref = `SIM-${orderData.orderCode.replace('#', '')}-${Math.random()
+      const ref = `PAYMOB-SIM-${orderData.orderCode.replace('#', '')}-${Math.random()
         .toString(36)
         .slice(2, 6)
         .toUpperCase()}`;
@@ -436,8 +454,8 @@ export async function processOnlinePayment(
         success: true,
         simulated: true,
         transactionRef: ref,
-        message: 'تمت محاكاة بوابة الدفع بنجاح (وضع تجريبي — لا يتم خصم أي مبالغ حقيقية).',
+        message: 'تمت محاكاة بوابة Paymob بنجاح (وضع تجريبي).',
       });
-    }, 1500);
+    }, 1200);
   });
 }

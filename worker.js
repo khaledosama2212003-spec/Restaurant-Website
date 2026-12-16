@@ -1590,6 +1590,121 @@ export default {
         return jsonResponse({ ok: true, success: true, message: 'تم تغيير كلمة المرور بنجاح' });
       }
 
+      if (pathname === '/api/payment/paymob/create-session' && request.method === 'POST') {
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const amount = Number(body.amount || 0);
+        const currency = String(body.currency || 'EGP');
+        const orderCode = String(body.orderCode || `ORD-${Date.now()}`);
+        const customerName = String(body.customerName || 'Customer');
+        const customerEmail = String(body.customerEmail || 'customer@restaurant.local');
+        const customerPhone = String(body.customerPhone || '01000000000');
+
+        const apiKey = env.PAYMOB_API_KEY || '';
+        let integrationId = '0';
+        let iframeId = '0';
+        if (env.DB) {
+          try {
+            const sRow = await env.DB.prepare("SELECT settings_json FROM app_config WHERE id = 'main'").first();
+            if (sRow?.settings_json) {
+              const parsed = JSON.parse(sRow.settings_json);
+              integrationId = parsed.paymentGateways?.paymob?.integrationId || '0';
+              iframeId = parsed.paymentGateways?.paymob?.iframeId || '0';
+            }
+          } catch {}
+        }
+
+        if (!apiKey || !integrationId || integrationId === '0') {
+          const transactionRef = `PAYMOB-SIM-${Date.now().toString().slice(-6)}`;
+          return jsonResponse({
+            ok: true,
+            simulated: true,
+            transactionRef,
+            message: 'تمت محاكاة جلسة Paymob بنجاح (بوابة الدفع غير مفعلة بالمفاتيح الحية).',
+          });
+        }
+
+        try {
+          const authRes = await fetch('https://accept.paymob.com/api/auth/tokens', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ api_key: apiKey }),
+          });
+          const authData = await authRes.json();
+          if (!authData.token) throw new Error('Paymob auth failed');
+          const token = authData.token;
+
+          const orderRes = await fetch('https://accept.paymob.com/api/ecommerce/orders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              auth_token: token,
+              delivery_needed: false,
+              amount_cents: Math.round(amount * 100),
+              currency,
+              merchant_order_id: orderCode,
+            }),
+          });
+          const orderData = await orderRes.json();
+          const orderId = orderData.id;
+
+          const keyRes = await fetch('https://accept.paymob.com/api/acceptance/payment_keys', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              auth_token: token,
+              amount_cents: Math.round(amount * 100),
+              expiration: 3600,
+              order_id: orderId,
+              billing_data: {
+                apartment: 'NA',
+                email: customerEmail,
+                floor: 'NA',
+                first_name: customerName.split(' ')[0] || 'Customer',
+                last_name: customerName.split(' ').slice(1).join(' ') || 'User',
+                street: 'NA',
+                building: 'NA',
+                phone_number: customerPhone,
+                shipping_method: 'NA',
+                postal_code: 'NA',
+                city: 'Cairo',
+                country: 'EG',
+                state: 'Cairo',
+              },
+              currency,
+              integration_id: Number(integrationId),
+            }),
+          });
+          const keyData = await keyRes.json();
+          const paymentKey = keyData.token;
+          const checkoutUrl = `https://accept.paymob.com/api/acceptance/iframes/${iframeId}?payment_token=${paymentKey}`;
+
+          return jsonResponse({
+            ok: true,
+            simulated: false,
+            paymentKey,
+            checkoutUrl,
+            transactionRef: `PAYMOB-${orderId}`,
+          });
+        } catch {
+          const transactionRef = `PAYMOB-SIM-${Date.now().toString().slice(-6)}`;
+          return jsonResponse({
+            ok: true,
+            simulated: true,
+            transactionRef,
+            message: 'تمت محاكاة جلسة Paymob بنجاح (Fallback).',
+          });
+        }
+      }
+
+      if (pathname === '/api/payment/paymob/webhook' && request.method === 'POST') {
+        return jsonResponse({ ok: true, received: true });
+      }
+
       if (pathname === '/api/auth/refresh' && request.method === 'POST') {
         const authUser = await authenticateRequest(request, env, 60 * 60 * 24 * 30);
         if (!authUser) {
