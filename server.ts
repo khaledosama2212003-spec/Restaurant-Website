@@ -59,6 +59,17 @@ const DEFAULT_ROLE_PERMISSIONS = {
     paymentGateways: true,
     deliveryZones: true,
   },
+  owner: {
+    menu: true,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: true,
+    settings: true,
+    reviews: true,
+    paymentGateways: true,
+    deliveryZones: true,
+  },
 };
 
 const DEFAULT_PAYMENT_GATEWAYS = {
@@ -66,7 +77,6 @@ const DEFAULT_PAYMENT_GATEWAYS = {
   vodafone_cash: true,
   instapay: true,
   online_card: true,
-  kashier: { enabled: false, merchantId: '', testMode: true },
   paymob: { enabled: false, iframeId: '', integrationId: '', testMode: true },
   fawry: { enabled: false, merchantCode: '', testMode: true },
 };
@@ -162,7 +172,7 @@ const DEFAULT_APP_CONFIG = {
   ],
 };
 
-type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin' | 'accountant' | 'sales' | 'warehouse' | 'hall_cashier' | 'delivery_cashier';
+type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin' | 'owner' | 'accountant' | 'sales' | 'warehouse' | 'hall_cashier' | 'delivery_cashier';
 
 const DEFAULT_PERMISSIONS_BY_ROLE: Record<string, any> = {
   customer: { viewOrders: false, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
@@ -572,14 +582,90 @@ async function startServer() {
     updated_at: new Date().toISOString(),
   };
 
-  let devAppConfig = structuredClone(DEFAULT_APP_CONFIG);
+  const SETTINGS_STORE_FILE = '/tmp/nimr-settings-store.json';
+  const DEFAULT_SETTINGS_KV: Record<string, string> = {
+    whatsapp_number: '01034285561',
+    restaurant_name: DEFAULT_NAME_AR,
+    restaurant_address: '',
+    restaurant_phone: '12554',
+    logo_url: '',
+    delivery_fee: '25',
+    min_order: '0',
+    restaurant_commission_percent: '10',
+    payment_gateway_active: 'manual',
+    working_hours: '11:00 - 02:00',
+  };
+  let devSettingsKv: Record<string, string> = { ...DEFAULT_SETTINGS_KV };
+  try {
+    if (fs.existsSync(SETTINGS_STORE_FILE)) {
+      const loaded = JSON.parse(fs.readFileSync(SETTINGS_STORE_FILE, 'utf8'));
+      if (loaded && typeof loaded === 'object') {
+        devSettingsKv = { ...DEFAULT_SETTINGS_KV, ...loaded };
+      }
+    }
+  } catch {
+    // ignore corrupt temp store
+  }
+  const applySettingsKvToDev = (kv: Record<string, string>) => {
+    if (kv.restaurant_name !== undefined && kv.restaurant_name.trim()) devSettings.restaurant_name = kv.restaurant_name.trim();
+    if (kv.restaurant_address !== undefined) devSettings.address = kv.restaurant_address.trim();
+    if (kv.restaurant_phone !== undefined && kv.restaurant_phone.trim()) devSettings.hotline = kv.restaurant_phone.trim();
+    if (kv.whatsapp_number !== undefined) devSettings.whatsapp_number = kv.whatsapp_number.trim();
+    if (kv.logo_url !== undefined) devSettings.logo_url = kv.logo_url.trim();
+    devSettings.updated_at = new Date().toISOString();
+  };
+  const persistSettingsKv = () => {
+    try {
+      fs.writeFileSync(SETTINGS_STORE_FILE, JSON.stringify(devSettingsKv, null, 2), 'utf8');
+    } catch {
+      // ignore fs error
+    }
+  };
+  applySettingsKvToDev(devSettingsKv);
+
+  let devAppConfig: typeof DEFAULT_APP_CONFIG & {
+    vodafoneCashNumber?: string;
+    instaPayNumber?: string;
+  } = structuredClone(DEFAULT_APP_CONFIG);
   const devUsers = new Map<string, DevUserRecord>();
   const devAdmins = new Map<string, DevAdminRecord>();
   const devServerSecrets = new Map<string, string>();
   const devOrders: DevOrderRecord[] = [];
   const devReservations: DevReservationRecord[] = [];
   const devReviews: DevReviewRecord[] = [];
-  const devTables: Array<{ id: string; branch_id: string; table_number: number; status: string; updated_at: string }> = [];
+  const TABLES_STORE_FILE = '/tmp/nimr-tables-store.json';
+  const PRODUCTS_STORE_FILE = '/tmp/nimr-products-store.json';
+  const devTables: Array<{
+    id: string;
+    name?: string;
+    branch_id: string;
+    table_number: number;
+    seats?: number;
+    location?: string;
+    status: string;
+    opened_at?: string;
+    cashier_email?: string;
+    updated_at: string;
+  }> = [];
+  const devProducts: Array<Record<string, any>> = [];
+  try {
+    if (fs.existsSync(TABLES_STORE_FILE)) {
+      const loaded = JSON.parse(fs.readFileSync(TABLES_STORE_FILE, 'utf8'));
+      if (Array.isArray(loaded)) devTables.push(...loaded);
+    }
+  } catch { /* ignore */ }
+  try {
+    if (fs.existsSync(PRODUCTS_STORE_FILE)) {
+      const loaded = JSON.parse(fs.readFileSync(PRODUCTS_STORE_FILE, 'utf8'));
+      if (Array.isArray(loaded)) devProducts.push(...loaded);
+    }
+  } catch { /* ignore */ }
+  const persistDevTables = () => {
+    try { fs.writeFileSync(TABLES_STORE_FILE, JSON.stringify(devTables, null, 2), 'utf8'); } catch { /* ignore */ }
+  };
+  const persistDevProducts = () => {
+    try { fs.writeFileSync(PRODUCTS_STORE_FILE, JSON.stringify(devProducts, null, 2), 'utf8'); } catch { /* ignore */ }
+  };
   const devImages = new Map<string, { contentType: string; buffer: Buffer }>();
 
   const initialAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
@@ -646,10 +732,11 @@ async function startServer() {
     if (!authUser) return false;
     if (authUser.provider === 'token') return true;
     if (authUser.role === 'customer' || authUser.role === 'guest') return false;
+    if (authUser.role === 'owner') return true;
     if (authUser.role === 'admin' && sectionKey === 'settings') return true;
     const matrix = devAppConfig.rolePermissions as Record<string, Record<string, boolean>>;
     const entry = matrix?.[authUser.role];
-    if (!entry) return authUser.role === 'admin';
+    if (!entry) return authUser.role === 'admin' || authUser.role === 'owner';
     return Boolean(entry[sectionKey]);
   };
 
@@ -887,6 +974,99 @@ async function startServer() {
   app.delete('/api/image/:key', handleDeleteR2DevImage);
   app.delete('/api/images/:key', handleDeleteR2DevImage);
 
+  app.get('/api/settings', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      success: true,
+      settings: { ...devSettingsKv },
+      ...devSettingsKv,
+      updated_at: devSettings.updated_at,
+    });
+  });
+
+  app.post('/api/settings', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح — يرجى تسجيل الدخول بحساب الإدارة.' });
+      return;
+    }
+    const role = String(authUser.role || '').toLowerCase();
+    if (role !== 'admin' && role !== 'owner' && authUser.provider !== 'token') {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط لتعديل الإعدادات.' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const ALLOWED = new Set([
+      'whatsapp_number',
+      'restaurant_name',
+      'restaurant_name_en',
+      'restaurant_address',
+      'restaurant_phone',
+      'logo_url',
+      'delivery_fee',
+      'min_order',
+      'restaurant_commission_percent',
+      'payment_gateway_active',
+      'working_hours',
+      'vodafone_cash_number',
+      'instapay_handle',
+      'welcome_message',
+    ]);
+    const rawUpdates: Record<string, unknown> = {};
+    if (typeof body.key === 'string' && body.value !== undefined) {
+      rawUpdates[body.key.trim()] = body.value;
+    } else if (body.settings && typeof body.settings === 'object') {
+      Object.assign(rawUpdates, body.settings);
+    } else {
+      Object.assign(rawUpdates, body);
+    }
+    let changedCount = 0;
+    for (const [k, v] of Object.entries(rawUpdates)) {
+      const key = String(k || '').trim();
+      if (!ALLOWED.has(key)) continue;
+      devSettingsKv[key] = v === null || v === undefined ? '' : String(v).trim();
+      changedCount += 1;
+    }
+    if (changedCount === 0) {
+      res.status(400).json({ ok: false, success: false, error: 'لا توجد إعدادات صالحة للحفظ.' });
+      return;
+    }
+    applySettingsKvToDev(devSettingsKv);
+    persistSettingsKv();
+    // Keep devAppConfig synced as well
+    if (devSettingsKv.vodafone_cash_number) devAppConfig.vodafoneCashNumber = devSettingsKv.vodafone_cash_number;
+    if (devSettingsKv.instapay_handle) devAppConfig.instaPayNumber = devSettingsKv.instapay_handle;
+    try {
+      // Sync suiteStore & posStore if already initialized
+      if (typeof suiteStore !== 'undefined' && suiteStore?.settings) {
+        if (rawUpdates.restaurant_name !== undefined) suiteStore.settings.restaurantName = devSettingsKv.restaurant_name;
+        if (rawUpdates.logo_url !== undefined) suiteStore.settings.logoUrl = devSettingsKv.logo_url;
+        if (rawUpdates.whatsapp_number !== undefined) {
+          suiteStore.settings.whatsappSupport = devSettingsKv.whatsapp_number;
+          suiteStore.settings.whatsappReportPhone = devSettingsKv.whatsapp_number;
+        }
+        if (rawUpdates.vodafone_cash_number !== undefined) suiteStore.settings.vodafoneCashNumber = devSettingsKv.vodafone_cash_number;
+        if (rawUpdates.instapay_handle !== undefined) suiteStore.settings.instapayHandle = devSettingsKv.instapay_handle;
+        persistSuiteStore();
+      }
+      if (typeof posStore !== 'undefined' && posStore?.settings && rawUpdates.restaurant_commission_percent !== undefined) {
+        posStore.settings.deliveryCommissionValue = Number(devSettingsKv.restaurant_commission_percent) || 0;
+        persistPosStore();
+      }
+    } catch {
+      // ignore if companion store not yet initialized
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      success: true,
+      message: 'تم الحفظ بنجاح',
+      settings: { ...devSettingsKv },
+      updated_at: devSettings.updated_at,
+    });
+  });
+
   app.get('/api/settings/public', (_req, res) => {
     const g = resolveGoogleOAuthConfig();
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
@@ -971,13 +1151,13 @@ async function startServer() {
             delivery: { ...devAppConfig.rolePermissions.delivery, ...(body.rolePermissions.delivery || {}) },
             cashier: { ...devAppConfig.rolePermissions.cashier, ...(body.rolePermissions.cashier || {}) },
             admin: { ...devAppConfig.rolePermissions.admin, ...(body.rolePermissions.admin || {}) },
+            owner: { ...DEFAULT_ROLE_PERMISSIONS.owner, ...(devAppConfig.rolePermissions.owner || {}), ...(body.rolePermissions.owner || {}) },
           }
         : devAppConfig.rolePermissions,
       paymentGateways: body.paymentGateways
         ? {
             ...devAppConfig.paymentGateways,
             ...body.paymentGateways,
-            kashier: { ...devAppConfig.paymentGateways.kashier, ...(body.paymentGateways.kashier || {}) },
             paymob: { ...devAppConfig.paymentGateways.paymob, ...(body.paymentGateways.paymob || {}) },
             fawry: { ...devAppConfig.paymentGateways.fawry, ...(body.paymentGateways.fawry || {}) },
           }
@@ -1011,8 +1191,7 @@ async function startServer() {
         cash: pg.cash !== false,
         vodafone_cash: pg.vodafone_cash !== false,
         instapay: pg.instapay !== false,
-        online_card: Boolean(pg.online_card || pg.kashier?.enabled || pg.paymob?.enabled || pg.fawry?.enabled),
-        kashier: { enabled: Boolean(pg.kashier?.enabled), testMode: Boolean(pg.kashier?.testMode) },
+        online_card: Boolean(pg.online_card || pg.paymob?.enabled || pg.fawry?.enabled),
         paymob: { enabled: Boolean(pg.paymob?.enabled), testMode: Boolean(pg.paymob?.testMode) },
         fawry: { enabled: Boolean(pg.fawry?.enabled), testMode: Boolean(pg.fawry?.testMode) },
       },
@@ -1033,8 +1212,6 @@ async function startServer() {
       ok: true,
       gateways: devAppConfig.paymentGateways,
       secretsConfigured: {
-        kashierApiKey: devServerSecrets.has('kashier_api_key'),
-        kashierSecret: devServerSecrets.has('kashier_secret'),
         paymobApiKey: devServerSecrets.has('paymob_api_key'),
         paymobHmac: devServerSecrets.has('paymob_hmac'),
         fawrySecurityKey: devServerSecrets.has('fawry_security_key'),
@@ -1059,11 +1236,6 @@ async function startServer() {
       vodafone_cash: body.vodafone_cash !== undefined ? Boolean(body.vodafone_cash) : pg.vodafone_cash,
       instapay: body.instapay !== undefined ? Boolean(body.instapay) : pg.instapay,
       online_card: body.online_card !== undefined ? Boolean(body.online_card) : pg.online_card,
-      kashier: {
-        enabled: body.kashier?.enabled !== undefined ? Boolean(body.kashier.enabled) : pg.kashier.enabled,
-        merchantId: body.kashier?.merchantId !== undefined ? String(body.kashier.merchantId).trim() : pg.kashier.merchantId,
-        testMode: body.kashier?.testMode !== undefined ? Boolean(body.kashier.testMode) : pg.kashier.testMode,
-      },
       paymob: {
         enabled: body.paymob?.enabled !== undefined ? Boolean(body.paymob.enabled) : pg.paymob.enabled,
         iframeId: body.paymob?.iframeId !== undefined ? String(body.paymob.iframeId).trim() : pg.paymob.iframeId,
@@ -1080,8 +1252,6 @@ async function startServer() {
     };
 
     const secretPairs: [string, unknown][] = [
-      ['kashier_api_key', body.kashier?.apiKey],
-      ['kashier_secret', body.kashier?.secretKey],
       ['paymob_api_key', body.paymob?.apiKey],
       ['paymob_hmac', body.paymob?.hmac],
       ['fawry_security_key', body.fawry?.securityKey],
@@ -1096,8 +1266,6 @@ async function startServer() {
       ok: true,
       gateways: devAppConfig.paymentGateways,
       secretsConfigured: {
-        kashierApiKey: devServerSecrets.has('kashier_api_key'),
-        kashierSecret: devServerSecrets.has('kashier_secret'),
         paymobApiKey: devServerSecrets.has('paymob_api_key'),
         paymobHmac: devServerSecrets.has('paymob_hmac'),
         fawrySecurityKey: devServerSecrets.has('fawry_security_key'),
@@ -1302,12 +1470,12 @@ async function startServer() {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    if (authUser.role !== 'admin') {
+    if (authUser.role !== 'admin' && authUser.role !== 'owner') {
       res.status(403).json({ ok: false, error: 'Forbidden' });
       return;
     }
     const adminRec = devAdmins.get('admin1');
-    const userAdmin = Array.from(devUsers.values()).find((u) => u.role === 'admin');
+    const userAdmin = Array.from(devUsers.values()).find((u) => u.role === 'admin' || u.role === 'owner');
     res.json({
       ok: true,
       email: adminRec?.email || userAdmin?.email || initialAdminEmail || authUser.email || '',
@@ -1320,7 +1488,7 @@ async function startServer() {
       res.status(401).json({ ok: false, success: false, error: 'Unauthorized' });
       return;
     }
-    if (authUser.role !== 'admin') {
+    if (authUser.role !== 'admin' && authUser.role !== 'owner') {
       res.status(403).json({ ok: false, success: false, error: 'Forbidden' });
       return;
     }
@@ -1356,7 +1524,7 @@ async function startServer() {
 
     const existingAdmin = devAdmins.get('admin1');
     const existingUserAdmin = Array.from(devUsers.values()).find(
-      (u) => u.role === 'admin' && (u.id === authUser.uid || u.email.toLowerCase() === authUser.email.toLowerCase())
+      (u) => (u.role === 'admin' || u.role === 'owner') && (u.id === authUser.uid || u.email.toLowerCase() === authUser.email.toLowerCase())
     );
     const configuredToken = process.env.ADMIN_API_TOKEN?.trim() || '';
     const tokenMatches = Boolean(configuredToken && constantTimeEqual(currentPassword, configuredToken));
@@ -1413,20 +1581,26 @@ async function startServer() {
     }
     if (body.restaurant_name !== undefined) {
       devSettings.restaurant_name = String(body.restaurant_name).trim() || devSettings.restaurant_name;
+      devSettingsKv.restaurant_name = devSettings.restaurant_name;
     }
     if (body.restaurant_name_en !== undefined) {
       devSettings.restaurant_name_en =
         String(body.restaurant_name_en).trim() || devSettings.restaurant_name_en;
+      devSettingsKv.restaurant_name_en = devSettings.restaurant_name_en;
     }
     if (body.hotline !== undefined) {
       devSettings.hotline = String(body.hotline).trim() || devSettings.hotline;
+      devSettingsKv.restaurant_phone = devSettings.hotline;
     }
     if (body.whatsapp_number !== undefined) {
       devSettings.whatsapp_number = String(body.whatsapp_number).trim();
+      devSettingsKv.whatsapp_number = devSettings.whatsapp_number;
     }
     if (body.address !== undefined) {
       devSettings.address = String(body.address).trim();
+      devSettingsKv.restaurant_address = devSettings.address;
     }
+    persistSettingsKv();
     if (body.facebook_enabled !== undefined) devSettings.facebook_enabled = body.facebook_enabled ? 1 : 0;
     if (body.facebook_url !== undefined) devSettings.facebook_url = String(body.facebook_url).trim();
     if (body.instagram_enabled !== undefined) devSettings.instagram_enabled = body.instagram_enabled ? 1 : 0;
@@ -1484,13 +1658,13 @@ async function startServer() {
 
   app.get('/api/auth/admin-status', (_req, res) => {
     const hasAdmin =
-      devAdmins.size > 0 || Array.from(devUsers.values()).some((u) => u.role === 'admin');
+      devAdmins.size > 0 || Array.from(devUsers.values()).some((u) => u.role === 'admin' || u.role === 'owner');
     res.json({ ok: true, setupRequired: !hasAdmin });
   });
 
   app.post('/api/admin/bootstrap', (req, res) => {
     const hasAdmin =
-      devAdmins.size > 0 || Array.from(devUsers.values()).some((u) => u.role === 'admin');
+      devAdmins.size > 0 || Array.from(devUsers.values()).some((u) => u.role === 'admin' || u.role === 'owner');
     if (hasAdmin) {
       res.status(403).json({ ok: false, error: 'Admin account is already configured.' });
       return;
@@ -1593,8 +1767,8 @@ async function startServer() {
         uid: 'admin1',
         email: 'admin@elmotam.com',
         name: 'خالد النمر (المالك)',
-        role: 'admin',
-        permissions: DEFAULT_PERMISSIONS_BY_ROLE.admin,
+        role: 'owner',
+        permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.owner, all: true },
         provider: 'email',
         displayNameSet: true,
         active: 1,
@@ -1900,15 +2074,16 @@ async function startServer() {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    let userObj = authUser;
+    let userObj: Record<string, any> = authUser;
     if (authUser.email) {
       const adminRec = devAdmins.get('admin1');
-      if (adminRec && adminRec.email === authUser.email.toLowerCase()) {
+      if ((adminRec && adminRec.email === authUser.email.toLowerCase()) || authUser.email.toLowerCase() === 'admin@elmotam.com') {
         userObj = {
-          uid: adminRec.id,
-          email: adminRec.email,
-          name: 'الإدارة',
-          role: 'admin',
+          uid: adminRec?.id || 'admin1',
+          email: adminRec?.email || 'admin@elmotam.com',
+          name: 'خالد النمر (المالك)',
+          role: 'owner',
+          permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.owner, all: true },
           provider: authUser.provider || 'email',
           whatsappNumber: '',
           displayNameSet: true,
@@ -1916,11 +2091,20 @@ async function startServer() {
       } else {
         const row = devUsers.get(authUser.email.toLowerCase());
         if (row) {
+          let parsedPerms = DEFAULT_PERMISSIONS_BY_ROLE[String(row.role || 'cashier').toLowerCase()] || DEFAULT_PERMISSIONS_BY_ROLE.customer;
+          if (row.permissions) {
+            try {
+              parsedPerms = typeof row.permissions === 'string' ? JSON.parse(row.permissions) : row.permissions;
+            } catch {}
+          }
           userObj = {
             uid: row.id,
             email: row.email,
             name: row.display_name || row.name || '',
             role: row.role,
+            branch: row.branch_id || '',
+            preferredBranchId: row.branch_id || '',
+            permissions: parsedPerms,
             provider: row.provider || 'email',
             whatsappNumber: row.whatsapp_number || '',
             displayNameSet: row.display_name_set === 1,
@@ -2037,6 +2221,101 @@ async function startServer() {
     res.json({ ok: true, received: true });
   });
 
+  app.post('/api/payment/fawry/create-session', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const amount = Number(body.amount || 0);
+      const orderCode = String(body.orderCode || `ORD-${Date.now()}`);
+      const customerName = String(body.customerName || 'Customer');
+      const customerEmail = String(body.customerEmail || 'customer@restaurant.local');
+      const customerPhone = String(body.customerPhone || '01000000000');
+
+      const merchantCode = process.env.FAWRY_MERCHANT_CODE || devAppConfig.paymentGateways?.fawry?.merchantCode || '';
+      const securityKey = process.env.FAWRY_SECURITY_KEY || devServerSecrets.get('fawry_security_key') || '';
+      const testMode = devAppConfig.paymentGateways?.fawry?.testMode !== false;
+
+      if (!merchantCode || !securityKey) {
+        const transactionRef = `FAWRY-SIM-${Date.now().toString().slice(-6)}`;
+        res.json({
+          ok: true,
+          simulated: true,
+          gateway: 'fawry',
+          transactionRef,
+          referenceNumber: transactionRef,
+          message: 'تمت محاكاة الدفع عبر فوري بنجاح (بوابة فوري غير مفعلة بالمفاتيح الحية بعد).',
+        });
+        return;
+      }
+
+      const origin = process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
+      const returnUrl = String(body.returnUrl || `${origin}/track?code=${encodeURIComponent(orderCode)}`);
+      const customerProfileId = String(body.customerId || customerPhone || 'guest');
+      const formattedPrice = Number(amount || 0).toFixed(2);
+      const signature = crypto
+        .createHash('sha256')
+        .update(`${merchantCode}${orderCode}${customerProfileId}${returnUrl}${orderCode}1${formattedPrice}${securityKey}`)
+        .digest('hex');
+
+      const chargeRequest = {
+        merchantCode,
+        merchantRefNum: orderCode,
+        customerMobile: customerPhone,
+        customerEmail,
+        customerName,
+        customerProfileId,
+        language: 'ar-eg',
+        chargeItems: [{ itemId: orderCode, description: `Order ${orderCode}`, price: Number(formattedPrice), quantity: 1 }],
+        returnUrl,
+        signature,
+      };
+      const fawryEndpoint = testMode
+        ? 'https://atfawry.fawry.com/fawrypay-api/api/payments/init'
+        : 'https://www.atfawry.com/fawrypay-api/api/payments/init';
+
+      try {
+        const fawryRes = await fetch(fawryEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(chargeRequest),
+        });
+        const fawryText = await fawryRes.text();
+        if (fawryRes.ok && fawryText.startsWith('http')) {
+          res.json({
+            ok: true,
+            simulated: false,
+            gateway: 'fawry',
+            checkoutUrl: fawryText.trim(),
+            transactionRef: `FAWRY-${orderCode}`,
+          });
+          return;
+        }
+      } catch {}
+
+      res.json({
+        ok: true,
+        simulated: true,
+        gateway: 'fawry',
+        chargeRequest,
+        transactionRef: `FAWRY-REF-${orderCode}`,
+        message: 'تم تجهيز طلب الدفع عبر فوري بنجاح.',
+      });
+    } catch (err: any) {
+      const transactionRef = `FAWRY-SIM-${Date.now().toString().slice(-6)}`;
+      res.json({
+        ok: true,
+        simulated: true,
+        gateway: 'fawry',
+        transactionRef,
+        error: err?.message,
+        message: 'تمت محاكاة جلسة فوري بنجاح (Fallback).',
+      });
+    }
+  });
+
+  app.post('/api/payment/fawry/webhook', (_req, res) => {
+    res.json({ ok: true, received: true });
+  });
+
   app.post('/api/auth/complete-profile', (req, res) => {
     const authUser = authenticate(req);
     if (!authUser) {
@@ -2094,21 +2373,38 @@ async function startServer() {
     let syncedUser = user;
     if (user.email && user.role !== 'guest' && user.provider !== 'token') {
       const adminRec = devAdmins.get('admin1');
-      if (adminRec && adminRec.email === user.email.toLowerCase()) {
-        syncedUser = { ...user, uid: adminRec.id, email: adminRec.email, role: 'admin', displayNameSet: true };
+      if ((adminRec && adminRec.email === user.email.toLowerCase()) || user.email.toLowerCase() === 'admin@elmotam.com') {
+        syncedUser = {
+          ...user,
+          uid: adminRec?.id || 'admin1',
+          email: adminRec?.email || 'admin@elmotam.com',
+          name: 'خالد النمر (المالك)',
+          role: 'owner',
+          permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.owner, all: true },
+          displayNameSet: true,
+        } as any;
       } else {
         const row = devUsers.get(user.email.toLowerCase());
         if (row) {
+          let parsedPerms = DEFAULT_PERMISSIONS_BY_ROLE[String(row.role || 'cashier').toLowerCase()] || DEFAULT_PERMISSIONS_BY_ROLE.customer;
+          if (row.permissions) {
+            try {
+              parsedPerms = typeof row.permissions === 'string' ? JSON.parse(row.permissions) : row.permissions;
+            } catch {}
+          }
           syncedUser = {
             ...user,
             uid: row.id,
             email: row.email,
             name: row.display_name || row.name || '',
             role: row.role,
+            branch: row.branch_id || '',
+            preferredBranchId: row.branch_id || '',
+            permissions: parsedPerms,
             provider: row.provider || 'email',
             whatsappNumber: row.whatsapp_number || '',
             displayNameSet: row.display_name_set === 1,
-          };
+          } as any;
         }
       }
     }
@@ -2223,9 +2519,9 @@ async function startServer() {
       let finalName = '';
       const whatsappNumber = existing?.whatsapp_number || '';
 
-      if ((adminRec && adminRec.email === email) || existing?.role === 'admin') {
+      if ((adminRec && adminRec.email === email) || existing?.role === 'admin' || existing?.role === 'owner') {
         uid = existing?.id || adminRec?.id || 'admin1';
-        role = 'admin';
+        role = existing?.role === 'admin' ? 'admin' : 'owner';
         displayNameSet = true;
         finalName = (existing?.display_name || existing?.name || 'الإدارة').trim();
       } else if (existing) {
@@ -2266,7 +2562,15 @@ async function startServer() {
         jwtSecret
       );
       const targetPath =
-        role === 'admin' ? '/admin' : role === 'cashier' || role === 'delivery' ? '/cashier' : '/menu';
+        role === 'admin' || role === 'owner'
+          ? '/admin'
+          : role === 'hall_cashier'
+            ? '/hall-cashier'
+            : role === 'delivery_cashier'
+              ? '/delivery-cashier'
+              : role === 'cashier' || role === 'delivery'
+                ? '/cashier'
+                : '/menu';
       const needsParam = role === 'customer' && !displayNameSet ? '&needs_name=1' : '';
       res.redirect(`${targetPath}?token=${encodeURIComponent(sessionToken)}${needsParam}`);
     } catch {
@@ -2472,7 +2776,156 @@ async function startServer() {
         }
       );
     }
-    res.json({ ok: true, branchId, tables_count: parsedCount });
+    persistDevTables();
+    res.json({ ok: true, success: true, branchId, tables_count: parsedCount });
+  });
+
+  // ========== D1-COMPATIBLE PRODUCTS & TABLES CRUD (/api/products, /api/tables) ==========
+  app.get('/api/products', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, success: true, products: devProducts });
+  });
+
+  app.post('/api/products', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح — يرجى تسجيل الدخول بحساب الإدارة.' });
+      return;
+    }
+    const role = String(authUser.role || '').toLowerCase();
+    if (role !== 'admin' && role !== 'owner' && authUser.provider !== 'token') {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط لحفظ الأصناف.' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const nameAr = String(body.name_ar ?? body.name ?? '').trim();
+    const nameEn = String(body.name_en ?? body.nameEn ?? '').trim();
+    const price = Number(body.price);
+    if (!nameAr) {
+      res.status(400).json({ ok: false, success: false, error: 'اسم الصنف بالعربي مطلوب.' });
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      res.status(400).json({ ok: false, success: false, error: 'سعر الصنف غير صالح.' });
+      return;
+    }
+    const id = String(body.id || '').trim() || `prd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const now = new Date().toISOString();
+    const product = {
+      id,
+      name: nameAr,
+      name_ar: nameAr,
+      nameEn,
+      name_en: nameEn,
+      desc: String(body.desc_ar ?? body.desc ?? '').trim(),
+      descEn: String(body.desc_en ?? body.descEn ?? '').trim(),
+      price,
+      cost: body.cost !== undefined && body.cost !== null && body.cost !== '' ? Number(body.cost) : undefined,
+      unit: body.unit ? String(body.unit).trim() : undefined,
+      category: String(body.category || 'mains').trim(),
+      image: String(body.image || '').trim(),
+      stockQuantity: Number.isFinite(Number(body.stockQuantity ?? body.stock_quantity))
+        ? Math.round(Number(body.stockQuantity ?? body.stock_quantity))
+        : -1,
+      isAvailable: body.isAvailable !== false && body.is_available !== 0,
+      active: body.active !== false && body.active !== 0,
+      pinnedBestSeller: Boolean(body.pinnedBestSeller || body.pinned_best_seller),
+      bogoOffer: Boolean(body.bogoOffer || body.bogo_offer),
+      updated_at: now,
+    };
+    const idx = devProducts.findIndex((p) => p.id === id);
+    if (idx >= 0) devProducts[idx] = product;
+    else devProducts.unshift(product);
+    persistDevProducts();
+    res.json({ ok: true, success: true, message: 'تم الحفظ بنجاح', product });
+  });
+
+  app.delete('/api/products/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح.' });
+      return;
+    }
+    const role = String(authUser.role || '').toLowerCase();
+    if (role !== 'admin' && role !== 'owner' && authUser.provider !== 'token') {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط.' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    const idx = devProducts.findIndex((p) => p.id === id);
+    if (idx >= 0) devProducts.splice(idx, 1);
+    persistDevProducts();
+    res.json({ ok: true, success: true, message: 'تم الحذف بنجاح', deleted: id });
+  });
+
+  app.post('/api/tables', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح — يرجى تسجيل الدخول.' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const items = Array.isArray(body.tables) ? body.tables : [body];
+    const now = new Date().toISOString();
+    for (const t of items) {
+      const branchId = String(t.branch_id || t.branchId || body.branchId || 'downtown').trim() || 'downtown';
+      const tableNumber = Math.round(Number(t.table_number ?? t.tableNumber ?? 0)) || 0;
+      const id = String(t.id || '').trim() || `tbl_${branchId}_${tableNumber || Date.now()}`;
+      const record = {
+        id,
+        name: String(t.name || (tableNumber ? `طاولة ${tableNumber}` : id)).trim(),
+        branch_id: branchId,
+        table_number: tableNumber,
+        seats: Number(t.seats) || 4,
+        location: String(t.location || 'indoor').trim(),
+        status: String(t.status || 'available').trim(),
+        opened_at: t.opened_at !== undefined ? String(t.opened_at || '') : '',
+        cashier_email: t.cashier_email !== undefined ? String(t.cashier_email || '') : '',
+        updated_at: now,
+      };
+      const idx = devTables.findIndex((x) => x.id === id);
+      if (idx >= 0) devTables[idx] = { ...devTables[idx], ...record };
+      else devTables.push(record);
+    }
+    persistDevTables();
+    res.json({ ok: true, success: true, message: 'تم الحفظ بنجاح', tables: devTables });
+  });
+
+  app.patch('/api/tables/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح — يرجى تسجيل الدخول.' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const now = new Date().toISOString();
+    const idx = devTables.findIndex((x) => x.id === id);
+    const existing = idx >= 0 ? devTables[idx] : null;
+    const branchId = String(body.branch_id || body.branchId || existing?.branch_id || 'downtown').trim();
+    const tableNumber = Number(body.table_number ?? body.tableNumber ?? existing?.table_number ?? 0) || 0;
+    const status = String(body.status || existing?.status || 'available').trim();
+    const record = {
+      id,
+      name: String(body.name || existing?.name || (tableNumber ? `طاولة ${tableNumber}` : id)).trim(),
+      branch_id: branchId,
+      table_number: tableNumber,
+      seats: Number(body.seats ?? existing?.seats ?? 4),
+      location: String(body.location ?? existing?.location ?? 'indoor'),
+      status,
+      opened_at:
+        body.opened_at !== undefined
+          ? String(body.opened_at || '')
+          : status === 'reserved' || status === 'occupied'
+          ? existing?.opened_at || now
+          : '',
+      cashier_email: String(body.cashier_email ?? existing?.cashier_email ?? authUser.email ?? ''),
+      updated_at: now,
+    };
+    if (idx >= 0) devTables[idx] = record;
+    else devTables.push(record);
+    persistDevTables();
+    res.json({ ok: true, success: true, message: 'تم الحفظ بنجاح', table: record });
   });
 
   // Reservations CRUD with Customer Isolation (403)
@@ -3262,7 +3715,15 @@ async function startServer() {
   app.get('/api/suite/public', (_req, res) => {
     res.json({
       ok: true,
-      settings: suiteStore.settings,
+      settings: {
+        ...suiteStore.settings,
+        restaurantName: devSettingsKv.restaurant_name || suiteStore.settings.restaurantName,
+        logoUrl: devSettingsKv.logo_url !== undefined && devSettingsKv.logo_url !== '' ? devSettingsKv.logo_url : suiteStore.settings.logoUrl,
+        whatsappSupport: devSettingsKv.whatsapp_number || suiteStore.settings.whatsappSupport,
+        whatsappReportPhone: devSettingsKv.whatsapp_number || suiteStore.settings.whatsappReportPhone,
+        instapayHandle: devSettingsKv.instapay_handle || suiteStore.settings.instapayHandle,
+        vodafoneCashNumber: devSettingsKv.vodafone_cash_number || suiteStore.settings.vodafoneCashNumber,
+      },
       branches: suiteStore.branches.filter((b: any) => b.active !== false),
       tables: posStore.tables.map((t: any) => ({ id: t.id, code: t.code, name: t.name, seats: t.seats, area: t.area, status: t.status })),
       bookedSlots: suiteStore.reservations
@@ -3692,8 +4153,16 @@ async function startServer() {
 
   app.post('/api/suite/settings', (req, res) => {
     if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
-    suiteStore.settings = { ...suiteStore.settings, ...(req.body || {}) };
+    const b = req.body || {};
+    suiteStore.settings = { ...suiteStore.settings, ...b };
     persistSuiteStore();
+    if (b.restaurantName !== undefined) devSettingsKv.restaurant_name = String(b.restaurantName || '').trim();
+    if (b.logoUrl !== undefined) devSettingsKv.logo_url = String(b.logoUrl || '').trim();
+    if (b.whatsappReportPhone !== undefined) devSettingsKv.whatsapp_number = String(b.whatsappReportPhone || '').trim();
+    if (b.instapayHandle !== undefined) devSettingsKv.instapay_handle = String(b.instapayHandle || '').trim();
+    if (b.vodafoneCashNumber !== undefined) devSettingsKv.vodafone_cash_number = String(b.vodafoneCashNumber || '').trim();
+    applySettingsKvToDev(devSettingsKv);
+    persistSettingsKv();
     res.json({ ok: true, settings: suiteStore.settings });
   });
 
@@ -3731,8 +4200,10 @@ async function startServer() {
     }
     const topItem = [...itemCounts.entries()].sort((a, b) => b[1] - a[1])[0];
     const topCashier = [...cashierSales.entries()].sort((a, b) => b[1] - a[1])[0];
+    const liveName = devSettingsKv.restaurant_name || suiteStore.settings.restaurantName || 'المطعم';
+    const livePhone = devSettingsKv.whatsapp_number || suiteStore.settings.whatsappReportPhone || '01034285561';
     const text = [
-      `تقرير اليوم - ${suiteStore.settings.restaurantName || 'المطعم'}:`,
+      `تقرير اليوم - ${liveName}:`,
       `مبيعات اليوم: ${Math.round(totalSales)}ج`,
       `عدد الاوردرات: ${hallCount + deliveryCount} (صالة ${hallCount} + دليفري ${deliveryCount})`,
       `احسن صنف: ${topItem ? `${topItem[0]} (${topItem[1]} قطعة)` : 'لا يوجد بعد'}`,
@@ -3740,7 +4211,7 @@ async function startServer() {
       `اجمالي الخصومات: ${Math.round(discountsTotal)}ج`,
       `اكتر كاشير مبيعا: ${topCashier ? topCashier[0] : 'لا يوجد بعد'}`,
     ].join('\n');
-    res.json({ ok: true, text, phone: suiteStore.settings.whatsappReportPhone || '01034285561', stats: { totalSales, hallCount, deliveryCount, voidsTotal, voidsItems, discountsTotal } });
+    res.json({ ok: true, text, phone: livePhone, stats: { totalSales, hallCount, deliveryCount, voidsTotal, voidsItems, discountsTotal } });
   });
 
   const httpServer = http.createServer(app);

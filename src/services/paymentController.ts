@@ -4,7 +4,7 @@ import { compressUploadedImage } from '../utils/imageCompression';
 import { apiFetch } from '../utils/apiAuth';
 
 export interface PaymentGatewayConfig {
-  provider: 'paymob' | 'kashier' | 'stripe' | null;
+  provider: 'paymob' | 'fawry' | null;
   isConfigured: boolean;
   defaultDeliveryFee: number;
   maxReceiptSizeBytes: number;
@@ -425,28 +425,41 @@ export function validateCheckoutForm(input: CheckoutValidationInput): string | n
 }
 
 export async function processOnlinePayment(
-  orderData: OnlinePaymentPayload
-): Promise<OnlinePaymentResult> {
+  orderData: OnlinePaymentPayload,
+  gateway: 'paymob' | 'fawry' = 'paymob'
+): Promise<OnlinePaymentResult & { checkoutUrl?: string; referenceNumber?: string; gateway: 'paymob' | 'fawry' }> {
+  const endpoint =
+    gateway === 'fawry'
+      ? '/api/payment/fawry/create-session'
+      : '/api/payment/paymob/create-session';
+  const gatewayLabel = gateway === 'fawry' ? 'Fawry Pay' : 'Paymob';
+  const fallbackPrefix = gateway === 'fawry' ? 'FAWRY' : 'PAYMOB';
+
   try {
-    const res = await apiFetch('/api/payment/paymob/create-session', {
+    const res = await apiFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(orderData),
     });
-    const data = await res.json() as any;
+    const data = (await res.json()) as any;
     if (res.ok && data.ok) {
       return {
         success: true,
         simulated: Boolean(data.simulated),
-        transactionRef: data.transactionRef || `PAYMOB-${Date.now()}`,
-        message: data.message || 'تم إنشاء جلسة الدفع عبر Paymob بنجاح.',
+        transactionRef: data.transactionRef || `${fallbackPrefix}-${Date.now()}`,
+        checkoutUrl: data.checkoutUrl,
+        referenceNumber: data.referenceNumber,
+        gateway,
+        message: data.message || `تم إنشاء جلسة الدفع عبر ${gatewayLabel} بنجاح.`,
       };
     }
-  } catch {}
+  } catch {
+    // fallback below
+  }
 
   return new Promise((resolve) => {
     setTimeout(() => {
-      const ref = `PAYMOB-SIM-${orderData.orderCode.replace('#', '')}-${Math.random()
+      const ref = `${fallbackPrefix}-SIM-${orderData.orderCode.replace('#', '')}-${Math.random()
         .toString(36)
         .slice(2, 6)
         .toUpperCase()}`;
@@ -454,8 +467,9 @@ export async function processOnlinePayment(
         success: true,
         simulated: true,
         transactionRef: ref,
-        message: 'تمت محاكاة بوابة Paymob بنجاح (وضع تجريبي).',
+        gateway,
+        message: `تمت محاكاة بوابة ${gatewayLabel} بنجاح (وضع تجريبي).`,
       });
-    }, 1200);
+    }, 600);
   });
 }

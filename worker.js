@@ -59,6 +59,17 @@ const DEFAULT_ROLE_PERMISSIONS = {
     paymentGateways: true,
     deliveryZones: true,
   },
+  owner: {
+    menu: true,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: true,
+    settings: true,
+    reviews: true,
+    paymentGateways: true,
+    deliveryZones: true,
+  },
 };
 
 const DEFAULT_PERMISSIONS_BY_ROLE = {
@@ -105,11 +116,6 @@ const DEFAULT_PAYMENT_GATEWAYS = {
   vodafone_cash: true,
   instapay: true,
   online_card: true,
-  kashier: {
-    enabled: false,
-    merchantId: '',
-    testMode: true,
-  },
   paymob: {
     enabled: false,
     iframeId: '',
@@ -644,11 +650,11 @@ async function readAppConfig(db) {
         delivery: { ...DEFAULT_ROLE_PERMISSIONS.delivery, ...(parsed.rolePermissions?.delivery || {}) },
         cashier: { ...DEFAULT_ROLE_PERMISSIONS.cashier, ...(parsed.rolePermissions?.cashier || {}) },
         admin: { ...DEFAULT_ROLE_PERMISSIONS.admin, ...(parsed.rolePermissions?.admin || {}) },
+        owner: { ...DEFAULT_ROLE_PERMISSIONS.owner, ...(parsed.rolePermissions?.owner || {}) },
       },
       paymentGateways: {
         ...DEFAULT_PAYMENT_GATEWAYS,
         ...(parsed.paymentGateways || {}),
-        kashier: { ...DEFAULT_PAYMENT_GATEWAYS.kashier, ...(parsed.paymentGateways?.kashier || {}) },
         paymob: { ...DEFAULT_PAYMENT_GATEWAYS.paymob, ...(parsed.paymentGateways?.paymob || {}) },
         fawry: { ...DEFAULT_PAYMENT_GATEWAYS.fawry, ...(parsed.paymentGateways?.fawry || {}) },
       },
@@ -709,7 +715,7 @@ async function hasAnyAdminAccount(env) {
     await ensureAdminsTable(env);
     const adminRow = await env.DB.prepare('SELECT id FROM admins LIMIT 1').first();
     if (adminRow) return true;
-    const userAdmin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").first();
+    const userAdmin = await env.DB.prepare("SELECT id FROM users WHERE role IN ('admin', 'owner') LIMIT 1").first();
     return Boolean(userAdmin);
   } catch {
     return false;
@@ -722,7 +728,7 @@ async function resolveAdminEmail(env) {
       await ensureAdminsTable(env);
       const adminRow = await env.DB.prepare('SELECT email FROM admins LIMIT 1').first();
       if (adminRow?.email) return String(adminRow.email).trim().toLowerCase();
-      const userAdmin = await env.DB.prepare("SELECT email FROM users WHERE role = 'admin' LIMIT 1").first();
+      const userAdmin = await env.DB.prepare("SELECT email FROM users WHERE role IN ('admin', 'owner') LIMIT 1").first();
       if (userAdmin?.email) return String(userAdmin.email).trim().toLowerCase();
     } catch {
       // ignore
@@ -782,18 +788,19 @@ async function authenticateRequest(request, env, allowGraceSeconds = 0) {
 
 async function isAuthorizedAdmin(request, env) {
   const user = await authenticateRequest(request, env);
-  return Boolean(user && user.role === 'admin');
+  return Boolean(user && (user.role === 'admin' || user.role === 'owner'));
 }
 
 async function checkRolePermission(db, authUser, sectionKey) {
   if (!authUser) return false;
   if (authUser.provider === 'token') return true;
   if (authUser.role === 'customer' || authUser.role === 'guest') return false;
+  if (authUser.role === 'owner') return true;
   if (authUser.role === 'admin' && sectionKey === 'settings') return true;
   const config = await readAppConfig(db);
   const matrix = config.rolePermissions || DEFAULT_ROLE_PERMISSIONS;
   const roleEntry = matrix[authUser.role];
-  if (!roleEntry) return authUser.role === 'admin';
+  if (!roleEntry) return authUser.role === 'admin' || authUser.role === 'owner';
   return Boolean(roleEntry[sectionKey]);
 }
 
@@ -1287,13 +1294,13 @@ export default {
                 delivery: { ...current.rolePermissions.delivery, ...(body.rolePermissions.delivery || {}) },
                 cashier: { ...current.rolePermissions.cashier, ...(body.rolePermissions.cashier || {}) },
                 admin: { ...current.rolePermissions.admin, ...(body.rolePermissions.admin || {}) },
+                owner: { ...DEFAULT_ROLE_PERMISSIONS.owner, ...(current.rolePermissions.owner || {}), ...(body.rolePermissions.owner || {}) },
               }
             : current.rolePermissions,
           paymentGateways: body?.paymentGateways
             ? {
                 ...current.paymentGateways,
                 ...body.paymentGateways,
-                kashier: { ...current.paymentGateways.kashier, ...(body.paymentGateways.kashier || {}) },
                 paymob: { ...current.paymentGateways.paymob, ...(body.paymentGateways.paymob || {}) },
                 fawry: { ...current.paymentGateways.fawry, ...(body.paymentGateways.fawry || {}) },
               }
@@ -1465,8 +1472,8 @@ export default {
             uid: 'admin1',
             email: 'admin@elmotam.com',
             name: 'خالد النمر (المالك)',
-            role: 'admin',
-            permissions: DEFAULT_ROLE_PERMISSIONS.admin,
+            role: 'owner',
+            permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.owner, all: true },
             provider: 'email',
             displayNameSet: true,
           };
@@ -1749,16 +1756,17 @@ export default {
         const customerEmail = String(body.customerEmail || 'customer@restaurant.local');
         const customerPhone = String(body.customerPhone || '01000000000');
 
-        const apiKey = env.PAYMOB_API_KEY || '';
+        let apiKey = env.PAYMOB_API_KEY || '';
         let integrationId = '0';
         let iframeId = '0';
         if (env.DB) {
           try {
-            const sRow = await env.DB.prepare("SELECT settings_json FROM app_config WHERE id = 'main'").first();
-            if (sRow?.settings_json) {
-              const parsed = JSON.parse(sRow.settings_json);
-              integrationId = parsed.paymentGateways?.paymob?.integrationId || '0';
-              iframeId = parsed.paymentGateways?.paymob?.iframeId || '0';
+            const cfg = await readAppConfig(env.DB);
+            integrationId = cfg.paymentGateways?.paymob?.integrationId || '0';
+            iframeId = cfg.paymentGateways?.paymob?.iframeId || '0';
+            if (!apiKey) {
+              const secRow = await env.DB.prepare("SELECT value FROM server_secrets WHERE key = 'paymob_api_key'").first();
+              if (secRow?.value) apiKey = String(secRow.value).trim();
             }
           } catch {}
         }
@@ -1850,6 +1858,100 @@ export default {
         return jsonResponse({ ok: true, received: true });
       }
 
+      if (pathname === '/api/payment/fawry/create-session' && request.method === 'POST') {
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const amount = Number(body.amount || 0);
+        const orderCode = String(body.orderCode || `ORD-${Date.now()}`);
+        const customerName = String(body.customerName || 'Customer');
+        const customerEmail = String(body.customerEmail || 'customer@restaurant.local');
+        const customerPhone = String(body.customerPhone || '01000000000');
+
+        let merchantCode = env.FAWRY_MERCHANT_CODE || '';
+        let securityKey = env.FAWRY_SECURITY_KEY || '';
+        let testMode = true;
+        if (env.DB) {
+          try {
+            const cfg = await readAppConfig(env.DB);
+            merchantCode = merchantCode || cfg.paymentGateways?.fawry?.merchantCode || '';
+            testMode = cfg.paymentGateways?.fawry?.testMode !== false;
+            if (!securityKey) {
+              const secRow = await env.DB.prepare("SELECT value FROM server_secrets WHERE key = 'fawry_security_key'").first();
+              if (secRow?.value) securityKey = String(secRow.value).trim();
+            }
+          } catch {}
+        }
+
+        if (!merchantCode || !securityKey) {
+          const transactionRef = `FAWRY-SIM-${Date.now().toString().slice(-6)}`;
+          return jsonResponse({
+            ok: true,
+            simulated: true,
+            gateway: 'fawry',
+            transactionRef,
+            referenceNumber: transactionRef,
+            message: 'تمت محاكاة الدفع عبر فوري (بوابة فوري غير مفعلة بالمفاتيح الحية بعد).',
+          });
+        }
+
+        const returnUrl = String(body.returnUrl || `${url.origin}/track?code=${encodeURIComponent(orderCode)}`);
+        const customerProfileId = String(body.customerId || customerPhone || 'guest');
+        const formattedPrice = Number(amount || 0).toFixed(2);
+        const signatureInput = `${merchantCode}${orderCode}${customerProfileId}${returnUrl}${orderCode}1${formattedPrice}${securityKey}`;
+        const signature = await sha256Hex(signatureInput);
+        const fawryEndpoint = testMode
+          ? 'https://atfawry.fawry.com/fawrypay-api/api/payments/init'
+          : 'https://www.atfawry.com/fawrypay-api/api/payments/init';
+
+        const chargeRequest = {
+          merchantCode,
+          merchantRefNum: orderCode,
+          customerMobile: customerPhone,
+          customerEmail,
+          customerName,
+          customerProfileId,
+          language: 'ar-eg',
+          chargeItems: [{ itemId: orderCode, description: `Order ${orderCode}`, price: Number(formattedPrice), quantity: 1 }],
+          returnUrl,
+          signature,
+        };
+
+        try {
+          const fawryRes = await fetch(fawryEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(chargeRequest),
+          });
+          const fawryText = await fawryRes.text();
+          if (fawryRes.ok && fawryText.startsWith('http')) {
+            return jsonResponse({
+              ok: true,
+              simulated: false,
+              gateway: 'fawry',
+              checkoutUrl: fawryText.trim(),
+              transactionRef: `FAWRY-${orderCode}`,
+            });
+          }
+        } catch {}
+
+        return jsonResponse({
+          ok: true,
+          simulated: true,
+          gateway: 'fawry',
+          chargeRequest,
+          transactionRef: `FAWRY-REF-${orderCode}`,
+          message: 'تم تجهيز طلب الدفع عبر فوري بنجاح.',
+        });
+      }
+
+      if (pathname === '/api/payment/fawry/webhook' && request.method === 'POST') {
+        return jsonResponse({ ok: true, received: true });
+      }
+
       if (pathname === '/api/auth/refresh' && request.method === 'POST') {
         const authUser = await authenticateRequest(request, env, 60 * 60 * 24 * 30);
         if (!authUser) {
@@ -1868,7 +1970,7 @@ export default {
                   .first()
               : null;
             const row = await env.DB.prepare(
-              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE id = ? OR lower(email) = ?'
+              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, branch_id, permissions, provider FROM users WHERE id = ? OR lower(email) = ?'
             )
               .bind(authUser.uid, (authUser.email || '').toLowerCase())
               .first();
@@ -1876,18 +1978,23 @@ export default {
               userObj = {
                 uid: adminMatch.id || authUser.uid,
                 email: adminMatch.email || authUser.email,
-                name: 'الإدارة',
-                role: 'admin',
+                name: 'خالد النمر (المالك)',
+                role: 'owner',
+                permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.owner, all: true },
                 provider: authUser.provider || 'email',
                 whatsappNumber: row?.whatsapp_number || '',
                 displayNameSet: true,
               };
             } else if (row) {
+              const resolvedRole = String(row.role || authUser.role || 'customer').toLowerCase();
               userObj = {
                 uid: row.id,
                 email: row.email,
                 name: row.display_name || row.name || '',
-                role: row.role || authUser.role,
+                role: resolvedRole,
+                branch: row.branch_id || '',
+                preferredBranchId: row.branch_id || '',
+                permissions: safeParsePermissions(row.permissions, resolvedRole),
                 provider: row.provider || authUser.provider,
                 whatsappNumber: row.whatsapp_number || '',
                 displayNameSet: row.display_name_set === 1,
@@ -1968,7 +2075,7 @@ export default {
                   .first()
               : null;
             const row = await env.DB.prepare(
-              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, provider FROM users WHERE id = ? OR lower(email) = ?'
+              'SELECT id, email, name, display_name, display_name_set, whatsapp_number, role, branch_id, permissions, provider FROM users WHERE id = ? OR lower(email) = ?'
             )
               .bind(user.uid, (user.email || '').toLowerCase())
               .first();
@@ -1977,16 +2084,21 @@ export default {
                 ...user,
                 uid: adminMatch.id || user.uid,
                 email: adminMatch.email || user.email,
-                role: 'admin',
+                role: 'owner',
+                permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE.owner, all: true },
                 displayNameSet: true,
               };
             } else if (row) {
+              const resolvedRole = String(row.role || user.role || 'customer').toLowerCase();
               syncedUser = {
                 ...user,
                 uid: row.id,
                 email: row.email,
                 name: row.display_name || row.name || '',
-                role: row.role || user.role,
+                role: resolvedRole,
+                branch: row.branch_id || '',
+                preferredBranchId: row.branch_id || '',
+                permissions: safeParsePermissions(row.permissions, resolvedRole),
                 provider: row.provider || user.provider,
                 whatsappNumber: row.whatsapp_number || '',
                 displayNameSet: row.display_name_set === 1,
@@ -2002,7 +2114,7 @@ export default {
       // 4c. Admin Account Credentials Read & Update
       if (pathname === '/api/admin/credentials' && request.method === 'GET') {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || authUser.role !== 'admin') {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner')) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
         const resolved = await resolveAdminEmail(env);
@@ -2011,7 +2123,7 @@ export default {
 
       if (pathname === '/api/admin/change-credentials' && request.method === 'POST') {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || authUser.role !== 'admin') {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner')) {
           return jsonResponse({ ok: false, success: false, error: 'Unauthorized' }, 401);
         }
         if (!env.DB) {
@@ -2056,7 +2168,7 @@ export default {
           .bind((authUser.email || '').toLowerCase())
           .first();
         const existingUserAdmin = await env.DB.prepare(
-          "SELECT id, email, password_hash, password_salt FROM users WHERE role = 'admin' AND (id = ? OR lower(email) = ?)"
+          "SELECT id, email, password_hash, password_salt FROM users WHERE role IN ('admin', 'owner') AND (id = ? OR lower(email) = ?)"
         )
           .bind(authUser.uid, (authUser.email || '').toLowerCase())
           .first();
@@ -2218,9 +2330,9 @@ export default {
               .bind(email)
               .first();
 
-            if (adminMatch || existing?.role === 'admin') {
+            if (adminMatch || existing?.role === 'admin' || existing?.role === 'owner') {
               uid = existing?.id || adminMatch?.id || 'admin1';
-              role = 'admin';
+              role = existing?.role === 'admin' ? 'admin' : 'owner';
               displayNameSet = true;
               finalName = (existing?.display_name || existing?.name || 'الإدارة').trim();
               whatsappNumber = existing?.whatsapp_number || '';
@@ -2267,7 +2379,15 @@ export default {
         );
 
         const targetPath =
-          role === 'admin' ? '/admin' : role === 'cashier' || role === 'delivery' ? '/cashier' : '/menu';
+          role === 'admin' || role === 'owner'
+            ? '/admin'
+            : role === 'hall_cashier'
+              ? '/hall-cashier'
+              : role === 'delivery_cashier'
+                ? '/delivery-cashier'
+                : role === 'cashier' || role === 'delivery'
+                  ? '/cashier'
+                  : '/menu';
         const redirectTarget = new URL(`${targetPath}?token=${encodeURIComponent(sessionToken)}`, request.url);
         if (role === 'customer' && !displayNameSet) {
           redirectTarget.searchParams.set('needs_name', '1');
@@ -2726,8 +2846,7 @@ export default {
             cash: pg.cash !== false,
             vodafone_cash: pg.vodafone_cash !== false,
             instapay: pg.instapay !== false,
-            online_card: Boolean(pg.online_card || pg.kashier?.enabled || pg.paymob?.enabled || pg.fawry?.enabled),
-            kashier: { enabled: Boolean(pg.kashier?.enabled), testMode: Boolean(pg.kashier?.testMode) },
+            online_card: Boolean(pg.online_card || pg.paymob?.enabled || pg.fawry?.enabled),
             paymob: { enabled: Boolean(pg.paymob?.enabled), testMode: Boolean(pg.paymob?.testMode) },
             fawry: { enabled: Boolean(pg.fawry?.enabled), testMode: Boolean(pg.fawry?.testMode) },
           },
@@ -2752,8 +2871,6 @@ export default {
           ok: true,
           gateways: config.paymentGateways || DEFAULT_PAYMENT_GATEWAYS,
           secretsConfigured: {
-            kashierApiKey: secretKeys.has('kashier_api_key'),
-            kashierSecret: secretKeys.has('kashier_secret'),
             paymobApiKey: secretKeys.has('paymob_api_key'),
             paymobHmac: secretKeys.has('paymob_hmac'),
             fawrySecurityKey: secretKeys.has('fawry_security_key'),
@@ -2783,14 +2900,6 @@ export default {
           vodafone_cash: body.vodafone_cash !== undefined ? Boolean(body.vodafone_cash) : pg.vodafone_cash,
           instapay: body.instapay !== undefined ? Boolean(body.instapay) : pg.instapay,
           online_card: body.online_card !== undefined ? Boolean(body.online_card) : pg.online_card,
-          kashier: {
-            enabled: body.kashier?.enabled !== undefined ? Boolean(body.kashier.enabled) : pg.kashier.enabled,
-            merchantId:
-              body.kashier?.merchantId !== undefined
-                ? String(body.kashier.merchantId).trim()
-                : pg.kashier.merchantId,
-            testMode: body.kashier?.testMode !== undefined ? Boolean(body.kashier.testMode) : pg.kashier.testMode,
-          },
           paymob: {
             enabled: body.paymob?.enabled !== undefined ? Boolean(body.paymob.enabled) : pg.paymob.enabled,
             iframeId:
@@ -2815,8 +2924,6 @@ export default {
 
         // Store secret keys ONLY in D1 server_secrets, never return raw values
         const secretPairs = [
-          ['kashier_api_key', body.kashier?.apiKey],
-          ['kashier_secret', body.kashier?.secretKey],
           ['paymob_api_key', body.paymob?.apiKey],
           ['paymob_hmac', body.paymob?.hmac],
           ['fawry_security_key', body.fawry?.securityKey],
@@ -2840,8 +2947,6 @@ export default {
           ok: true,
           gateways: nextGateways,
           secretsConfigured: {
-            kashierApiKey: secretKeys.has('kashier_api_key'),
-            kashierSecret: secretKeys.has('kashier_secret'),
             paymobApiKey: secretKeys.has('paymob_api_key'),
             paymobHmac: secretKeys.has('paymob_hmac'),
             fawrySecurityKey: secretKeys.has('fawry_security_key'),

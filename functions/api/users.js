@@ -193,6 +193,7 @@ async function ensureUsersTable(db) {
   await safeAlter(db, "ALTER TABLE users ADD COLUMN password_salt TEXT DEFAULT ''");
   await safeAlter(db, "ALTER TABLE users ADD COLUMN display_name TEXT");
   await safeAlter(db, "ALTER TABLE users ADD COLUMN display_name_set INTEGER DEFAULT 1");
+  await safeAlter(db, "ALTER TABLE users ADD COLUMN branch TEXT DEFAULT ''");
   await safeAlter(db, "ALTER TABLE users ADD COLUMN branch_id TEXT DEFAULT ''");
   await safeAlter(db, "ALTER TABLE users ADD COLUMN permissions TEXT DEFAULT '{}'");
   await safeAlter(db, "ALTER TABLE users ADD COLUMN provider TEXT DEFAULT 'email'");

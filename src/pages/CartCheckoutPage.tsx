@@ -115,6 +115,7 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const [receiptError, setReceiptError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const [selectedOnlineGateway, setSelectedOnlineGateway] = useState<'paymob' | 'fawry'>('paymob');
   const [simulatingGateway, setSimulatingGateway] = useState(false);
   const [gatewaySimResult, setGatewaySimResult] = useState<{
     transactionRef: string;
@@ -245,10 +246,9 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const instaPayNumber = restaurantSettings.instaPayNumber || BRAND.instaPayNumber;
   const gwConfig = restaurantSettings.paymentGateways;
   const activeOnlineGateways = [
-    gwConfig?.kashier?.enabled ? { id: 'kashier', label: 'Kashier', test: gwConfig.kashier.testMode } : null,
-    gwConfig?.paymob?.enabled ? { id: 'paymob', label: 'Paymob', test: gwConfig.paymob.testMode } : null,
-    gwConfig?.fawry?.enabled ? { id: 'fawry', label: 'Fawry', test: gwConfig.fawry.testMode } : null,
-  ].filter(Boolean) as { id: string; label: string; test: boolean }[];
+    gwConfig?.paymob?.enabled ? { id: 'paymob' as const, label: 'Paymob (باي موب)', test: gwConfig.paymob.testMode } : null,
+    gwConfig?.fawry?.enabled ? { id: 'fawry' as const, label: 'Fawry (فوري)', test: gwConfig.fawry.testMode } : null,
+  ].filter(Boolean) as { id: 'paymob' | 'fawry'; label: string; test: boolean }[];
 
   const handleApplyCoupon = () => {
     setCouponError('');
@@ -466,15 +466,22 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
   const handleSimulateGateway = async () => {
     setSimulatingGateway(true);
     setGatewaySimResult(null);
-    const result = await processOnlinePayment({
-      orderCode: 'PREVIEW',
-      amount: totals.total,
-      currency: 'EGP',
-      customerName: customerName || currentUser?.name || savedCustomerProfile?.name || 'Guest Customer',
-      customerEmail: currentUser?.email || 'guest@alnimr.eg',
-      customerPhone: phone || '01000000000',
-      branchId,
-    });
+    const gwToUse: 'paymob' | 'fawry' =
+      activeOnlineGateways.find((g) => g.id === selectedOnlineGateway)?.id ||
+      activeOnlineGateways[0]?.id ||
+      selectedOnlineGateway;
+    const result = await processOnlinePayment(
+      {
+        orderCode: 'PREVIEW',
+        amount: totals.total,
+        currency: 'EGP',
+        customerName: customerName || currentUser?.name || savedCustomerProfile?.name || 'Guest Customer',
+        customerEmail: currentUser?.email || 'guest@alnimr.eg',
+        customerPhone: phone || '01000000000',
+        branchId,
+      },
+      gwToUse
+    );
     setSimulatingGateway(false);
     setGatewaySimResult({
       transactionRef: result.transactionRef,
@@ -534,16 +541,28 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
     let gatewayRef = gatewaySimResult?.transactionRef;
 
     if (paymentMethod === 'online_card') {
-      setSubmitPhase(t('جاري تجهيز جلسة الدفع الإلكتروني...', 'Preparing payment gateway session...'));
-      const gwRes = await processOnlinePayment({
-        orderCode: `ORD-${String(Date.now()).slice(-4)}`,
-        amount: totals.total,
-        currency: 'EGP',
-        customerName,
-        customerEmail: currentUser?.email || 'guest@restaurant.local',
-        customerPhone: phone,
-        branchId,
-      });
+      const gwToUse: 'paymob' | 'fawry' =
+        activeOnlineGateways.find((g) => g.id === selectedOnlineGateway)?.id ||
+        activeOnlineGateways[0]?.id ||
+        selectedOnlineGateway;
+      setSubmitPhase(
+        t(
+          `جاري تجهيز جلسة الدفع الإلكتروني (${gwToUse === 'fawry' ? 'فوري' : 'Paymob'})...`,
+          `Preparing ${gwToUse === 'fawry' ? 'Fawry' : 'Paymob'} payment session...`
+        )
+      );
+      const gwRes = await processOnlinePayment(
+        {
+          orderCode: `ORD-${String(Date.now()).slice(-4)}`,
+          amount: totals.total,
+          currency: 'EGP',
+          customerName,
+          customerEmail: currentUser?.email || 'guest@restaurant.local',
+          customerPhone: phone,
+          branchId,
+        },
+        gwToUse
+      );
       gatewayRef = gwRes.transactionRef;
     }
 
@@ -1418,8 +1437,8 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                             `Active Gateways: ${activeOnlineGateways.map((g) => g.label).join(' / ')}`
                           )
                         : t(
-                            'بوابة الدفع الإلكتروني بالبطاقة (Kashier / Paymob / Fawry)',
-                            'Online Card Payment Gateway (Kashier / Paymob / Fawry)'
+                            'بوابة الدفع الإلكتروني بالبطاقة (Paymob / Fawry)',
+                            'Online Card Payment Gateway (Paymob / Fawry)'
                           )}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-[#12100E]/70">
@@ -1428,18 +1447,28 @@ export default function CartCheckoutPage({ onNavigate, onOpenAuth }: CartCheckou
                         'For security, card numbers and CVV are never entered or stored in this app.'
                       )}
                     </p>
-                    {activeOnlineGateways.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {activeOnlineGateways.map((g) => (
-                          <span
-                            key={g.id}
-                            className="rounded-lg border border-[#D4A43A]/40 bg-white px-2.5 py-1 text-[11px] font-black text-[#12100E]"
-                          >
-                            {g.label} {g.test ? `(${t('تجريبي', 'Test')})` : `(${t('مباشر', 'Live')})`}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {(activeOnlineGateways.length > 0
+                        ? activeOnlineGateways
+                        : [
+                            { id: 'paymob' as const, label: 'Paymob (باي موب)', test: true },
+                            { id: 'fawry' as const, label: 'Fawry (فوري)', test: true },
+                          ]
+                      ).map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => setSelectedOnlineGateway(g.id)}
+                          className={`rounded-lg border px-3 py-1.5 text-[11px] font-black transition ${
+                            selectedOnlineGateway === g.id
+                              ? 'border-[#0D0C0B] bg-[#0D0C0B] text-[#D4A43A]'
+                              : 'border-[#D4A43A]/40 bg-white text-[#12100E]'
+                          }`}
+                        >
+                          {g.label} {g.test ? `(${t('تجريبي', 'Test')})` : `(${t('مباشر', 'Live')})`}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 

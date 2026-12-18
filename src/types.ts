@@ -1,4 +1,5 @@
 export type UserRole =
+  | 'owner'
   | 'customer'
   | 'cashier'
   | 'delivery'
@@ -35,6 +36,7 @@ export type RolePermissionsMatrix = {
   delivery: Record<RoleSectionKey, boolean>;
   cashier: Record<RoleSectionKey, boolean>;
   admin: Record<RoleSectionKey, boolean>;
+  owner?: Record<RoleSectionKey, boolean>;
   accountant?: Record<RoleSectionKey, boolean>;
   sales?: Record<RoleSectionKey, boolean>;
   warehouse?: Record<RoleSectionKey, boolean>;
@@ -45,11 +47,6 @@ export interface PaymentGatewaysConfig {
   vodafone_cash: boolean;
   instapay: boolean;
   online_card: boolean;
-  kashier: {
-    enabled: boolean;
-    merchantId: string;
-    testMode: boolean;
-  };
   paymob: {
     enabled: boolean;
     iframeId: string;

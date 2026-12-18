@@ -26,6 +26,7 @@ export default function AdminLoginPage({ portalType, onNavigate }: AdminLoginPag
     if (!currentUser) return;
     if (
       currentUser.role === 'admin' ||
+      currentUser.role === 'owner' ||
       hasPermission(currentUser, 'editMenu') ||
       hasPermission(currentUser, 'viewReports')
     ) {

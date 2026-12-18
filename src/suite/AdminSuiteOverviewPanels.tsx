@@ -29,6 +29,7 @@ import {
   saveSuiteSettings,
 } from './suiteApi';
 import { DEFAULT_SUITE_SETTINGS, SuiteSettings, SuiteState } from './suiteTypes';
+import { fetchDbSettings, saveDbSettings } from '../utils/settingsApi';
 
 function useSuiteData() {
   const [state, setState] = useState<SuiteState | null>(null);
@@ -346,18 +347,64 @@ export function AdminWhatsappBackupSettingsPanel() {
   const { state: pos } = usePosData(true);
   const [draft, setDraft] = useState<SuiteSettings>(DEFAULT_SUITE_SETTINGS);
   const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
   const [reportText, setReportText] = useState('');
   const [reportPhone, setReportPhone] = useState('01034285561');
   const [showQrSheet, setShowQrSheet] = useState(false);
 
   useEffect(() => {
-    if (state?.settings) setDraft({ ...DEFAULT_SUITE_SETTINGS, ...state.settings });
+    if (state?.settings) setDraft((prev) => ({ ...prev, ...DEFAULT_SUITE_SETTINGS, ...state.settings }));
   }, [state?.settings]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDbSettings().then((res) => {
+      if (cancelled || !res.ok || !res.settings) return;
+      const s = res.settings;
+      setDraft((prev) => ({
+        ...prev,
+        restaurantName: s.restaurant_name || prev.restaurantName,
+        logoUrl: s.logo_url !== undefined ? s.logo_url : prev.logoUrl,
+        whatsappReportPhone: s.whatsapp_number || prev.whatsappReportPhone,
+        whatsappSupport: s.whatsapp_number || prev.whatsappSupport,
+        instapayHandle: s.instapay_handle || prev.instapayHandle,
+        vodafoneCashNumber: s.vodafone_cash_number || prev.vodafoneCashNumber,
+      }));
+      if (s.whatsapp_number) setReportPhone(s.whatsapp_number);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const r = await saveSuiteSettings(draft);
-    if (r.ok) { setMsg('✅ تم حفظ الإعدادات بنجاح'); refresh(); setTimeout(() => setMsg(''), 3000); }
+    setMsg('');
+    setErr('');
+    setSaving(true);
+    try {
+      const [dbRes, suiteRes] = await Promise.all([
+        saveDbSettings({
+          whatsapp_number: draft.whatsappReportPhone.trim(),
+          restaurant_name: draft.restaurantName.trim(),
+          logo_url: draft.logoUrl.trim(),
+          instapay_handle: draft.instapayHandle.trim(),
+          vodafone_cash_number: draft.vodafoneCashNumber.trim(),
+        }),
+        saveSuiteSettings(draft),
+      ]);
+      if (!dbRes.ok || !suiteRes.ok) {
+        setErr(dbRes.error || suiteRes.error || 'تعذر حفظ الإعدادات في قاعدة البيانات.');
+        return;
+      }
+      setReportPhone(draft.whatsappReportPhone.trim() || reportPhone);
+      setMsg('تم الحفظ بنجاح');
+      refresh();
+      setTimeout(() => setMsg(''), 3000);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleLoadReport = async () => {
@@ -371,6 +418,7 @@ export function AdminWhatsappBackupSettingsPanel() {
   return (
     <div className="space-y-6">
       {msg && <p className="rounded-xl bg-[#1B6B3A]/10 px-4 py-2 text-xs font-black text-[#1B6B3A]">{msg}</p>}
+      {err && <p className="rounded-xl bg-[#9E1C22]/10 px-4 py-2 text-xs font-black text-[#9E1C22]">{err}</p>}
 
       {/* Settings Form */}
       <form onSubmit={handleSave} className="space-y-4 rounded-2xl border border-[#D4A43A]/40 bg-[#FFFDF9] p-5">
@@ -414,8 +462,8 @@ export function AdminWhatsappBackupSettingsPanel() {
             تفعيل التقرير اليومي على واتساب
           </label>
         </div>
-        <button type="submit" className="rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-black text-[#D4A43A]">
-          حفظ الإعدادات
+        <button type="submit" disabled={saving} className="rounded-xl bg-[#0D0C0B] px-6 py-2.5 text-xs font-black text-[#D4A43A] disabled:opacity-60">
+          {saving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
         </button>
       </form>
 

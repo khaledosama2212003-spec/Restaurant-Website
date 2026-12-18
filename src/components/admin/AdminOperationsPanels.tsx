@@ -40,6 +40,13 @@ import {
 } from '../../types';
 import { apiFetch, safeReadJson } from '../../utils/apiAuth';
 import {
+  AppDbSettings,
+  DEFAULT_DB_SETTINGS,
+  fetchDbSettings,
+  saveDbSettings,
+} from '../../utils/settingsApi';
+import { updateTableInDb } from '../../utils/d1Api';
+import {
   DEFAULT_POS_PERMISSIONS_BY_ROLE,
   PosUserPermissions,
   resolvePosPermissions,
@@ -238,14 +245,19 @@ export function AdminTablesPanel() {
             <button
               type="button"
               onClick={async () => {
+                setTablesError('');
                 const partial = {
                   requireTableDeposit: depositOn,
                   tableDepositAmount: Math.max(0, Number(depositAmt) || 0),
                   depositCustomMessage: depositCustomMessage.trim() || 'برجاء تحويل العربون لتأكيد الحجز',
                 };
+                const saveRes = await saveConfigToServer(partial);
+                if (!saveRes.ok) {
+                  setTablesError(saveRes.error || t('تعذر حفظ إعدادات العربون على الخادم.', 'Failed to save deposit settings.'));
+                  return;
+                }
                 updateRestaurantSettings(partial);
-                await saveConfigToServer(partial);
-                setSavedMsg(t('تم حفظ إعدادات العربون.', 'Deposit settings saved.'));
+                setSavedMsg(t('تم الحفظ بنجاح', 'Deposit settings saved.'));
                 window.setTimeout(() => setSavedMsg(''), 2500);
               }}
               className="rounded-xl bg-[#D4A43A] px-4 py-2 text-xs font-black text-[#0D0C0B]"
@@ -280,11 +292,23 @@ export function AdminTablesPanel() {
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      updateTableDetails(tb.id, {
-                        status: isAvail ? 'reserved' : 'available',
-                      })
-                    }
+                    onClick={async () => {
+                      setTablesError('');
+                      const nextStatus = isAvail ? 'reserved' : 'available';
+                      const res = await updateTableInDb(tb.id, {
+                        branch_id: tb.branchId,
+                        table_number: tb.tableNumber,
+                        name: `طاولة ${tb.tableNumber}`,
+                        status: nextStatus,
+                      });
+                      if (!res.ok) {
+                        setTablesError(res.error || t('فشل تحديث الطاولة في قاعدة البيانات.', 'Failed to update table.'));
+                        return;
+                      }
+                      updateTableDetails(tb.id, { status: nextStatus });
+                      setSavedMsg(t('تم الحفظ بنجاح', 'Table updated.'));
+                      window.setTimeout(() => setSavedMsg(''), 2000);
+                    }}
                     className={`rounded-lg px-2.5 py-1 text-[10px] font-black text-white ${
                       isAvail ? 'bg-[#1B6B3A]' : 'bg-[#9E1C22]'
                     }`}
@@ -450,30 +474,58 @@ export function AdminTablesPanel() {
 
 /* ==================== 1B. DEDICATED WHATSAPP SETTINGS PANEL ==================== */
 export function AdminWhatsappSettingsPanel() {
-  const { restaurantSettings, updateRestaurantSettings } = useStore();
+  const { updateRestaurantSettings } = useStore();
   const { t } = useLanguage();
-  const [waNumber, setWaNumber] = useState(restaurantSettings.whatsappNumber || '+201012345678');
+  const [waNumber, setWaNumber] = useState('');
+  const [waLoading, setWaLoading] = useState(true);
+  const [waSaving, setWaSaving] = useState(false);
   const [waMsg, setWaMsg] = useState('');
   const [waErr, setWaErr] = useState('');
 
+  useEffect(() => {
+    let active = true;
+    void fetchDbSettings()
+      .then((res) => {
+        if (!active) return;
+        if (res.ok && res.settings) {
+          setWaNumber(res.settings.whatsapp_number || '');
+        } else {
+          setWaErr(res.error || t('تعذر تحميل رقم الواتساب من قاعدة البيانات.', 'Failed to load WhatsApp number.'));
+        }
+      })
+      .finally(() => {
+        if (active) setWaLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [t]);
+
   const cleanDigits = waNumber.replace(/[\s+()-]/g, '').replace(/[^\d]/g, '');
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setWaMsg('');
     setWaErr('');
-    const res = updateRestaurantSettings({ whatsappNumber: waNumber });
-    if (!res.ok) {
-      setWaErr(res.error || t('يرجى إدخال رقم واتساب صحيح.', 'Invalid WhatsApp number.'));
+    const trimmed = waNumber.trim();
+    const digits = trimmed.replace(/[\s+()-]/g, '').replace(/[^\d]/g, '');
+    if (digits.length < 8) {
+      setWaErr(t('يرجى إدخال رقم واتساب صحيح.', 'Invalid WhatsApp number.'));
       return;
     }
-    setWaMsg(
-      t(
-        'تم حفظ رقم الواتساب بنجاح — سيتم توجيه جميع الطلبات والحجوزات وأيقونات الواتساب إليه.',
-        'WhatsApp number saved for all orders, bookings & icons!'
-      )
-    );
-    window.setTimeout(() => setWaMsg(''), 3500);
+    setWaSaving(true);
+    try {
+      const dbRes = await saveDbSettings({ key: 'whatsapp_number', value: trimmed });
+      if (!dbRes.ok) {
+        setWaErr(dbRes.error || t('فشل حفظ رقم الواتساب في قاعدة البيانات.', 'Failed to save WhatsApp number.'));
+        return;
+      }
+      updateRestaurantSettings({ whatsappNumber: trimmed });
+      setWaMsg(t('تم الحفظ بنجاح', 'WhatsApp number saved!'));
+      window.setTimeout(() => setWaMsg(''), 3500);
+    } finally {
+      setWaSaving(false);
+    }
   };
 
   return (
@@ -536,9 +588,11 @@ export function AdminWhatsappSettingsPanel() {
 
         <button
           type="submit"
-          className="rounded-xl bg-[#D4A43A] px-6 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
+          disabled={waSaving || waLoading}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#D4A43A] px-6 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B] disabled:opacity-60"
         >
-          {t('حفظ رقم الواتساب', 'Save WhatsApp Number')}
+          {(waSaving || waLoading) && <Loader2 className="h-4 w-4 animate-spin" />}
+          {waSaving ? t('جاري الحفظ...', 'Saving...') : t('حفظ رقم الواتساب', 'Save WhatsApp Number')}
         </button>
       </form>
     </div>
@@ -576,26 +630,30 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   } = useStore();
   const { lang, t } = useLanguage();
 
+  // Core Restaurant Settings persisted directly in D1 `settings` table
+  const [dbSettings, setDbSettings] = useState<AppDbSettings>(DEFAULT_DB_SETTINGS);
+  const [dbLoading, setDbLoading] = useState(true);
+  const [dbSaving, setDbSaving] = useState(false);
+  const [dbMsg, setDbMsg] = useState('');
+  const [dbErr, setDbErr] = useState('');
+
   // Payment methods & numbers
   const [vfNumber, setVfNumber] = useState(restaurantSettings.vodafoneCashNumber);
   const [instaNumber, setInstaNumber] = useState(restaurantSettings.instaPayNumber);
   const [payToggles, setPayToggles] = useState(restaurantSettings.paymentMethods);
   const [orderPrefix, setOrderPrefix] = useState(restaurantSettings.orderNumberPrefix || 'NIMR');
   const [prefixMsg, setPrefixMsg] = useState('');
+  const [prefixErr, setPrefixErr] = useState('');
 
-  // Online Payment Gateways (#7)
+  // Online Payment Gateways (Paymob + Fawry)
   const [gatewaysConfig, setGatewaysConfig] = useState<PaymentGatewaysConfig>(
     restaurantSettings.paymentGateways || DEFAULT_PAYMENT_GATEWAYS
   );
   const [secretsStatus, setSecretsStatus] = useState<{
-    kashierApiKey?: boolean;
-    kashierSecret?: boolean;
     paymobApiKey?: boolean;
     paymobHmac?: boolean;
     fawrySecurityKey?: boolean;
   }>({});
-  const [kashierApiKey, setKashierApiKey] = useState('');
-  const [kashierSecret, setKashierSecret] = useState('');
   const [paymobApiKey, setPaymobApiKey] = useState('');
   const [paymobHmac, setPaymobHmac] = useState('');
   const [fawrySecurityKey, setFawrySecurityKey] = useState('');
@@ -659,6 +717,21 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
       )
       .catch(() => {});
 
+    void fetchDbSettings()
+      .then((res) => {
+        if (!active) return;
+        if (res.ok && res.settings) {
+          setDbSettings(res.settings);
+          if (res.settings.vodafone_cash_number) setVfNumber(res.settings.vodafone_cash_number);
+          if (res.settings.instapay_handle) setInstaNumber(res.settings.instapay_handle);
+        } else {
+          setDbErr(res.error || 'تعذر تحميل الإعدادات من قاعدة البيانات.');
+        }
+      })
+      .finally(() => {
+        if (active) setDbLoading(false);
+      });
+
     return () => {
       active = false;
     };
@@ -672,9 +745,51 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   const [zMin, setZMin] = useState('0');
   const [zTime, setZTime] = useState('35 - 45 دقيقة');
   const [settingsMsg, setSettingsMsg] = useState('');
+  const [settingsErr, setSettingsErr] = useState('');
+
+  const handleSaveDbSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDbMsg('');
+    setDbErr('');
+    setDbSaving(true);
+    try {
+      const payload: Partial<AppDbSettings> = {
+        whatsapp_number: dbSettings.whatsapp_number.trim(),
+        restaurant_name: dbSettings.restaurant_name.trim(),
+        restaurant_address: dbSettings.restaurant_address.trim(),
+        restaurant_phone: dbSettings.restaurant_phone.trim(),
+        logo_url: dbSettings.logo_url.trim(),
+        delivery_fee: dbSettings.delivery_fee.trim(),
+        min_order: dbSettings.min_order.trim(),
+        restaurant_commission_percent: dbSettings.restaurant_commission_percent.trim(),
+        payment_gateway_active: dbSettings.payment_gateway_active,
+        working_hours: dbSettings.working_hours.trim(),
+      };
+      const res = await saveDbSettings(payload);
+      if (!res.ok) {
+        setDbErr(res.error || 'فشل حفظ الإعدادات في قاعدة البيانات.');
+        return;
+      }
+      if (res.settings) {
+        setDbSettings(res.settings);
+        updateRestaurantSettings({
+          whatsappNumber: res.settings.whatsapp_number,
+          heroTitleAr: res.settings.restaurant_name,
+          hotline: res.settings.restaurant_phone,
+          logoUrl: res.settings.logo_url || undefined,
+        });
+      }
+      setDbMsg('تم الحفظ بنجاح');
+      window.setTimeout(() => setDbMsg(''), 3500);
+    } finally {
+      setDbSaving(false);
+    }
+  };
 
   const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSettingsMsg('');
+    setSettingsErr('');
     const partial = {
       vodafoneCashNumber: vfNumber.trim(),
       instaPayNumber: instaNumber.trim(),
@@ -686,22 +801,43 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         allowPreOrders: true,
       },
     };
-    const res = updateRestaurantSettings(partial);
-    await saveConfigToServer(partial);
-    setSettingsMsg(
-      res.ok
-        ? t('تم حفظ إعدادات الدفع ومواعيد العمل بنجاح!', 'Payment & working hours settings saved!')
-        : res.error || ''
-    );
+    const [serverRes, dbRes] = await Promise.all([
+      saveConfigToServer(partial),
+      saveDbSettings({
+        vodafone_cash_number: vfNumber.trim(),
+        instapay_handle: instaNumber.trim(),
+        working_hours: `${openTime} - ${closeTime}`,
+      }),
+    ]);
+    if (!serverRes.ok || !dbRes.ok) {
+      setSettingsErr(
+        serverRes.error || dbRes.error || t('تعذر حفظ الإعدادات على الخادم.', 'Failed to save settings on server.')
+      );
+      return;
+    }
+    updateRestaurantSettings(partial);
+    setDbSettings((prev) => ({
+      ...prev,
+      vodafone_cash_number: vfNumber.trim(),
+      instapay_handle: instaNumber.trim(),
+      working_hours: `${openTime} - ${closeTime}`,
+    }));
+    setSettingsMsg(t('تم الحفظ بنجاح', 'Payment & working hours settings saved!'));
     window.setTimeout(() => setSettingsMsg(''), 3000);
   };
 
   const handleSavePrefix = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPrefixMsg('');
+    setPrefixErr('');
     const clean = orderPrefix.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'ORD';
     setOrderPrefix(clean);
+    const serverRes = await saveConfigToServer({ orderNumberPrefix: clean });
+    if (!serverRes.ok) {
+      setPrefixErr(serverRes.error || t('تعذر حفظ بادئة رقم الطلب.', 'Failed to save order prefix.'));
+      return;
+    }
     updateRestaurantSettings({ orderNumberPrefix: clean });
-    await saveConfigToServer({ orderNumberPrefix: clean });
     setPrefixMsg(t('تم حفظ بادئة رقم الطلب بنجاح.', 'Order prefix saved.'));
     window.setTimeout(() => setPrefixMsg(''), 2500);
   };
@@ -717,11 +853,6 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
         vodafone_cash: payToggles.vodafone_cash,
         instapay: payToggles.instapay,
         online_card: payToggles.online_card,
-        kashier: {
-          ...gatewaysConfig.kashier,
-          ...(kashierApiKey.trim() ? { apiKey: kashierApiKey.trim() } : {}),
-          ...(kashierSecret.trim() ? { secretKey: kashierSecret.trim() } : {}),
-        },
         paymob: {
           ...gatewaysConfig.paymob,
           ...(paymobApiKey.trim() ? { apiKey: paymobApiKey.trim() } : {}),
@@ -754,8 +885,6 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
       if (data.secretsConfigured) {
         setSecretsStatus(data.secretsConfigured);
       }
-      setKashierApiKey('');
-      setKashierSecret('');
       setPaymobApiKey('');
       setPaymobHmac('');
       setFawrySecurityKey('');
@@ -880,6 +1009,182 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
 
   return (
     <div className="space-y-6">
+      {/* Core D1 Settings Form (loads from GET /api/settings, saves via POST /api/settings) */}
+      <form
+        onSubmit={handleSaveDbSettings}
+        className="space-y-4 rounded-2xl border-2 border-[#D4A43A]/45 bg-[#FFFDF9] p-5 shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-black text-[#12100E]">
+              {t('إعدادات المطعم الأساسية (قاعدة البيانات D1)', 'Core Restaurant Settings (D1 Database)')}
+            </h2>
+            <p className="text-[11px] font-bold text-[#12100E]/60">
+              {t(
+                'يتم تحميل هذه البيانات مباشرة من قاعدة البيانات وحفظها بشكل دائم.',
+                'Loaded directly from database and persisted permanently.'
+              )}
+            </p>
+          </div>
+          {dbLoading && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {t('جاري التحميل...', 'Loading...')}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('رقم الواتساب', 'WhatsApp Number')}
+            </label>
+            <input
+              type="tel"
+              dir="ltr"
+              value={dbSettings.whatsapp_number}
+              onChange={(e) => setDbSettings((p) => ({ ...p, whatsapp_number: e.target.value }))}
+              placeholder="01034285561"
+              className="gb-input font-mono-num text-left"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('اسم المطعم', 'Restaurant Name')}
+            </label>
+            <input
+              type="text"
+              value={dbSettings.restaurant_name}
+              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_name: e.target.value }))}
+              className="gb-input"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('رقم الموبايل / الخط الساخن', 'Phone / Hotline')}
+            </label>
+            <input
+              type="tel"
+              dir="ltr"
+              value={dbSettings.restaurant_phone}
+              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_phone: e.target.value }))}
+              className="gb-input font-mono-num text-left"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-bold">
+              {t('عنوان المطعم', 'Restaurant Address')}
+            </label>
+            <input
+              type="text"
+              value={dbSettings.restaurant_address}
+              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_address: e.target.value }))}
+              className="gb-input"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('مواعيد العمل', 'Working Hours')}
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              value={dbSettings.working_hours}
+              onChange={(e) => setDbSettings((p) => ({ ...p, working_hours: e.target.value }))}
+              placeholder="11:00 - 02:00"
+              className="gb-input text-left"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-bold">
+              {t('رابط اللوجو', 'Logo URL')}
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              value={dbSettings.logo_url}
+              onChange={(e) => setDbSettings((p) => ({ ...p, logo_url: e.target.value }))}
+              placeholder="/api/image/..."
+              className="gb-input text-left"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('بوابة الدفع المفعلة', 'Active Payment Gateway')}
+            </label>
+            <select
+              value={dbSettings.payment_gateway_active || 'manual'}
+              onChange={(e) => setDbSettings((p) => ({ ...p, payment_gateway_active: e.target.value }))}
+              className="gb-input"
+            >
+              <option value="manual">{t('يدوي (كاش / تحويل)', 'Manual (Cash / Transfer)')}</option>
+              <option value="paymob">Paymob</option>
+              <option value="fawry">Fawry</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('سعر التوصيل الافتراضي (ج)', 'Default Delivery Fee (EGP)')}
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              value={dbSettings.delivery_fee}
+              onChange={(e) => setDbSettings((p) => ({ ...p, delivery_fee: e.target.value }))}
+              className="gb-input font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('الحد الأدنى للطلب (ج)', 'Minimum Order (EGP)')}
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={dbSettings.min_order}
+              onChange={(e) => setDbSettings((p) => ({ ...p, min_order: e.target.value }))}
+              className="gb-input font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              {t('نسبة المطعم (%)', 'Restaurant Commission (%)')}
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              value={dbSettings.restaurant_commission_percent}
+              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_commission_percent: e.target.value }))}
+              className="gb-input font-mono-num"
+            />
+          </div>
+        </div>
+
+        {dbMsg && (
+          <p className="rounded-xl bg-[#1B6B3A]/10 px-4 py-2 text-xs font-black text-[#1B6B3A]">
+            {dbMsg}
+          </p>
+        )}
+        {dbErr && (
+          <p className="rounded-xl bg-[#9E1C22]/10 px-4 py-2 text-xs font-black text-[#9E1C22]">
+            {dbErr}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={dbSaving || dbLoading}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-8 py-3 text-xs font-black text-[#D4A43A] hover:bg-[#1E1B18] disabled:opacity-60"
+        >
+          {dbSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+          {dbSaving ? t('جاري الحفظ...', 'Saving...') : t('حفظ الإعدادات الأساسية', 'Save Core Settings')}
+        </button>
+      </form>
+
       <form onSubmit={handleSaveGeneral} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Payments & Wallets */}
         <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5 lg:col-span-6">
@@ -997,6 +1302,8 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
 
         <div className="lg:col-span-12">
           {settingsMsg && <p className="mb-2 text-xs font-extrabold text-[#1B6B3A]">{settingsMsg}</p>}
+          {settingsErr && <p className="mb-2 text-xs font-extrabold text-[#9E1C22]">{settingsErr}</p>}
+          {prefixErr && <p className="mb-2 text-xs font-extrabold text-[#9E1C22]">{prefixErr}</p>}
           <button
             type="submit"
             className="rounded-xl bg-[#D4A43A] px-8 py-3 text-xs font-black text-[#0D0C0B] hover:bg-[#E5B84B]"
@@ -1188,68 +1495,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {/* Kashier */}
-          <div className="space-y-2.5 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] p-4 text-xs">
-            <div className="flex items-center justify-between">
-              <label className="inline-flex cursor-pointer items-center gap-2 font-black text-[#12100E]">
-                <input
-                  type="checkbox"
-                  checked={gatewaysConfig.kashier.enabled}
-                  onChange={(e) =>
-                    setGatewaysConfig((prev) => ({
-                      ...prev,
-                      kashier: { ...prev.kashier, enabled: e.target.checked },
-                    }))
-                  }
-                  className="accent-[#0D0C0B]"
-                />
-                <span>Kashier (كاشير)</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold">
-                <input
-                  type="checkbox"
-                  checked={gatewaysConfig.kashier.testMode}
-                  onChange={(e) =>
-                    setGatewaysConfig((prev) => ({
-                      ...prev,
-                      kashier: { ...prev.kashier, testMode: e.target.checked },
-                    }))
-                  }
-                />
-                <span>Test</span>
-              </label>
-            </div>
-            <input
-              type="text"
-              dir="ltr"
-              value={gatewaysConfig.kashier.merchantId}
-              onChange={(e) =>
-                setGatewaysConfig((prev) => ({
-                  ...prev,
-                  kashier: { ...prev.kashier, merchantId: e.target.value },
-                }))
-              }
-              placeholder="Merchant ID (MID-xxxx)"
-              className="gb-input text-left"
-            />
-            <input
-              type="password"
-              dir="ltr"
-              value={kashierApiKey}
-              onChange={(e) => setKashierApiKey(e.target.value)}
-              placeholder={secretsStatus.kashierApiKey ? 'API Key (مُهيأ ✓)' : 'API Key'}
-              className="gb-input text-left"
-            />
-            <input
-              type="password"
-              dir="ltr"
-              value={kashierSecret}
-              onChange={(e) => setKashierSecret(e.target.value)}
-              placeholder={secretsStatus.kashierSecret ? 'Secret Key (مُهيأ ✓)' : 'Secret Key'}
-              className="gb-input text-left"
-            />
-          </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
 
           {/* Paymob */}
           <div className="space-y-2.5 rounded-xl border border-[#12100E]/12 bg-[#FAF6EE] p-4 text-xs">

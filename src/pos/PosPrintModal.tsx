@@ -5,6 +5,7 @@ import { BRAND_LOGO, formatEgp } from '../data/restaurant';
 import { PosOrder, PosShiftClosing, PosVoidLog } from './posTypes';
 import { calcItemTotal, exportRowsToExcel, formatShortTimer } from './posApi';
 import { buildWhatsAppLink, fetchSuitePublic, getReviewUrl } from '../suite/suiteApi';
+import { fetchDbSettings } from '../utils/settingsApi';
 
 export interface PosVoidReportPayload {
   date: string;
@@ -55,25 +56,49 @@ export default function PosPrintModal({
     instapay: instapayHandle || 'alnimr@instapay',
     vodafone: vodafoneCashNumber || '01034285561',
   });
+  const [liveBrand, setLiveBrand] = useState<{
+    name: string;
+    logo: string;
+    address: string;
+    phone: string;
+  }>({
+    name: restaurantName,
+    logo: logoUrl || '',
+    address: '',
+    phone: '',
+  });
 
   useEffect(() => {
-    if (instapayHandle && vodafoneCashNumber) {
-      setPayCfg({ instapay: instapayHandle, vodafone: vodafoneCashNumber });
-      return;
-    }
-    if (!order) return;
     let cancelled = false;
-    void fetchSuitePublic().then((res) => {
-      if (cancelled || !res.ok || !res.data?.settings) return;
-      setPayCfg({
-        instapay: instapayHandle || res.data.settings.instapayHandle || 'alnimr@instapay',
-        vodafone: vodafoneCashNumber || res.data.settings.vodafoneCashNumber || '01034285561',
+    void fetchDbSettings().then((res) => {
+      if (cancelled || !res.ok || !res.settings) return;
+      const s = res.settings;
+      setLiveBrand({
+        name: s.restaurant_name || restaurantName,
+        logo: s.logo_url || logoUrl || '',
+        address: s.restaurant_address || '',
+        phone: s.restaurant_phone || s.whatsapp_number || '',
       });
+      if (!instapayHandle && s.instapay_handle) {
+        setPayCfg((p) => ({ ...p, instapay: s.instapay_handle || p.instapay }));
+      }
+      if (!vodafoneCashNumber && s.vodafone_cash_number) {
+        setPayCfg((p) => ({ ...p, vodafone: s.vodafone_cash_number || p.vodafone }));
+      }
     });
+    if (!(instapayHandle && vodafoneCashNumber) && order) {
+      void fetchSuitePublic().then((res) => {
+        if (cancelled || !res.ok || !res.data?.settings) return;
+        setPayCfg({
+          instapay: instapayHandle || res.data.settings.instapayHandle || 'alnimr@instapay',
+          vodafone: vodafoneCashNumber || res.data.settings.vodafoneCashNumber || '01034285561',
+        });
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [order, instapayHandle, vodafoneCashNumber]);
+  }, [order, restaurantName, logoUrl, instapayHandle, vodafoneCashNumber]);
 
   if (!order && !closing && !voidReport) return null;
 
@@ -276,11 +301,13 @@ export default function PosPrintModal({
             {/* Brand Header */}
             <div className="border-b border-dashed border-black pb-2 text-center">
               <img
-                src={logoUrl || BRAND_LOGO}
-                alt={restaurantName}
+                src={liveBrand.logo || logoUrl || BRAND_LOGO}
+                alt={liveBrand.name || restaurantName}
                 className="mx-auto mb-1 h-12 w-12 rounded-full border border-black/20 object-cover"
               />
-              <p className="text-sm font-black">{restaurantName}</p>
+              <p className="text-sm font-black">{liveBrand.name || restaurantName}</p>
+              {liveBrand.address && <p className="text-[10px] text-neutral-700">{liveBrand.address}</p>}
+              {liveBrand.phone && <p className="font-mono-num text-[10px] text-neutral-700">{liveBrand.phone}</p>}
               <p className="font-bold">
                 {voidReport
                   ? 'تقرير الفويد'
@@ -459,7 +486,7 @@ export default function PosPrintModal({
                       <a
                         href={buildWhatsAppLink(
                           order.customerPhone,
-                          `فاتورة ${restaurantName} رقم ${order.invoiceNumber}\nالإجمالي: ${order.total}ج\nشكراً لزيارتك!\nقيّم تجربتك معانا: ${getReviewUrl(order.invoiceNumber)}`
+                          `فاتورة ${liveBrand.name || restaurantName} رقم ${order.invoiceNumber}\nالإجمالي: ${order.total}ج\nشكراً لزيارتك!\nقيّم تجربتك معانا: ${getReviewUrl(order.invoiceNumber)}`
                         )}
                         target="_blank"
                         rel="noreferrer"

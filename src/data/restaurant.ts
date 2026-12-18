@@ -122,6 +122,17 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMatrix = {
     paymentGateways: true,
     deliveryZones: true,
   },
+  owner: {
+    menu: true,
+    orders: true,
+    reservations: true,
+    customers: true,
+    reports: true,
+    settings: true,
+    reviews: true,
+    paymentGateways: true,
+    deliveryZones: true,
+  },
 };
 
 export const DEFAULT_PAYMENT_GATEWAYS: PaymentGatewaysConfig = {
@@ -129,7 +140,6 @@ export const DEFAULT_PAYMENT_GATEWAYS: PaymentGatewaysConfig = {
   vodafone_cash: true,
   instapay: true,
   online_card: true,
-  kashier: { enabled: false, merchantId: '', testMode: true },
   paymob: { enabled: false, iframeId: '', integrationId: '', testMode: true },
   fawry: { enabled: false, merchantCode: '', testMode: true },
 };
@@ -330,6 +340,14 @@ export const DEFAULT_PERMISSIONS_BY_ROLE: Record<UserRole, UserPermissions> = {
     viewReports: false,
   },
   admin: {
+    viewOrders: true,
+    editMenu: true,
+    manageBranches: true,
+    manageLoyalty: true,
+    sendNotifications: true,
+    viewReports: true,
+  },
+  owner: {
     viewOrders: true,
     editMenu: true,
     manageBranches: true,

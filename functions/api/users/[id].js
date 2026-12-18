@@ -200,7 +200,7 @@ export async function onRequestPatch(context) {
         ? String(body.branch).trim()
         : body?.branchId !== undefined
         ? String(body.branchId).trim()
-        : target.branch_id || '';
+        : target.branch_id || target.branch || '';
     const nextActive = body?.active !== undefined ? (body.active ? 1 : 0) : target.active === 0 ? 0 : 1;
     const nextPerms =
       body?.permissions !== undefined
@@ -211,14 +211,21 @@ export async function onRequestPatch(context) {
 
     try {
       await db
-        .prepare('UPDATE users SET name = ?, role = ?, branch_id = ?, permissions = ?, active = ? WHERE id = ?')
-        .bind(nextName, nextRole, nextBranch, nextPerms, nextActive, targetId)
+        .prepare('UPDATE users SET name = ?, role = ?, branch = ?, branch_id = ?, permissions = ?, active = ? WHERE id = ?')
+        .bind(nextName, nextRole, nextBranch, nextBranch, nextPerms, nextActive, targetId)
         .run();
     } catch {
-      await db
-        .prepare('UPDATE users SET name = ?, role = ?, permissions = ?, active = ? WHERE id = ?')
-        .bind(nextName, nextRole, nextPerms, nextActive, targetId)
-        .run();
+      try {
+        await db
+          .prepare('UPDATE users SET name = ?, role = ?, branch_id = ?, permissions = ?, active = ? WHERE id = ?')
+          .bind(nextName, nextRole, nextBranch, nextPerms, nextActive, targetId)
+          .run();
+      } catch {
+        await db
+          .prepare('UPDATE users SET name = ?, role = ?, permissions = ?, active = ? WHERE id = ?')
+          .bind(nextName, nextRole, nextPerms, nextActive, targetId)
+          .run();
+      }
     }
 
     return json({ ok: true, success: true, message: 'تم تحديث المستخدم بنجاح' });

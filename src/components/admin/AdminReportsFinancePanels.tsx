@@ -87,7 +87,7 @@ export function AdminReportsFinancePanels({ initialSubTab }: AdminReportsFinance
   const [shiftNotes, setShiftNotes] = useState('');
   const [shiftSavedMsg, setShiftSavedMsg] = useState('');
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'owner';
   const canShifts = isAdmin || currentUser?.role === 'cashier' || Boolean(currentUser?.permissions?.viewReports);
   const canCosts = isAdmin || Boolean(currentUser?.permissions?.editMenu || currentUser?.permissions?.viewReports);
 

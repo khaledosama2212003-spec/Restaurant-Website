@@ -53,11 +53,23 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
 
   const isStaff = Boolean(
     currentUser &&
-      (currentUser.role === 'admin' ||
+      (currentUser.role === 'owner' ||
+        currentUser.role === 'admin' ||
         currentUser.role === 'cashier' ||
+        currentUser.role === 'hall_cashier' ||
+        currentUser.role === 'delivery_cashier' ||
         currentUser.role === 'delivery')
   );
   const isCustomer = !isStaff;
+
+  const getStaffLandingPage = (): AppPage => {
+    if (!currentUser) return 'account';
+    if (currentUser.role === 'admin' || currentUser.role === 'owner') return 'admin';
+    if (currentUser.role === 'hall_cashier') return 'hall-cashier';
+    if (currentUser.role === 'delivery_cashier') return 'delivery-cashier';
+    if (currentUser.role === 'cashier' || currentUser.role === 'delivery') return 'cashier';
+    return 'account';
+  };
 
   const desktopLinks: { id: AppPage; label: string }[] = [
     { id: 'home', label: t('الرئيسية', 'Home') },
@@ -103,15 +115,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             {currentUser ? (
               <button
                 type="button"
-                onClick={() =>
-                  onNavigate(
-                    currentUser.role === 'admin'
-                      ? 'admin'
-                      : currentUser.role === 'cashier'
-                      ? 'cashier'
-                      : 'account'
-                  )
-                }
+                onClick={() => onNavigate(getStaffLandingPage())}
                 className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-2 text-[11px] font-bold text-[#FAF6EE]"
                 title={t(`مسجل دخول بـ: ${currentUser.email}`, `Signed in as: ${currentUser.email}`)}
               >
@@ -356,15 +360,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             {currentUser ? (
               <button
                 type="button"
-                onClick={() =>
-                  onNavigate(
-                    currentUser.role === 'admin'
-                      ? 'admin'
-                      : currentUser.role === 'cashier'
-                      ? 'cashier'
-                      : 'account'
-                  )
-                }
+                onClick={() => onNavigate(getStaffLandingPage())}
                 className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D4A43A]/35 bg-[#171513] px-3 text-xs font-bold text-[#FAF6EE] transition hover:border-[#D4A43A]"
                 title={t(`مسجل دخول بـ: ${currentUser.email}`, `Signed in as: ${currentUser.email}`)}
               >
@@ -449,14 +445,14 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             isCustomer
               ? { id: 'cart' as AppPage, label: t('السلة', 'Cart'), icon: ShoppingBag, badge: cartCount }
               : {
-                  id: (currentUser?.role === 'admin'
-                    ? 'admin'
-                    : currentUser?.role === 'cashier'
-                    ? 'cashier'
-                    : 'account') as AppPage,
+                  id: getStaffLandingPage(),
                   label:
-                    currentUser?.role === 'admin'
+                    currentUser?.role === 'admin' || currentUser?.role === 'owner'
                       ? t('الإدارة', 'Admin')
+                      : currentUser?.role === 'hall_cashier'
+                      ? t('الصالة', 'Hall POS')
+                      : currentUser?.role === 'delivery_cashier'
+                      ? t('الدليفري', 'Delivery POS')
                       : currentUser?.role === 'cashier'
                       ? t('الكاشير', 'Cashier')
                       : t('حسابي', 'Account'),

@@ -66,6 +66,8 @@ import {
 import { showBrowserNotification } from '../utils/notifications';
 import { applyDocumentTheme, DEFAULT_THEME } from '../utils/theme';
 import { isRestaurantOpenNow } from '../utils/workingHours';
+import { fetchDbSettings } from '../utils/settingsApi';
+import { fetchProductsFromDb } from '../utils/d1Api';
 
 const STORAGE_KEY = 'alnimr_app_state_v3';
 const LEGACY_STORAGE_KEY = 'getboatk_app_state_v3';
@@ -75,6 +77,16 @@ const SAVED_PROFILE_KEY = 'alnimr_saved_customer_profile_v1';
 const SAVED_PROFILES_BY_PHONE_KEY = 'alnimr_saved_customers_by_phone_v1';
 const SAVE_PREF_KEY = 'alnimr_save_customer_pref_v1';
 const PROMPTED_RATING_IDS_KEY = 'alnimr_prompted_rating_ids_v1';
+
+function saveStateToLocalStorage(next: PersistedState) {
+  try {
+    const { restaurantSettings: _ignored, ...withoutSettings } = next;
+    void _ignored;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(withoutSettings));
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 interface PersistedState {
   currentUid: string | null;
@@ -199,9 +211,27 @@ export interface CreateReservationInput {
   notes?: string;
 }
 
+const VALID_USER_ROLES: UserRole[] = [
+  'owner',
+  'admin',
+  'cashier',
+  'hall_cashier',
+  'delivery_cashier',
+  'delivery',
+  'accountant',
+  'sales',
+  'warehouse',
+  'customer',
+];
+
+function isAdminOrOwnerUser(user: { role?: string } | null | undefined): boolean {
+  const r = String(user?.role || '').toLowerCase();
+  return r === 'admin' || r === 'owner';
+}
+
 export function hasPermission(user: UserAccount | null, perm: PermissionKey): boolean {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (isAdminOrOwnerUser(user)) return true;
   return Boolean(user.permissions?.[perm]);
 }
 
@@ -890,7 +920,11 @@ function loadState(): PersistedState {
           restaurantSettings: {
             ...initial.restaurantSettings,
             ...rawRest,
-            hotline: migratedHotline,
+            // Core settings always come from GET /api/settings (D1), never stale localStorage
+            whatsappNumber: initial.restaurantSettings.whatsappNumber,
+            heroTitleAr: initial.restaurantSettings.heroTitleAr,
+            hotline: initial.restaurantSettings.hotline,
+            logoUrl: undefined,
             paymentMethods: {
               ...initial.restaurantSettings.paymentMethods,
               ...(rawRest.paymentMethods ?? {}),
@@ -947,6 +981,10 @@ function loadState(): PersistedState {
         restaurantSettings: {
           ...initial.restaurantSettings,
           ...((p2.restaurantSettings as Partial<RestaurantSettings>) ?? {}),
+          whatsappNumber: initial.restaurantSettings.whatsappNumber,
+          heroTitleAr: initial.restaurantSettings.heroTitleAr,
+          hotline: initial.restaurantSettings.hotline,
+          logoUrl: undefined,
         },
       };
     }
@@ -1110,7 +1148,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const user = currentUserRef.current;
     const savedProf = savedProfileRef.current;
     const isCashierOrAdmin = Boolean(
-      user && (user.role === 'cashier' || user.role === 'admin' || user.permissions?.viewOrders)
+      user &&
+        (isAdminOrOwnerUser(user) ||
+          user.role === 'cashier' ||
+          user.role === 'hall_cashier' ||
+          user.role === 'delivery_cashier' ||
+          user.permissions?.viewOrders)
     );
 
     if (evt.type === 'order:created') {
@@ -1120,11 +1163,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           orders: [evt.order, ...prev.orders],
         };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
+        saveStateToLocalStorage(next);
         return next;
       });
 
@@ -1155,11 +1194,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ? prev.orders.map((o) => (o.id === evt.order.id ? evt.order : o))
           : [evt.order, ...prev.orders];
         const next: PersistedState = { ...prev, orders: nextOrders };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
+        saveStateToLocalStorage(next);
         return next;
       });
 
@@ -1261,11 +1296,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ? prev.orders.map((o) => (o.id === evt.order.id ? evt.order : o))
           : [evt.order, ...prev.orders];
         const next: PersistedState = { ...prev, orders: nextOrders };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
+        saveStateToLocalStorage(next);
         return next;
       });
       if (!isOwnSender && wasNewlyAssigned) {
@@ -1295,11 +1326,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           reservations: [evt.reservation, ...prev.reservations],
         };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
+        saveStateToLocalStorage(next);
         return next;
       });
       if (!isOwnSender && isCashierOrAdmin) {
@@ -1340,11 +1367,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   ) => {
     setState((prev) => {
       const next = updater(prev);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore quota errors
-      }
+      saveStateToLocalStorage(next);
       if (channelRef.current) {
         channelRef.current.postMessage({
           state: next,
@@ -1551,11 +1574,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const bootstrapSessionAndSettings = async () => {
       try {
-        const [settingsRes, configRes, reviewsRes, tablesRes] = await Promise.all([
+        const [settingsRes, configRes, reviewsRes, tablesRes, dbSettingsRes, dbProductsRes] = await Promise.all([
           fetch('/api/settings/public', { cache: 'no-store' }),
           fetch('/api/config/public', { cache: 'no-store' }),
           fetch('/api/reviews', { cache: 'no-store' }),
           fetch('/api/tables', { cache: 'no-store' }),
+          fetchDbSettings(),
+          fetchProductsFromDb(),
         ]);
 
         if (configRes.ok && active) {
@@ -1692,6 +1717,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        if (dbSettingsRes.ok && dbSettingsRes.settings && active) {
+          const s = dbSettingsRes.settings;
+          setState((prev) => ({
+            ...prev,
+            restaurantSettings: {
+              ...prev.restaurantSettings,
+              whatsappNumber: s.whatsapp_number || prev.restaurantSettings.whatsappNumber,
+              heroTitleAr: s.restaurant_name || prev.restaurantSettings.heroTitleAr,
+              hotline: s.restaurant_phone || prev.restaurantSettings.hotline,
+              logoUrl: s.logo_url ? s.logo_url : prev.restaurantSettings.logoUrl,
+              vodafoneCashNumber: s.vodafone_cash_number || prev.restaurantSettings.vodafoneCashNumber,
+              instaPayNumber: s.instapay_handle || prev.restaurantSettings.instaPayNumber,
+            },
+          }));
+        }
+
         if (tablesRes.ok && active) {
           const tblData = (await tablesRes.json()) as {
             ok?: boolean;
@@ -1717,6 +1758,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               ],
             }));
           }
+        }
+
+        if (dbProductsRes.ok && Array.isArray(dbProductsRes.products) && dbProductsRes.products.length > 0 && active) {
+          const fromDb = dbProductsRes.products.map((p): MenuItem => ({
+            id: p.id,
+            name: p.name_ar || p.name,
+            nameEn: p.name_en || p.nameEn || p.name_ar || p.name,
+            desc: p.desc || '',
+            descEn: p.descEn || '',
+            price: Number(p.price) || 0,
+            cost: p.cost,
+            unit: p.unit || '',
+            category: (p.category as CategoryId) || 'mains',
+            image: p.image || '',
+            stockQuantity: typeof p.stockQuantity === 'number' ? p.stockQuantity : -1,
+            isAvailable: p.isAvailable !== false,
+            pinnedBestSeller: Boolean(p.pinnedBestSeller),
+            bogoOffer: Boolean(p.bogoOffer),
+            sort: 0,
+          }));
+          setState((prev) => {
+            const byId = new Map(prev.menuItems.map((m) => [m.id, m]));
+            for (const item of fromDb) {
+              byId.set(item.id, { ...(byId.get(item.id) || item), ...item });
+            }
+            return { ...prev, menuItems: Array.from(byId.values()) };
+          });
         }
 
         if (reviewsRes.ok && active) {
@@ -1824,22 +1892,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               setGuestEntered(true);
               setIsGuestSession(true);
             } else {
-              const role = (['admin', 'cashier', 'delivery', 'customer'].includes(serverUser.role)
-                ? serverUser.role
-                : 'customer') as UserRole;
+              const rawRole = String(serverUser.role || 'customer').toLowerCase() as UserRole;
+              const role = (VALID_USER_ROLES.includes(rawRole) ? rawRole : 'customer') as UserRole;
+              const isElevated = role === 'admin' || role === 'owner';
               if (role === 'customer' && (urlNeedsName || serverUser.displayNameSet === false)) {
                 setNeedsNameCompletion(true);
               }
-              if (role === 'admin') {
+              if (isElevated) {
                 setNeedsNameCompletion(false);
                 setGuestEntered(false);
                 setIsGuestSession(false);
               }
               const now = new Date().toISOString();
-              const isNameReady = role === 'admin' || serverUser.displayNameSet !== false;
+              const isNameReady = isElevated || serverUser.displayNameSet !== false;
               const resolvedName = isNameReady
-                ? (serverUser.name || (role === 'admin' ? 'الإدارة' : ''))
+                ? (serverUser.name || (isElevated ? 'الإدارة' : ''))
                 : '';
+              const basePerms = DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.customer;
+              const serverPerms = (serverUser as any).permissions;
+              const mergedPerms =
+                serverPerms && typeof serverPerms === 'object'
+                  ? { ...basePerms, ...serverPerms }
+                  : { ...basePerms };
               setState((prev) => {
                 const existing = prev.users[serverUser.uid];
                 const mergedUser: UserAccount = existing
@@ -1848,9 +1922,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                       name: isNameReady ? (resolvedName || existing.name) : '',
                       email: serverUser.email || existing.email,
                       whatsappNumber: serverUser.whatsappNumber || existing.whatsappNumber || '',
+                      preferredBranchId: (serverUser as any).preferredBranchId || (serverUser as any).branchId || existing.preferredBranchId || 'downtown',
                       displayNameSet: isNameReady,
                       role,
-                      permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+                      permissions: mergedPerms,
                       authProvider: serverUser.provider === 'google' ? 'google' : 'email',
                       lastLoginAt: now,
                     }
@@ -1863,9 +1938,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                       additionalPhone: '',
                       whatsappNumber: serverUser.whatsappNumber || savedProfileRef.current?.whatsappNumber || '',
                       savedAddress: savedProfileRef.current?.writtenAddress || '',
-                      preferredBranchId: savedProfileRef.current?.preferredBranchId || 'downtown',
+                      preferredBranchId:
+                        (serverUser as any).preferredBranchId ||
+                        (serverUser as any).branchId ||
+                        savedProfileRef.current?.preferredBranchId ||
+                        'downtown',
                       role,
-                      permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+                      permissions: mergedPerms,
                       authProvider: serverUser.provider === 'google' ? 'google' : 'email',
                       createdAt: now,
                       lastLoginAt: now,
@@ -1875,11 +1954,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                   currentUid: mergedUser.uid,
                   users: { ...prev.users, [mergedUser.uid]: mergedUser },
                 };
-                try {
-                  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-                } catch {
-                  // ignore
-                }
+                saveStateToLocalStorage(next);
                 return next;
               });
             }
@@ -2183,7 +2258,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     newPassword,
     confirmPassword,
   }) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     try {
@@ -2349,21 +2424,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setAuthTokenState(data.token);
         setGuestEntered(false);
         setIsGuestSession(false);
-        const role = (['admin', 'cashier', 'delivery', 'customer'].includes(data.user.role)
-          ? data.user.role
-          : 'customer') as UserRole;
+        const rawRole = String(data.user.role || 'customer').toLowerCase() as UserRole;
+        const role = (VALID_USER_ROLES.includes(rawRole) ? rawRole : 'customer') as UserRole;
+        const isElevated = role === 'admin' || role === 'owner';
         if (role === 'customer' && data.user.displayNameSet === false) {
           setNeedsNameCompletion(true);
         } else {
           setNeedsNameCompletion(false);
         }
         const now = new Date().toISOString();
-        const isNameReady = role === 'admin' || data.user.displayNameSet !== false;
+        const isNameReady = isElevated || data.user.displayNameSet !== false;
+        const basePerms = DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.customer;
+        const serverPerms = (data.user as any).permissions;
+        const mergedPerms =
+          serverPerms && typeof serverPerms === 'object'
+            ? { ...basePerms, ...serverPerms }
+            : { ...basePerms };
         const syncedUser: UserAccount = {
           ...(state.users[data.user.uid] || {}),
           uid: data.user.uid,
           email: data.user.email,
-          name: isNameReady ? (data.user.name || (role === 'admin' ? 'الإدارة' : '')) : '',
+          name: isNameReady ? (data.user.name || (isElevated ? 'الإدارة' : '')) : '',
           displayNameSet: isNameReady,
           phone: state.users[data.user.uid]?.phone || savedCustomerProfile?.phone || '',
           additionalPhone: state.users[data.user.uid]?.additionalPhone || '',
@@ -2375,12 +2456,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           savedAddress:
             state.users[data.user.uid]?.savedAddress || savedCustomerProfile?.writtenAddress || '',
           preferredBranchId:
+            (data.user as any).preferredBranchId ||
+            (data.user as any).branchId ||
             state.users[data.user.uid]?.preferredBranchId ||
             savedCustomerProfile?.preferredBranchId ||
             preselectedBranchId ||
             'downtown',
           role,
-          permissions: { ...DEFAULT_PERMISSIONS_BY_ROLE[role] },
+          permissions: mergedPerms,
           authProvider: data.user.provider === 'google' ? 'google' : 'email',
           createdAt: state.users[data.user.uid]?.createdAt || now,
           lastLoginAt: now,
@@ -2615,11 +2698,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     void fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setState((prev) => {
       const next = { ...prev, currentUid: null };
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveStateToLocalStorage(next);
       return next;
     });
   };
@@ -3117,7 +3196,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const isStaff =
       currentUser &&
       (currentUser.role === 'cashier' ||
-        currentUser.role === 'admin' ||
+        isAdminOrOwnerUser(currentUser) ||
         isDelivery ||
         canViewOrders);
 
@@ -3284,7 +3363,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     orderId: string,
     deliveryUid: string
   ): { ok: boolean; error?: string } => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
     const driver = state.users[deliveryUid];
@@ -3356,7 +3435,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const confirmClosedOrder = (orderId: string): { ok: boolean; error?: string } => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
     const target = state.orders.find((o) => o.id === orderId);
@@ -3404,7 +3483,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!target) {
       return { ok: false, error: 'الطلب غير موجود.' };
     }
-    const isAdmin = currentUser?.role === 'admin';
+    const isAdmin = isAdminOrOwnerUser(currentUser);
     if (!isAdmin) {
       const ownsByUid = Boolean(currentUser && target.customerUid === currentUser.uid);
       const ownsByPhone = Boolean(savedPhoneKey && normalizePhoneKey(target.phone) === savedPhoneKey);
@@ -3481,7 +3560,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const verifyOrderPayment = (orderId: string, note?: string): { ok: boolean; error?: string } => {
-    if (!currentUser || (currentUser.role !== 'cashier' && currentUser.role !== 'admin')) {
+    if (!currentUser || (currentUser.role !== 'cashier' && !isAdminOrOwnerUser(currentUser))) {
       return { ok: false, error: 'ليس لديك صلاحية تأكيد الدفع.' };
     }
     const target = state.orders.find((o) => o.id === orderId);
@@ -3489,7 +3568,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (target.paymentStatus === 'verified') {
       return { ok: false, error: 'تم تأكيد هذا الدفع بالفعل من قبل.' };
     }
-    if (target.paymentStatus === 'rejected' && currentUser.role !== 'admin') {
+    if (target.paymentStatus === 'rejected' && !isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'تم رفض هذا الدفع مسبقاً؛ المراجعة اللاحقة للإدارة فقط.' };
     }
 
@@ -3526,7 +3605,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const rejectOrderPayment = (orderId: string, reason: string): { ok: boolean; error?: string } => {
-    if (!currentUser || (currentUser.role !== 'cashier' && currentUser.role !== 'admin')) {
+    if (!currentUser || (currentUser.role !== 'cashier' && !isAdminOrOwnerUser(currentUser))) {
       return { ok: false, error: 'ليس لديك صلاحية رفض الدفع.' };
     }
     const cleanReason = reason.trim();
@@ -3535,7 +3614,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     const target = state.orders.find((o) => o.id === orderId);
     if (!target) return { ok: false, error: 'الطلب غير موجود.' };
-    if (target.paymentStatus === 'verified' && currentUser.role !== 'admin') {
+    if (target.paymentStatus === 'verified' && !isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'لا يمكن رفض دفع تم تأكيده مسبقاً إلا من الإدارة.' };
     }
 
@@ -3622,7 +3701,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteCustomerReview: StoreContextValue['deleteCustomerReview'] = async (reviewId) => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الإدارة أو الكاشير فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -3918,7 +3997,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateItemCost: StoreContextValue['updateItemCost'] = (productId, cost) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4029,7 +4108,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // DELIVERY ZONES
   const addDeliveryZone: StoreContextValue['addDeliveryZone'] = (zone) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     if (!zone.name.trim()) return { ok: false, error: 'يرجى إدخال اسم المنطقة.' };
@@ -4049,7 +4128,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateDeliveryZone: StoreContextValue['updateDeliveryZone'] = (id, updates) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4060,7 +4139,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteDeliveryZone: StoreContextValue['deleteDeliveryZone'] = (id) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4072,7 +4151,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // COUPONS
   const addCoupon: StoreContextValue['addCoupon'] = (coupon) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const cleanCode = coupon.code.trim().toUpperCase();
@@ -4096,7 +4175,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateCoupon: StoreContextValue['updateCoupon'] = (id, updates) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4107,7 +4186,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteCoupon: StoreContextValue['deleteCoupon'] = (id) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4119,7 +4198,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // TABLES & RESERVATIONS
   const setBranchTablesCount: StoreContextValue['setBranchTablesCount'] = (branchId, count) => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
     const rounded = Math.round(Number(count));
@@ -4164,7 +4243,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateTableDetails: StoreContextValue['updateTableDetails'] = (tableId, updates) => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4250,7 +4329,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const confirmTableDeposit: StoreContextValue['confirmTableDeposit'] = (reservationId) => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
     const now = new Date().toISOString();
@@ -4264,7 +4343,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const cancelTableReservation: StoreContextValue['cancelTableReservation'] = (reservationId) => {
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'cashier')) {
+    if (!currentUser || (!isAdminOrOwnerUser(currentUser) && currentUser.role !== 'cashier')) {
       return { ok: false, error: 'صلاحية الكاشير أو الإدارة فقط.' };
     }
     const target = state.reservations.find((r) => r.id === reservationId);
@@ -4284,7 +4363,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // EXPENSES & SHIFTS
   const addExpense: StoreContextValue['addExpense'] = (data) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || !isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     if (!data.title.trim() || data.amount <= 0) {
@@ -4310,7 +4389,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const editExpense: StoreContextValue['editExpense'] = (id, updates) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || !isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     if (!updates.title.trim() || updates.amount <= 0) {
@@ -4344,7 +4423,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteExpense: StoreContextValue['deleteExpense'] = (id) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || !isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     persistAndBroadcast((prev) => ({
@@ -4355,7 +4434,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const closeShift: StoreContextValue['closeShift'] = (data) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || !isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const newShift: ShiftClosing = {
@@ -4516,7 +4595,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!target) return { ok: false, error: 'المستخدم غير موجود.' };
     if (
       (target.uid === 'admin1' || ['admin@elmotam.com', 'khaledalnimr2212003@gmail.com'].includes((target.email || '').toLowerCase())) &&
-      role !== 'admin'
+      role !== 'admin' &&
+      role !== 'owner'
     ) {
       return { ok: false, error: 'لا يمكن سحب صلاحية الإدارة من المالك الرئيسي.' };
     }
@@ -4622,7 +4702,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     targetUid,
     permissions
   ) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const target = state.users[targetUid];
@@ -4664,7 +4744,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateRestaurantSettings: StoreContextValue['updateRestaurantSettings'] = (updates) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     if (updates.whatsappNumber !== undefined) {
@@ -4695,7 +4775,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const saveConfigToServer: StoreContextValue['saveConfigToServer'] = async (partialConfig) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || String(currentUser.role) !== 'admin' && String(currentUser.role) !== 'owner') {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     try {
@@ -4704,8 +4784,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(partialConfig),
       });
-      if (!res.ok) {
-        return { ok: false, error: 'تعذر حفظ الإعدادات على الخادم.' };
+      const parsed = await safeReadJson<{ ok?: boolean; error?: string }>(res);
+      if (!res.ok || (parsed.parsed && parsed.data.ok === false)) {
+        const errMsg = parsed.parsed
+          ? parsed.data.error || 'تعذر حفظ الإعدادات على الخادم.'
+          : parsed.error || 'تعذر حفظ الإعدادات على الخادم.';
+        return { ok: false, error: errMsg };
       }
       return { ok: true };
     } catch {
@@ -4720,7 +4804,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     logoUrl,
     restoreDefault,
   }) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     try {
@@ -4802,7 +4886,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteBrandingLogo: StoreContextValue['deleteBrandingLogo'] = async () => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     try {
@@ -4839,7 +4923,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const saveWelcomeMessageToServer: StoreContextValue['saveWelcomeMessageToServer'] = async (
     welcomeMessage
   ) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const clean = welcomeMessage.trim() || 'أهلا بيك في مطعم النمر';
@@ -4870,7 +4954,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     clientSecret,
     clearSecret,
   }) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!isAdminOrOwnerUser(currentUser)) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     try {

@@ -85,8 +85,12 @@ export default function AuthModal({ open, onClose, onNavigate }: AuthModalProps)
         return;
       }
       onClose();
-      if (res.user.role === 'admin') {
+      if (res.user.role === 'admin' || res.user.role === 'owner') {
         onNavigate?.('admin');
+      } else if (res.user.role === 'hall_cashier') {
+        onNavigate?.('hall-cashier');
+      } else if (res.user.role === 'delivery_cashier') {
+        onNavigate?.('delivery-cashier');
       } else if (res.user.role === 'cashier' || res.user.role === 'delivery') {
         onNavigate?.('cashier');
       } else {

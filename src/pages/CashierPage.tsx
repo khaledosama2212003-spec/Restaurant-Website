@@ -98,13 +98,14 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
       : 'unsupported'
   );
 
+  const isAdminUser = currentUser?.role === 'admin' || currentUser?.role === 'owner';
   const isDelivery = currentUser?.role === 'delivery';
   const posPerms = resolvePosPermissions(currentUser);
   const canCashierManage =
-    currentUser?.role === 'cashier' || currentUser?.role === 'admin';
+    currentUser?.role === 'cashier' || isAdminUser;
   const roleMatrix = restaurantSettings.rolePermissions;
   const canViewOrdersTab =
-    currentUser?.role === 'admin'
+    isAdminUser
       ? true
       : isDelivery
       ? roleMatrix?.delivery?.orders !== false
@@ -112,7 +113,7 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
       ? roleMatrix?.cashier?.orders !== false
       : hasPermission(currentUser, 'viewOrders');
   const canViewTablesTab =
-    currentUser?.role === 'admin'
+    isAdminUser
       ? true
       : currentUser?.role === 'cashier'
       ? roleMatrix?.cashier?.reservations !== false

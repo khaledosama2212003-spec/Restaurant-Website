@@ -31,6 +31,7 @@ import {
 } from '../../utils/apiAuth';
 import { autoTranslateText } from '../../utils/autoTranslate';
 import { compressUploadedImage } from '../../utils/imageCompression';
+import { deleteProductFromDb, saveProductToDb } from '../../utils/d1Api';
 
 /* ==================== 1. MENU & CATEGORIES PANEL ==================== */
 export function AdminMenuManagerPanel() {
@@ -91,6 +92,8 @@ export function AdminMenuManagerPanel() {
   const [confirmDeleteItemImgId, setConfirmDeleteItemImgId] = useState<string | null>(null);
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
   const [itemMsg, setItemMsg] = useState('');
+  const [itemErr, setItemErr] = useState('');
+  const [itemSaving, setItemSaving] = useState(false);
   const [filterCat, setFilterCat] = useState<string>('all');
 
   const handleCatImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -215,15 +218,24 @@ export function AdminMenuManagerPanel() {
     setItemImgInfo('');
   };
 
-  const handleSaveItem = (e: React.FormEvent) => {
+  const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     setItemMsg('');
+    setItemErr('');
     const stockNum = Number(itemStock);
     const parsedPrice = Number(itemPrice);
     const parsedCost =
       itemCost.trim() !== '' && !Number.isNaN(Number(itemCost)) && Number(itemCost) >= 0
         ? Number(itemCost)
         : undefined;
+    if (!itemName.trim()) {
+      setItemErr(t('اسم الصنف بالعربي مطلوب.', 'Arabic name is required.'));
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setItemErr(t('سعر الصنف غير صالح.', 'Invalid price.'));
+      return;
+    }
     const payload = {
       name: itemName,
       nameEn: itemNameEn,
@@ -239,29 +251,33 @@ export function AdminMenuManagerPanel() {
       bogoOffer: itemBogo,
       image: itemImage || undefined,
     };
-    const res = editingItem ? updateMenuItem(editingItem.id, payload) : addMenuItem(payload);
-    if (!res.ok) {
-      setItemMsg(res.error || t('تعذر حفظ الصنف.', 'Could not save item.'));
-      return;
+
+    setItemSaving(true);
+    try {
+      const apiRes = await saveProductToDb({
+        ...(editingItem ? { id: editingItem.id } : {}),
+        name_ar: itemName.trim(),
+        name_en: itemNameEn.trim(),
+        desc_ar: itemDesc.trim(),
+        desc_en: itemDescEn.trim(),
+        ...payload,
+      });
+      if (!apiRes.ok) {
+        setItemErr(apiRes.error || t('فشل حفظ الصنف في قاعدة البيانات.', 'Failed to save item to database.'));
+        return;
+      }
+
+      const res = editingItem ? updateMenuItem(editingItem.id, payload) : addMenuItem(payload);
+      if (!res.ok) {
+        setItemErr(res.error || t('تعذر حفظ الصنف.', 'Could not save item.'));
+        return;
+      }
+      resetItemForm();
+      setItemMsg(t('تم الحفظ بنجاح', 'Saved successfully!'));
+      window.setTimeout(() => setItemMsg(''), 3500);
+    } finally {
+      setItemSaving(false);
     }
-    const marginNote =
-      !editingItem && parsedCost !== undefined
-        ? (() => {
-            const diff = Math.round((parsedPrice - parsedCost) * 100) / 100;
-            const pct = parsedPrice > 0 ? ((diff / parsedPrice) * 100).toFixed(1) : '0.0';
-            return t(
-              ` (هامش الربح: ${diff >= 0 ? '+' : ''}${diff} ج · ${pct}%)`,
-              ` (Margin: ${diff >= 0 ? '+' : ''}${diff} EGP · ${pct}%)`
-            );
-          })()
-        : '';
-    resetItemForm();
-    setItemMsg(
-      editingItem
-        ? t('تم تحديث الصنف بنجاح.', 'Menu item updated.')
-        : `${t('تمت إضافة الصنف وإرسال إشعار للعملاء.', 'Item added & notification dispatched.')}${marginNote}`
-    );
-    window.setTimeout(() => setItemMsg(''), 3500);
   };
 
   const displayedItems = menuItems.filter((m) => filterCat === 'all' || m.category === filterCat);
@@ -896,6 +912,8 @@ export function AdminMenuManagerPanel() {
           </div>
 
           {itemMsg && <p className="text-xs font-bold text-[#1B6B3A]">{itemMsg}</p>}
+          {itemErr && <p className="text-xs font-bold text-[#9E1C22]">{itemErr}</p>}
+          {itemSaving && <p className="text-xs font-bold text-[#9C6F14]">{t('جاري الحفظ في قاعدة البيانات...', 'Saving to database...')}</p>}
 
           <button
             type="submit"
@@ -1082,6 +1100,13 @@ export function AdminMenuManagerPanel() {
                         <button
                           type="button"
                           onClick={async () => {
+                            setItemErr('');
+                            const delRes = await deleteProductFromDb(item.id);
+                            if (!delRes.ok) {
+                              setItemErr(delRes.error || t('فشل حذف الصنف من قاعدة البيانات.', 'Failed to delete item from database.'));
+                              setConfirmDeleteItemId(null);
+                              return;
+                            }
                             if (isManagedR2Url(item.image)) {
                               await deleteImageFromR2(item.image);
                             }
