@@ -87,6 +87,32 @@ export async function apiFetch(url: string, init: RequestInit = {}): Promise<Res
   return fetch(url, { ...init, headers });
 }
 
+export async function safeReadJson<T = Record<string, any>>(
+  res: Response
+): Promise<{ parsed: true; data: T } | { parsed: false; error: string }> {
+  let text = '';
+  try {
+    text = await res.text();
+  } catch {
+    return { parsed: false, error: 'تعذر قراءة استجابة الخادم.' };
+  }
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { parsed: true, data: {} as T };
+  }
+  if (trimmed.startsWith('<')) {
+    return {
+      parsed: false,
+      error: 'الخادم أعاد صفحة HTML بدلاً من JSON. تأكد من رفع مسارات /api/users على الخادم.',
+    };
+  }
+  try {
+    return { parsed: true, data: JSON.parse(trimmed) as T };
+  } catch {
+    return { parsed: false, error: 'الخادم أعاد استجابة غير صالحة (ليست JSON).' };
+  }
+}
+
 export function withBrandingVersion(url?: string | null, version?: number): string {
   if (!url) return '';
   const clean = String(url).trim();

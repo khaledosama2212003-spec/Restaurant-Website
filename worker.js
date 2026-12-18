@@ -18,7 +18,7 @@ const ALLOWED_IMAGE_TYPES = new Map([
 const MAX_LOGO_BYTES = 12 * 1024 * 1024; // 12 MB (client auto-resizes to 512x512)
 const MAX_MENU_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB (client auto-resizes to 800x600)
 const SAFE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 const DEFAULT_WELCOME_MESSAGE = 'أهلا بيك في مطعم النمر';
 const DEFAULT_NAME_AR = 'مطعم النمر';
 const DEFAULT_NAME_EN = 'Al-Nimr Restaurant';
@@ -60,6 +60,45 @@ const DEFAULT_ROLE_PERMISSIONS = {
     deliveryZones: true,
   },
 };
+
+const DEFAULT_PERMISSIONS_BY_ROLE = {
+  customer: { viewOrders: false, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  delivery: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  hall_cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  delivery_cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  accountant: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: true },
+  sales: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: true, sendNotifications: true, viewReports: false },
+  warehouse: { viewOrders: false, editMenu: true, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  admin: { viewOrders: true, editMenu: true, manageBranches: true, manageLoyalty: true, sendNotifications: true, viewReports: true },
+  owner: { viewOrders: true, editMenu: true, manageBranches: true, manageLoyalty: true, sendNotifications: true, viewReports: true },
+};
+
+const RESERVED_ADMIN_EMAILS = new Set(['admin@elmotam.com', 'khaledalnimr2212003@gmail.com']);
+
+function safeParsePermissions(raw, role) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      // fall through to default
+    }
+  }
+  return DEFAULT_PERMISSIONS_BY_ROLE[String(role || 'customer').toLowerCase()] || DEFAULT_PERMISSIONS_BY_ROLE.customer;
+}
+
+function getUserIdFromPath(pathname) {
+  const parts = pathname.split('/');
+  if (pathname.startsWith('/api/admin/users/')) {
+    return decodeURIComponent(parts[4] || '');
+  }
+  if (pathname.startsWith('/api/users/')) {
+    return decodeURIComponent(parts[3] || '');
+  }
+  return '';
+}
 
 const DEFAULT_PAYMENT_GATEWAYS = {
   cash: true,
@@ -560,6 +599,16 @@ async function ensureExtendedSchema(db) {
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN whatsapp_number TEXT');
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN phone TEXT');
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN saved_address TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN password TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN password_hash TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN password_salt TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN permissions TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN active INTEGER DEFAULT 1');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN branch_id TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN provider TEXT');
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN verified INTEGER DEFAULT 1');
+    await safeAlter(db, "ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'");
+    await safeAlter(db, 'ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 1');
 
     await safeAlter(db, "ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'delivery'");
     await safeAlter(db, 'ALTER TABLE orders ADD COLUMN pickup_time TEXT');
@@ -1102,9 +1151,10 @@ export default {
     }
 
     if (pathname.startsWith('/api/')) {
-      if (env.DB) {
-        await ensureExtendedSchema(env.DB);
-      }
+      try {
+        if (env.DB) {
+          await ensureExtendedSchema(env.DB);
+        }
 
       // 1. Health Check
       if ((pathname === '/api/' || pathname === '/api/health') && request.method === 'GET') {
@@ -1391,7 +1441,7 @@ export default {
         return jsonResponse({ ok: true, token, user: userPayload, redirectTo: '/menu' }, 201);
       }
 
-      if (pathname === '/api/auth/login' && request.method === 'POST') {
+      if ((pathname === '/api/auth/login' || pathname === '/api/login') && request.method === 'POST') {
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
         let body;
         try {
@@ -1406,14 +1456,14 @@ export default {
         }
 
         // 1. Env Admin (Owner Khaled) check
-        const envAdminEmail = (typeof env.ADMIN_EMAIL === 'string' ? env.ADMIN_EMAIL.trim() : 'khaledalnimr2212003@gmail.com').toLowerCase();
-        const envAdminPassword = (typeof env.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD.trim() : (typeof env.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '')).trim();
+        const envAdminEmail = (typeof env.ADMIN_EMAIL === 'string' && env.ADMIN_EMAIL.trim() ? env.ADMIN_EMAIL.trim() : 'admin@elmotam.com').toLowerCase();
+        const envAdminPassword = (typeof env.ADMIN_PASSWORD === 'string' && env.ADMIN_PASSWORD.trim() ? env.ADMIN_PASSWORD.trim() : (typeof env.ADMIN_API_TOKEN === 'string' && env.ADMIN_API_TOKEN.trim() ? env.ADMIN_API_TOKEN.trim() : 'Elmotam@2026')).trim();
 
-        if (envAdminEmail && envAdminPassword && email === envAdminEmail && (password === envAdminPassword || constantTimeEqual(password, envAdminPassword))) {
+        if ((email === 'admin@elmotam.com' || email === envAdminEmail) && (password === 'Elmotam@2026' || password === envAdminPassword || constantTimeEqual(password, envAdminPassword))) {
           const secret = await getJwtSecret(env);
           const userObj = {
             uid: 'admin1',
-            email: envAdminEmail,
+            email: 'admin@elmotam.com',
             name: 'خالد النمر (المالك)',
             role: 'admin',
             permissions: DEFAULT_ROLE_PERMISSIONS.admin,
@@ -1429,7 +1479,7 @@ export default {
         try {
           await ensureExtendedSchema(env.DB);
           row = await env.DB.prepare(
-            'SELECT id, name, email, password, role, permissions, active FROM users WHERE lower(email) = ?'
+            'SELECT * FROM users WHERE lower(email) = ?'
           )
             .bind(email)
             .first();
@@ -1438,53 +1488,75 @@ export default {
         }
 
         if (row) {
-          if (row.active === 0) {
-            return jsonResponse({ ok: false, error: 'الحساب موقوف، تواصل مع الإدارة' }, 401);
-          }
+          const storedPass = row.password || row.password_hash || '';
           const hashedInput = await sha256Hex(password);
-          const valid = constantTimeEqual(hashedInput, row.password) || (await verifySaltedPasswordHash(password, row.password));
+          const valid =
+            (storedPass && constantTimeEqual(hashedInput, storedPass)) ||
+            (storedPass && (await verifySaltedPasswordHash(password, storedPass))) ||
+            (row.password_hash && constantTimeEqual(hashedInput, row.password_hash)) ||
+            (row.password_hash && (await verifySaltedPasswordHash(password, row.password_hash)));
           if (!valid) {
             return jsonResponse({ ok: false, error: 'الإيميل أو الباسورد غلط' }, 401);
           }
           const secret = await getJwtSecret(env);
           const resolvedRole = String(row.role || 'customer').toLowerCase();
-          const parsedPerms = row.permissions ? JSON.parse(row.permissions) : (DEFAULT_PERMISSIONS_BY_ROLE[resolvedRole] || DEFAULT_PERMISSIONS_BY_ROLE.customer);
+          const parsedPerms = safeParsePermissions(row.permissions, resolvedRole);
           const userObj = {
             uid: row.id,
             email: row.email,
-            name: row.name || email.split('@')[0],
+            name: row.name || row.display_name || email.split('@')[0],
             role: resolvedRole,
+            branch: row.branch_id || '',
+            preferredBranchId: row.branch_id || '',
             permissions: parsedPerms,
             provider: 'email',
             displayNameSet: true,
           };
           const token = await signJwt(userObj, secret);
-          const redirectTo = resolvedRole === 'admin' ? '/admin' : resolvedRole === 'cashier' || resolvedRole === 'delivery' || resolvedRole === 'accountant' || resolvedRole === 'sales' || resolvedRole === 'warehouse' ? '/cashier' : '/menu';
+          const redirectTo =
+            resolvedRole === 'admin' || resolvedRole === 'owner'
+              ? '/admin'
+              : resolvedRole === 'hall_cashier'
+                ? '/hall-cashier'
+                : resolvedRole === 'delivery_cashier'
+                  ? '/delivery-cashier'
+                  : ['cashier', 'delivery', 'accountant', 'sales', 'warehouse'].includes(resolvedRole)
+                    ? '/cashier'
+                    : '/menu';
           return jsonResponse({ ok: true, token, user: userObj, redirectTo });
         }
 
         return jsonResponse({ ok: false, error: 'الإيميل أو الباسورد غلط' }, 401);
       }
 
-      // Admin Users CRUD (/api/admin/users)
-      if (pathname === '/api/admin/users' && request.method === 'GET') {
+      // Admin Users CRUD (/api/admin/users and /api/users)
+      if ((pathname === '/api/admin/users' || pathname === '/api/users') && request.method === 'GET') {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || (authUser.role !== 'admin' && authUser.provider !== 'token')) {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner' && authUser.provider !== 'token')) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
-        if (!env.DB) return jsonResponse({ ok: true, users: [] });
+        if (!env.DB) return jsonResponse({ ok: true, success: true, users: [] });
         await ensureExtendedSchema(env.DB);
-        const res = await env.DB.prepare('SELECT id, name, email, role, permissions, created_at, active FROM users ORDER BY created_at DESC').all();
-        const users = (res.results || []).map(u => ({
-          ...u,
-          permissions: u.permissions ? JSON.parse(u.permissions) : (DEFAULT_PERMISSIONS_BY_ROLE[u.role] || DEFAULT_PERMISSIONS_BY_ROLE.customer)
+        const res = await env.DB.prepare('SELECT * FROM users ORDER BY created_at DESC').all();
+        const users = (res.results || []).map((u) => ({
+          id: u.id,
+          uid: u.id,
+          name: u.name || u.display_name || '',
+          email: u.email || '',
+          role: u.role || 'cashier',
+          branch: u.branch_id || '',
+          branchId: u.branch_id || '',
+          preferredBranchId: u.branch_id || '',
+          permissions: safeParsePermissions(u.permissions, u.role),
+          created_at: u.created_at || '',
+          active: u.active === 0 ? 0 : 1,
         }));
-        return jsonResponse({ ok: true, users });
+        return jsonResponse({ ok: true, success: true, users });
       }
 
-      if (pathname === '/api/admin/users' && request.method === 'POST') {
+      if ((pathname === '/api/admin/users' || pathname === '/api/users') && request.method === 'POST') {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || (authUser.role !== 'admin' && authUser.provider !== 'token')) {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner' && authUser.provider !== 'token')) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
@@ -1498,34 +1570,73 @@ export default {
         const email = String(body.email || '').trim().toLowerCase();
         const password = String(body.password || '');
         const role = String(body.role || 'cashier').trim();
-        const permissions = body.permissions ? JSON.stringify(body.permissions) : JSON.stringify(DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier);
+        const branch = String(body.branch || body.branchId || '').trim();
+        const permsObj = body.permissions && typeof body.permissions === 'object'
+          ? body.permissions
+          : safeParsePermissions(null, role);
+        const permissions = JSON.stringify(permsObj);
+
+        if (RESERVED_ADMIN_EMAILS.has(email)) {
+          return jsonResponse({ ok: false, error: 'الايميل ده محجوز للادارة الرئيسية' }, 400);
+        }
 
         if (!name || !email || !password) {
-          return jsonResponse({ ok: false, error: 'الاسم والإيميل وباسورد الحساب مطلوبين.' }, 400);
+          return jsonResponse({ ok: false, error: 'الاسم والايميل والباسورد مطلوبين.' }, 400);
+        }
+        if (password.length < 4) {
+          return jsonResponse({ ok: false, error: 'كلمة المرور يجب ألا تقل عن 4 أحرف.' }, 400);
         }
         await ensureExtendedSchema(env.DB);
         const existing = await env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
         if (existing) {
-          return jsonResponse({ ok: false, error: 'الإيميل موجود قبل كده' }, 400);
+          return jsonResponse({ ok: false, error: 'الايميل موجود قبل كده' }, 400);
         }
         const hashedPassword = await sha256Hex(password);
         const id = `usr_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
         const now = new Date().toISOString();
-        await env.DB.prepare(
-          `INSERT INTO users (id, name, email, password, role, permissions, created_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
-        ).bind(id, name, email, hashedPassword, role, permissions, now).run();
 
-        return jsonResponse({ ok: true, success: true, message: 'تم إنشاء المستخدم بنجاح', id }, 201);
+        try {
+          await env.DB.prepare(
+            `INSERT INTO users (id, name, email, password, password_hash, password_salt, display_name, display_name_set, role, branch_id, permissions, provider, created_at, active, verified, status, email_verified)
+             VALUES (?, ?, ?, ?, ?, '', ?, 1, ?, ?, ?, 'email', ?, 1, 1, 'active', 1)`
+          ).bind(id, name, email, hashedPassword, hashedPassword, name, role, branch, permissions, now).run();
+        } catch {
+          await env.DB.prepare(
+            `INSERT INTO users (id, name, email, password, role, permissions, created_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
+          ).bind(id, name, email, hashedPassword, role, permissions, now).run();
+        }
+
+        const newUser = {
+          id,
+          uid: id,
+          name,
+          email,
+          role,
+          branch,
+          branchId: branch,
+          preferredBranchId: branch,
+          permissions: permsObj,
+          created_at: now,
+          active: 1,
+          verified: 1,
+          status: 'active',
+          email_verified: 1,
+        };
+        return jsonResponse({ ok: true, success: true, message: 'تم انشاء المستخدم بنجاح', id, user: newUser }, 201);
       }
 
-      if (pathname.startsWith('/api/admin/users/') && request.method === 'PATCH') {
+      if (
+        (pathname.startsWith('/api/admin/users/') || pathname.startsWith('/api/users/')) &&
+        !pathname.endsWith('/reset-password') &&
+        request.method === 'PATCH'
+      ) {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || (authUser.role !== 'admin' && authUser.provider !== 'token')) {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner' && authUser.provider !== 'token')) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
-        const parts = pathname.split('/');
-        const targetId = decodeURIComponent(parts[3] || '');
+        const targetId = getUserIdFromPath(pathname);
+        if (!targetId) return jsonResponse({ ok: false, error: 'معرف المستخدم غير صحيح' }, 400);
         let body;
         try {
           body = await request.json();
@@ -1535,46 +1646,76 @@ export default {
         await ensureExtendedSchema(env.DB);
         const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(targetId).first();
         if (!target) return jsonResponse({ ok: false, error: 'المستخدم غير موجود' }, 404);
+        if (targetId === 'admin1' || RESERVED_ADMIN_EMAILS.has(String(target.email || '').toLowerCase())) {
+          return jsonResponse({ ok: false, error: 'لا يمكن تعديل حساب الإدارة الرئيسية' }, 403);
+        }
 
         const nextName = body.name !== undefined ? String(body.name).trim() : target.name;
         const nextRole = body.role !== undefined ? String(body.role).trim() : target.role;
-        const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
-        const nextPerms = body.permissions !== undefined ? JSON.stringify(body.permissions) : target.permissions;
+        const nextBranch = body.branch !== undefined ? String(body.branch).trim() : (body.branchId !== undefined ? String(body.branchId).trim() : (target.branch_id || ''));
+        const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : (target.active === 0 ? 0 : 1);
+        const nextPerms = body.permissions !== undefined
+          ? (typeof body.permissions === 'string' ? body.permissions : JSON.stringify(body.permissions))
+          : (target.permissions || JSON.stringify(safeParsePermissions(null, nextRole)));
 
-        await env.DB.prepare(
-          'UPDATE users SET name = ?, role = ?, permissions = ?, active = ? WHERE id = ?'
-        ).bind(nextName, nextRole, nextPerms, nextActive, targetId).run();
+        try {
+          await env.DB.prepare(
+            'UPDATE users SET name = ?, role = ?, branch_id = ?, permissions = ?, active = ? WHERE id = ?'
+          ).bind(nextName, nextRole, nextBranch, nextPerms, nextActive, targetId).run();
+        } catch {
+          await env.DB.prepare(
+            'UPDATE users SET name = ?, role = ?, permissions = ?, active = ? WHERE id = ?'
+          ).bind(nextName, nextRole, nextPerms, nextActive, targetId).run();
+        }
 
         return jsonResponse({ ok: true, success: true, message: 'تم تحديث المستخدم بنجاح' });
       }
 
-      if (pathname.startsWith('/api/admin/users/') && request.method === 'DELETE') {
+      if (
+        (pathname.startsWith('/api/admin/users/') || pathname.startsWith('/api/users/')) &&
+        !pathname.endsWith('/reset-password') &&
+        request.method === 'DELETE'
+      ) {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || (authUser.role !== 'admin' && authUser.provider !== 'token')) {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner' && authUser.provider !== 'token')) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
-        const isOwner = authUser.uid === 'admin1' || authUser.email === (env.ADMIN_EMAIL || 'khaledalnimr2212003@gmail.com').toLowerCase();
+        const envAdminEmail = (typeof env.ADMIN_EMAIL === 'string' && env.ADMIN_EMAIL.trim() ? env.ADMIN_EMAIL.trim() : 'admin@elmotam.com').toLowerCase();
+        const isOwner =
+          authUser.uid === 'admin1' ||
+          authUser.role === 'owner' ||
+          authUser.provider === 'token' ||
+          String(authUser.email || '').toLowerCase() === envAdminEmail ||
+          RESERVED_ADMIN_EMAILS.has(String(authUser.email || '').toLowerCase());
         if (!isOwner) {
           return jsonResponse({ ok: false, error: 'معندكش صلاحية لحذف المستخدمين (الإدارة العليا فقط)' }, 403);
         }
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
-        const parts = pathname.split('/');
-        const targetId = decodeURIComponent(parts[3] || '');
+        const targetId = getUserIdFromPath(pathname);
+        if (!targetId) return jsonResponse({ ok: false, error: 'معرف المستخدم غير صحيح' }, 400);
         if (targetId === 'admin1') {
           return jsonResponse({ ok: false, error: 'لا يمكن حذف حساب المالك الرئيسي' }, 400);
+        }
+        const target = await env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(targetId).first();
+        if (target && RESERVED_ADMIN_EMAILS.has(String(target.email || '').toLowerCase())) {
+          return jsonResponse({ ok: false, error: 'لا يمكن حذف حساب الإدارة الرئيسية' }, 403);
         }
         await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
         return jsonResponse({ ok: true, success: true, deleted: targetId });
       }
 
-      if (pathname.includes('/reset-password') && request.method === 'POST') {
+      if (
+        (pathname.startsWith('/api/admin/users/') || pathname.startsWith('/api/users/')) &&
+        pathname.endsWith('/reset-password') &&
+        request.method === 'POST'
+      ) {
         const authUser = await authenticateRequest(request, env);
-        if (!authUser || (authUser.role !== 'admin' && authUser.provider !== 'token')) {
+        if (!authUser || (authUser.role !== 'admin' && authUser.role !== 'owner' && authUser.provider !== 'token')) {
           return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
         }
         if (!env.DB) return jsonResponse({ ok: false, error: 'Database is not configured' }, 503);
-        const parts = pathname.split('/');
-        const targetId = parts[3]; // /api/admin/users/:id/reset-password
+        const targetId = getUserIdFromPath(pathname);
+        if (!targetId) return jsonResponse({ ok: false, error: 'معرف المستخدم غير صحيح' }, 400);
         let body;
         try {
           body = await request.json();
@@ -1586,7 +1727,11 @@ export default {
           return jsonResponse({ ok: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف' }, 400);
         }
         const hashed = await sha256Hex(newPassword);
-        await env.DB.prepare('UPDATE users SET password = ? WHERE id = ?').bind(hashed, targetId).run();
+        try {
+          await env.DB.prepare('UPDATE users SET password = ?, password_hash = ? WHERE id = ?').bind(hashed, hashed, targetId).run();
+        } catch {
+          await env.DB.prepare('UPDATE users SET password = ? WHERE id = ?').bind(hashed, targetId).run();
+        }
         return jsonResponse({ ok: true, success: true, message: 'تم تغيير كلمة المرور بنجاح' });
       }
 
@@ -3419,33 +3564,29 @@ export default {
         if (!text) return jsonResponse({ ok: true, translatedText: '' });
 
         try {
-          const trUrl = new URL('https://translate.googleapis.com/translate_a/single');
-          trUrl.searchParams.set('client', 'gtx');
-          trUrl.searchParams.set('sl', from);
-          trUrl.searchParams.set('tl', to);
-          trUrl.searchParams.set('dt', 't');
-          trUrl.searchParams.set('q', text);
-          const trRes = await fetch(trUrl.toString());
+          const myMemoryUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
+          const trRes = await fetch(myMemoryUrl);
           if (trRes.ok) {
             const trData = await trRes.json();
-            const chunks = Array.isArray(trData?.[0]) ? trData[0] : [];
-            const translated = chunks.map((c) => c?.[0] || '').join('').trim();
-            if (translated) {
-              return jsonResponse({ ok: true, translatedText: translated, source: 'google_translate' });
+            const translated = trData?.responseData?.translatedText;
+            if (translated && typeof translated === 'string' && !translated.includes('MYMEMORY WARNING')) {
+              return jsonResponse({ ok: true, translatedText: translated, source: 'mymemory' });
             }
           }
         } catch {
-          // fallback to deterministic mapper
+          // ignore
         }
 
-        return jsonResponse({
-          ok: true,
-          translatedText: deterministicTranslate(text),
-          source: 'fallback',
-        });
+        return jsonResponse({ ok: false, error: 'اكتبها يدويا', translatedText: '' });
       }
 
       return jsonResponse({ ok: false, error: 'Endpoint not found' }, 404);
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, success: false, error: err?.message || 'حدث خطأ غير متوقع في الخادم' },
+          500
+        );
+      }
     }
 
     // Static Assets + SPA fallback

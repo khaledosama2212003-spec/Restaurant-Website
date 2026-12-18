@@ -113,7 +113,7 @@ export default function LoginPage({
     setNotice('');
 
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       setError(t('يرجى إدخال بريد إلكتروني صحيح.', 'Please enter a valid email address.'));
       return;
     }

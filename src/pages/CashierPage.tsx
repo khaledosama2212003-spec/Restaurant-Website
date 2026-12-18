@@ -34,7 +34,8 @@ import {
 } from '../data/restaurant';
 import { useLanguage } from '../i18n/LanguageContext';
 import { hasPermission, useStore } from '../store/useStore';
-import { Order, OrderStatus } from '../types';
+import { AppPage, Order, OrderStatus } from '../types';
+import { resolvePosPermissions } from '../pos/posTypes';
 import {
   downloadOrdersReportExcel,
   downloadReservationsReportExcel,
@@ -42,7 +43,7 @@ import {
 
 interface CashierPageProps {
   onOpenAuth: () => void;
-  onNavigate?: (page: 'home' | 'cashier-login') => void;
+  onNavigate?: (page: AppPage) => void;
 }
 
 const NEXT_STATUS_MAP: Partial<Record<OrderStatus, Exclude<OrderStatus, 'cancelled'>>> = {
@@ -98,6 +99,7 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
   );
 
   const isDelivery = currentUser?.role === 'delivery';
+  const posPerms = resolvePosPermissions(currentUser);
   const canCashierManage =
     currentUser?.role === 'cashier' || currentUser?.role === 'admin';
   const roleMatrix = restaurantSettings.rolePermissions;
@@ -376,6 +378,26 @@ export default function CashierPage({ onOpenAuth, onNavigate }: CashierPageProps
                     <span>
                       {t('الطاولات والحجوزات', 'Tables & Reservations')} ({reservations.filter((r) => r.status !== 'cancelled').length})
                     </span>
+                  </button>
+                )}
+                {posPerms.canOpenHall && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate?.('hall-cashier')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#1B6B3A]/35 bg-[#1B6B3A]/10 px-3.5 py-2 text-xs font-extrabold text-[#1B6B3A] transition hover:bg-[#1B6B3A] hover:text-white"
+                  >
+                    <Store className="h-3.5 w-3.5" />
+                    <span>{t('كاشير الصالة', 'Hall POS')}</span>
+                  </button>
+                )}
+                {posPerms.canOpenDelivery && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate?.('delivery-cashier')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A43A]/50 bg-[#D4A43A]/15 px-3.5 py-2 text-xs font-extrabold text-[#9C6F14] transition hover:bg-[#D4A43A] hover:text-[#0D0C0B]"
+                  >
+                    <Truck className="h-3.5 w-3.5" />
+                    <span>{t('كاشير الدليفري', 'Delivery POS')}</span>
                   </button>
                 )}
               </>

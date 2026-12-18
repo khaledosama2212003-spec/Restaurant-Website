@@ -289,6 +289,22 @@ export const DEFAULT_PERMISSIONS_BY_ROLE: Record<UserRole, UserPermissions> = {
     sendNotifications: false,
     viewReports: false,
   },
+  hall_cashier: {
+    viewOrders: true,
+    editMenu: false,
+    manageBranches: false,
+    manageLoyalty: false,
+    sendNotifications: false,
+    viewReports: false,
+  },
+  delivery_cashier: {
+    viewOrders: true,
+    editMenu: false,
+    manageBranches: false,
+    manageLoyalty: false,
+    sendNotifications: false,
+    viewReports: false,
+  },
   accountant: {
     viewOrders: true,
     editMenu: false,

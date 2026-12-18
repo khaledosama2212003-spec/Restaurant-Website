@@ -19,6 +19,11 @@ import MenuPage from './pages/MenuPage';
 import OrdersPage from './pages/OrdersPage';
 import QrPage from './pages/QrPage';
 import TableBookingPage from './pages/TableBookingPage';
+import DeliveryCashierPage from './pos/DeliveryCashierPage';
+import HallCashierPage from './pos/HallCashierPage';
+import KdsKitchenPage from './suite/KdsKitchenPage';
+import OnlineOrderTrackPage from './suite/OnlineOrderTrackPage';
+import { CustomerReviewPage, OnlineReservationPage } from './suite/OnlineReserveReviewPages';
 import { StoreProvider, useStore } from './store/useStore';
 import { AppPage, CategoryId, MenuItem, Order } from './types';
 import { buildMenuTargetKey } from './utils/qrExport';
@@ -28,6 +33,8 @@ function resolveInitialPage(): AppPage {
   if (path === '/admin') return 'admin';
   if (path === '/admin-login') return 'admin-login';
   if (path === '/cashier') return 'cashier';
+  if (path === '/hall-cashier') return 'hall-cashier';
+  if (path === '/delivery-cashier') return 'delivery-cashier';
   if (path === '/cashier-login') return 'cashier-login';
   if (path === '/login') return 'login';
   if (path === '/menu') return 'menu';
@@ -37,6 +44,11 @@ function resolveInitialPage(): AppPage {
   if (path === '/orders') return 'orders';
   if (path === '/account') return 'account';
   if (path === '/qr') return 'qr';
+  if (path === '/kitchen' || path === '/kds') return 'kitchen';
+  if (path === '/order-online') return 'order-online';
+  if (path === '/track') return 'track';
+  if (path === '/reserve') return 'reserve';
+  if (path === '/review') return 'review';
 
   const hash = window.location.hash.replace('#', '').split('?')[0];
   if (
@@ -48,10 +60,18 @@ function resolveInitialPage(): AppPage {
     hash === 'orders' ||
     hash === 'account' ||
     hash === 'cashier' ||
+    hash === 'hall-cashier' ||
+    hash === 'delivery-cashier' ||
     hash === 'admin' ||
     hash === 'admin-login' ||
     hash === 'cashier-login' ||
-    hash === 'qr'
+    hash === 'qr' ||
+    hash === 'kitchen' ||
+    hash === 'kds' ||
+    hash === 'order-online' ||
+    hash === 'track' ||
+    hash === 'reserve' ||
+    hash === 'review'
   ) {
     return hash;
   }
@@ -255,8 +275,12 @@ function AppShell() {
   useEffect(() => {
     if (!authReady || !currentUser) return;
     if (activePage === 'login') {
-      if (currentUser.role === 'admin') {
+      if (currentUser.role === 'admin' || (currentUser.role as string) === 'owner') {
         navigate('admin');
+      } else if (currentUser.role === 'hall_cashier') {
+        navigate('hall-cashier');
+      } else if (currentUser.role === 'delivery_cashier') {
+        navigate('delivery-cashier');
       } else if (currentUser.role === 'cashier' || currentUser.role === 'delivery') {
         navigate('cashier');
       } else {
@@ -287,8 +311,12 @@ function AppShell() {
           initialNotice={loginNotice}
           onSuccess={(user) => {
             setLoginNotice('');
-            if (user.role === 'admin') {
+            if (user.role === 'admin' || (user.role as string) === 'owner') {
               navigate('admin');
+            } else if (user.role === 'hall_cashier') {
+              navigate('hall-cashier');
+            } else if (user.role === 'delivery_cashier') {
+              navigate('delivery-cashier');
             } else if (user.role === 'cashier' || user.role === 'delivery') {
               navigate('cashier');
             } else {
@@ -352,6 +380,12 @@ function AppShell() {
                   onNavigate={(p) => navigate(p)}
                 />
               )}
+              {activePage === 'hall-cashier' && (
+                <HallCashierPage onNavigate={(p) => navigate(p)} />
+              )}
+              {activePage === 'delivery-cashier' && (
+                <DeliveryCashierPage onNavigate={(p) => navigate(p)} />
+              )}
               {activePage === 'admin' &&
                 (!currentUser || currentUser.role === 'customer' ? (
                   <AdminLoginPage portalType="admin" onNavigate={(p) => navigate(p)} />
@@ -368,6 +402,17 @@ function AppShell() {
                 />
               )}
               {activePage === 'qr' && <QrPage />}
+              {(activePage === 'kitchen' || activePage === 'kds') && (
+                <KdsKitchenPage onNavigate={(p) => navigate(p)} />
+              )}
+              {activePage === 'order-online' && (
+                <OnlineOrderTrackPage initialMode="order" onNavigate={(p) => navigate(p)} />
+              )}
+              {activePage === 'track' && (
+                <OnlineOrderTrackPage initialMode="track" onNavigate={(p) => navigate(p)} />
+              )}
+              {activePage === 'reserve' && <OnlineReservationPage />}
+              {activePage === 'review' && <CustomerReviewPage />}
             </>
           )}
         </main>

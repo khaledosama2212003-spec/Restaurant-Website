@@ -5,7 +5,9 @@ export type UserRole =
   | 'admin'
   | 'accountant'
   | 'sales'
-  | 'warehouse';
+  | 'warehouse'
+  | 'hall_cashier'
+  | 'delivery_cashier';
 
 export interface UserPermissions {
   viewOrders: boolean;
@@ -546,7 +548,15 @@ export type AppPage =
   | 'orders'
   | 'account'
   | 'cashier'
+  | 'hall-cashier'
+  | 'delivery-cashier'
   | 'admin'
   | 'admin-login'
   | 'cashier-login'
-  | 'qr';
+  | 'qr'
+  | 'kitchen'
+  | 'kds'
+  | 'order-online'
+  | 'track'
+  | 'reserve'
+  | 'review';

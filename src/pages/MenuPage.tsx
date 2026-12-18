@@ -5,6 +5,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { getItemDiscountInfo } from '../services/paymentController';
 import { useStore } from '../store/useStore';
 import { AppPage, CategoryId, MenuItem } from '../types';
+import QrTableOrderBar from '../suite/QrTableMenuModal';
 
 interface MenuPageProps {
   initialCategory?: CategoryId | 'all';
@@ -81,8 +82,17 @@ export default function MenuPage({
     !search.trim() &&
     bestSellerItems.length > 0;
 
+  const qrTableCode = useMemo(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const hashQ = window.location.hash.includes('?')
+      ? new URLSearchParams(window.location.hash.split('?')[1])
+      : null;
+    return (sp.get('table') || hashQ?.get('table') || '').trim().toUpperCase();
+  }, []);
+
   return (
     <div className="space-y-6 pb-24">
+      {qrTableCode && <QrTableOrderBar tableCode={qrTableCode} />}
 
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>

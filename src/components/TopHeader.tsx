@@ -62,7 +62,10 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
   const desktopLinks: { id: AppPage; label: string }[] = [
     { id: 'home', label: t('الرئيسية', 'Home') },
     { id: 'menu', label: t('المنيو', 'Menu') },
-    { id: 'reservations', label: t('حجز طاولة', 'Book Table') },
+    { id: 'order-online', label: t('اطلب أونلاين', 'Order Online') },
+    { id: 'track', label: t('تتبع طلبك', 'Track') },
+    { id: 'reserve', label: t('احجز طاولتك', 'Reserve') },
+    { id: 'review', label: t('قيّمنا', 'Review') },
     { id: 'branches', label: t('الفروع', 'Branches') },
     { id: 'orders', label: t('طلباتي', 'My Orders') },
     { id: 'account', label: t('حسابي', 'Account') },
@@ -329,7 +332,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
             </span>
           </button>
 
-          <nav className="hidden items-center gap-4 lg:flex xl:gap-5">
+          <nav className="hidden items-center gap-3 lg:flex xl:gap-4">
             {desktopLinks.map((item) => {
               const active = activePage === item.id;
               return (
@@ -337,7 +340,7 @@ export default function TopHeader({ activePage, onNavigate, onOpenAuth }: TopHea
                   key={item.id}
                   type="button"
                   onClick={() => onNavigate(item.id)}
-                  className={`shrink-0 whitespace-nowrap border-b-2 pb-1 text-sm font-bold transition-colors ${
+                  className={`shrink-0 whitespace-nowrap border-b-2 pb-1 text-xs font-bold transition-colors xl:text-sm ${
                     active
                       ? 'border-[#D4A43A] text-[#D4A43A]'
                       : 'border-transparent text-[#FAF6EE]/80 hover:text-[#D4A43A]'

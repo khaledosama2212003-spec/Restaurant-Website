@@ -55,6 +55,19 @@ import {
 } from '../components/admin/AdminOperationsPanels';
 import { AdminReportsFinancePanels } from '../components/admin/AdminReportsFinancePanels';
 import { AdminThemePanel } from '../components/admin/AdminThemePanel';
+import { AdminPosConfigPanel, AdminPosReportsPanel } from '../pos/AdminPosPanels';
+import {
+  AdminCouponsSuitePanel,
+  AdminHrAttendancePanel,
+  AdminInventorySuppliersPanel,
+  AdminReservationsSuitePanel,
+} from '../suite/AdminSuiteOpsPanels';
+import {
+  AdminBranchesSuitePanel,
+  AdminDashboardSuitePanel,
+  AdminReviewsLoyaltyPanel,
+  AdminWhatsappBackupSettingsPanel,
+} from '../suite/AdminSuiteOverviewPanels';
 import DeliveryMap from '../components/DeliveryMap';
 import {
   BRAND,
@@ -110,7 +123,19 @@ type AdminTab =
   | 'settings'
   | 'loyalty'
   | 'branches'
-  | 'notifications';
+  | 'notifications'
+  | 'pos_config'
+  | 'pos_voids'
+  | 'pos_reports'
+  | 'pos_closings'
+  | 'suite_dashboard'
+  | 'suite_coupons'
+  | 'suite_inventory'
+  | 'suite_hr'
+  | 'suite_reservations'
+  | 'suite_reviews'
+  | 'suite_branches'
+  | 'suite_whatsapp';
 
 function localDateKey(isoOrDate: string): string {
   return isoOrDate.slice(0, 10);
@@ -147,9 +172,10 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   } = useStore();
   const { lang, t } = useLanguage();
 
-  const isAdmin = currentUser?.role === 'admin';
-  const isCashier = currentUser?.role === 'cashier';
-  const isDelivery = currentUser?.role === 'delivery';
+  const roleStr = String(currentUser?.role || '');
+  const isAdmin = roleStr === 'admin' || roleStr === 'owner';
+  const isCashier = roleStr === 'cashier';
+  const isDelivery = roleStr === 'delivery';
   const isCustomStaff = Boolean(currentUser && !isAdmin && !isCashier && !isDelivery);
 
   const rolePermsMatrix = restaurantSettings.rolePermissions;
@@ -200,6 +226,18 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
     { id: 'loyalty', label: t('كارت الولاء', 'Loyalty Card'), icon: Award, allowed: canLoyalty, keywords: ['ولاء', 'loyalty'] },
     { id: 'branches', label: t('الفروع', 'Branches'), icon: MapPin, allowed: isAdmin || canBranches, keywords: ['فروع', 'branches'] },
     { id: 'notifications', label: t('الإشعارات', 'Notifications'), icon: Bell, allowed: canNotifs, keywords: ['إشعارات', 'notifications'] },
+    { id: 'pos_config', label: t('الطاولات والإضافات', 'POS Tables & Extras'), icon: UtensilsCrossed, allowed: isAdmin, keywords: ['طاولات', 'اكسترا', 'إضافات', 'صالة', 'pos', 'tables', 'extras'] },
+    { id: 'pos_voids', label: t('تقرير الفويد', 'Void Report'), icon: ShieldAlert, allowed: isAdmin || canReports, keywords: ['فويد', 'إلغاء', 'void', 'تقرير'] },
+    { id: 'pos_reports', label: t('تقارير المبيعات والهولد', 'POS Sales & Hold'), icon: BarChart3, allowed: isAdmin || canReports, keywords: ['مبيعات', 'هولد', 'خصم', 'pos', 'hold', 'discount', 'reports'] },
+    { id: 'pos_closings', label: t('تقارير التقفيلة', 'Shift Closings'), icon: Lock, allowed: isAdmin || canReports, keywords: ['تقفيلة', 'شيفت', 'closing', 'shifts'] },
+    { id: 'suite_dashboard', label: t('لوحة التحكم الشاملة', 'Executive Dashboard'), icon: BarChart3, allowed: isAdmin || canReports, keywords: ['لوحة', 'تحكم', 'dashboard', 'احصائيات'] },
+    { id: 'suite_coupons', label: t('الكوبونات والتوفير', 'Suite Coupons'), icon: Tag, allowed: isAdmin, keywords: ['كوبون', 'خصم', 'coupons', 'elmotam10'] },
+    { id: 'suite_inventory', label: t('المخزون والموردين', 'Inventory & Suppliers'), icon: Package, allowed: isAdmin || canReports, keywords: ['مخزون', 'مورد', 'فواتير', 'inventory', 'suppliers'] },
+    { id: 'suite_hr', label: t('الموظفين والحضور والمرتبات', 'HR & Payroll'), icon: Users, allowed: isAdmin, keywords: ['موظفين', 'حضور', 'انصراف', 'مرتب', 'payroll', 'hr'] },
+    { id: 'suite_reservations', label: t('الحجوزات الأونلاين', 'Online Reservations'), icon: CalendarClock, allowed: isAdmin || canBranches, keywords: ['حجز', 'حجوزات', 'reservations'] },
+    { id: 'suite_reviews', label: t('التقييمات والنقاط والآجل', 'Reviews, Loyalty & Credit'), icon: Star, allowed: isAdmin || canReviews, keywords: ['تقييم', 'نقاط', 'ولاء', 'آجل', 'تقسيط', 'loyalty'] },
+    { id: 'suite_branches', label: t('الفروع المتعددة', 'Multi-Branch'), icon: MapPin, allowed: isAdmin, keywords: ['فروع', 'مدير', 'branches'] },
+    { id: 'suite_whatsapp', label: t('واتساب وQR والنسخ الاحتياطي', 'WhatsApp, QR & Backups'), icon: MessageCircle, allowed: isAdmin, keywords: ['واتساب', 'طباعة', 'qr', 'نسخة', 'backup'] },
   ];
 
   const allowedTabs = tabs.filter((tb) => tb.allowed);
@@ -579,6 +617,72 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                 </button>
               );
             })}
+
+            {isAdmin && (
+              <div className="mt-3 space-y-1.5 border-t border-[#12100E]/10 pt-3">
+                {!isCollapsed && (
+                  <p className="px-3 text-[10px] font-extrabold text-[#9C6F14]">
+                    {t('شاشات الكاشير (POS)', 'POS Screens')}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onNavigate?.('hall-cashier');
+                  }}
+                  title={isCollapsed ? t('كاشير الصالة', 'Hall Cashier') : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black bg-[#1B6B3A]/10 text-[#1B6B3A] hover:bg-[#1B6B3A] hover:text-white transition ${
+                    isCollapsed ? 'justify-center' : ''
+                  }`}
+                >
+                  <UtensilsCrossed className="h-4.5 w-4.5 shrink-0" />
+                  {!isCollapsed && <span className="truncate text-right">{t('كاشير الصالة', 'Hall Cashier')}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onNavigate?.('delivery-cashier');
+                  }}
+                  title={isCollapsed ? t('كاشير الدليفري', 'Delivery Cashier') : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black bg-[#D4A43A]/15 text-[#9C6F14] hover:bg-[#D4A43A] hover:text-[#0D0C0B] transition ${
+                    isCollapsed ? 'justify-center' : ''
+                  }`}
+                >
+                  <Send className="h-4.5 w-4.5 shrink-0" />
+                  {!isCollapsed && <span className="truncate text-right">{t('كاشير الدليفري', 'Delivery Cashier')}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onNavigate?.('kitchen');
+                  }}
+                  title={isCollapsed ? t('شاشة المطبخ KDS', 'Kitchen KDS') : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black bg-[#0D0C0B] text-[#D4A43A] hover:bg-[#1a1815] transition ${
+                    isCollapsed ? 'justify-center' : ''
+                  }`}
+                >
+                  <UtensilsCrossed className="h-4.5 w-4.5 shrink-0" />
+                  {!isCollapsed && <span className="truncate text-right">{t('شاشة المطبخ KDS', 'Kitchen KDS')}</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onNavigate?.('order-online');
+                  }}
+                  title={isCollapsed ? t('اطلب أونلاين والتتبع', 'Online Order') : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black bg-[#FAF6EE] text-[#12100E] hover:bg-[#D4A43A]/20 transition ${
+                    isCollapsed ? 'justify-center' : ''
+                  }`}
+                >
+                  <ExternalLink className="h-4.5 w-4.5 shrink-0 text-[#9C6F14]" />
+                  {!isCollapsed && <span className="truncate text-right">{t('اطلب أونلاين / التتبع', 'Order Online / Track')}</span>}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Sidebar Footer */}
@@ -692,6 +796,24 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
                 onCredentialsUpdated={() => onNavigate?.('admin-login')}
               />
             )}
+            {activeTab === 'pos_config' && isAdmin && <AdminPosConfigPanel key="pos_config" />}
+            {activeTab === 'pos_voids' && (isAdmin || canReports) && (
+              <AdminPosReportsPanel key="pos_voids" initialTab="voids" />
+            )}
+            {activeTab === 'pos_reports' && (isAdmin || canReports) && (
+              <AdminPosReportsPanel key="pos_reports" initialTab="sales" />
+            )}
+            {activeTab === 'pos_closings' && (isAdmin || canReports) && (
+              <AdminPosReportsPanel key="pos_closings" initialTab="closings" />
+            )}
+            {activeTab === 'suite_dashboard' && (isAdmin || canReports) && <AdminDashboardSuitePanel key="suite_dashboard" />}
+            {activeTab === 'suite_coupons' && isAdmin && <AdminCouponsSuitePanel key="suite_coupons" />}
+            {activeTab === 'suite_inventory' && (isAdmin || canReports) && <AdminInventorySuppliersPanel key="suite_inventory" />}
+            {activeTab === 'suite_hr' && isAdmin && <AdminHrAttendancePanel key="suite_hr" />}
+            {activeTab === 'suite_reservations' && (isAdmin || canBranches) && <AdminReservationsSuitePanel key="suite_reservations" />}
+            {activeTab === 'suite_reviews' && (isAdmin || canReviews) && <AdminReviewsLoyaltyPanel key="suite_reviews" />}
+            {activeTab === 'suite_branches' && isAdmin && <AdminBranchesSuitePanel key="suite_branches" />}
+            {activeTab === 'suite_whatsapp' && isAdmin && <AdminWhatsappBackupSettingsPanel key="suite_whatsapp" />}
 
         {/* 1. DAY SUMMARY */}
         {activeTab === 'summary' && (isAdmin || isCashier) && (

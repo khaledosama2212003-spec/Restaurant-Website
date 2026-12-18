@@ -5,13 +5,33 @@ export async function onRequest(context) {
   const { pathname } = url;
 
   if (pathname === '/manifest.json' || pathname.startsWith('/api/')) {
-    const envWithAssets = {
-      ...context.env,
-      ASSETS: context.env.ASSETS || {
-        fetch: (req) => context.next(req),
-      },
-    };
-    return worker.fetch(context.request, envWithAssets, context);
+    try {
+      const envWithAssets = {
+        ...context.env,
+        ASSETS: context.env.ASSETS || {
+          fetch: (req) => context.next(req),
+        },
+      };
+      return await worker.fetch(context.request, envWithAssets, context);
+    } catch (err) {
+      if (pathname.startsWith('/api/')) {
+        return Response.json(
+          {
+            ok: false,
+            success: false,
+            error: err?.message || 'Internal Server Error',
+          },
+          {
+            status: 500,
+            headers: {
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          }
+        );
+      }
+      throw err;
+    }
   }
 
   const response = await context.next();

@@ -38,7 +38,12 @@ import {
   RoleSectionKey,
   UserRole,
 } from '../../types';
-import { apiFetch } from '../../utils/apiAuth';
+import { apiFetch, safeReadJson } from '../../utils/apiAuth';
+import {
+  DEFAULT_POS_PERMISSIONS_BY_ROLE,
+  PosUserPermissions,
+  resolvePosPermissions,
+} from '../../pos/posTypes';
 import { downloadReservationsReportExcel } from '../../utils/excelExport';
 import { AdminSocialLinksCard } from './AdminSocialLinksCard';
 
@@ -1651,7 +1656,18 @@ export function AdminPermissionsPanel() {
   const [matrixSaving, setMatrixSaving] = useState(false);
   const [matrixMsg, setMatrixMsg] = useState('');
 
+  const [posOpenUid, setPosOpenUid] = useState<string | null>(null);
+  const [posDraft, setPosDraft] = useState<PosUserPermissions | null>(null);
+  const [posSavingUid, setPosSavingUid] = useState<string | null>(null);
+  const [posMsg, setPosMsg] = useState<{ uid: string; ok: boolean; text: string } | null>(null);
+
   const roleDetails: Record<string, { labelAr: string; labelEn: string; permsAr: string; permsEn: string }> = {
+    owner: {
+      labelAr: 'المالك',
+      labelEn: 'Owner',
+      permsAr: 'كل الصفحات والصلاحيات بالكامل',
+      permsEn: 'All pages and full permissions',
+    },
     admin: {
       labelAr: 'إدارة',
       labelEn: 'Admin',
@@ -1659,10 +1675,22 @@ export function AdminPermissionsPanel() {
       permsEn: 'All pages and full permissions',
     },
     cashier: {
-      labelAr: 'كاشير',
-      labelEn: 'Cashier',
-      permsAr: 'الطلبات + الورديات + ملخص اليوم فقط',
-      permsEn: 'Orders + Shifts + Today Summary only',
+      labelAr: 'كاشير عام',
+      labelEn: 'General Cashier',
+      permsAr: 'الطلبات + الورديات + ملخص اليوم (وصلاحيات POS المخصصة)',
+      permsEn: 'Orders + Shifts + Today Summary (+ custom POS)',
+    },
+    hall_cashier: {
+      labelAr: 'كاشير صالة',
+      labelEn: 'Hall Cashier',
+      permsAr: 'خريطة الطاولات + فتح الطلبات + الإضافات + الهولد/الفويد حسب الصلاحية',
+      permsEn: 'Tables map + Hall POS orders + Extras + Hold/Void per permission',
+    },
+    delivery_cashier: {
+      labelAr: 'كاشير دليفري',
+      labelEn: 'Delivery Cashier',
+      permsAr: 'كانبان الدليفري + إسناد الطيارين + تقفيلة اليوم',
+      permsEn: 'Delivery Kanban + Drivers + Shift closing',
     },
     delivery: {
       labelAr: 'مندوب',
@@ -1690,20 +1718,75 @@ export function AdminPermissionsPanel() {
     },
   };
 
+  const openPosEditor = (u: any) => {
+    if (posOpenUid === u.uid) {
+      setPosOpenUid(null);
+      setPosDraft(null);
+      return;
+    }
+    const base = resolvePosPermissions({
+      role: u.role,
+      permissions: u.permissions,
+    });
+    setPosOpenUid(u.uid);
+    setPosDraft({
+      ...base,
+      paymentMethods: { ...base.paymentMethods },
+    });
+    setPosMsg(null);
+  };
+
+  const handleSavePosPermissions = async (u: any) => {
+    if (!posDraft) return;
+    setPosSavingUid(u.uid);
+    setPosMsg(null);
+    try {
+      const nextPerms = {
+        ...(u.permissions || DEFAULT_PERMISSIONS_BY_ROLE[u.role as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.cashier),
+        pos: posDraft,
+      };
+      const res = await apiFetch(`/api/users/${encodeURIComponent(u.uid)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: u.name,
+          role: u.role,
+          active: (u as any).active ?? 1,
+          permissions: nextPerms,
+        }),
+      });
+      const parsed = await safeReadJson<{ ok?: boolean; success?: boolean; error?: string }>(res);
+      if (!parsed.parsed) {
+        setPosMsg({ uid: u.uid, ok: false, text: parsed.error || 'تعذر قراءة رد الخادم' });
+      } else if (!res.ok || parsed.data.ok === false) {
+        setPosMsg({ uid: u.uid, ok: false, text: parsed.data.error || 'تعذر حفظ الصلاحيات' });
+      } else {
+        setPosMsg({ uid: u.uid, ok: true, text: 'تم حفظ صلاحيات الكاشير والدفع بنجاح' });
+        await fetchStaffUsers();
+        window.setTimeout(() => setPosMsg((prev) => (prev?.uid === u.uid ? null : prev)), 3000);
+      }
+    } catch {
+      setPosMsg({ uid: u.uid, ok: false, text: 'تعذر الاتصال بالخادم' });
+    } finally {
+      setPosSavingUid(null);
+    }
+  };
+
   const handleUpsert = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg('');
     setErrMsg('');
+    const basePerms = { ...(DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier) };
+    const defaultPos = DEFAULT_POS_PERMISSIONS_BY_ROLE[role] || DEFAULT_POS_PERMISSIONS_BY_ROLE.cashier;
     const res = await upsertStaffUserByEmail(
       email,
       name,
       role,
-      { ...(DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier) },
+      { ...basePerms, pos: defaultPos } as any,
       password,
       branchId
     );
     if (!res.ok) {
-      setErrMsg(res.error || 'الإيميل موجود قبل كده');
+      setErrMsg(res.error || t('تعذر إنشاء المستخدم.', 'Could not create user.'));
       return;
     }
     setName('');
@@ -1712,8 +1795,8 @@ export function AdminPermissionsPanel() {
     setRole('cashier');
     setBranchId(branches[0]?.id || 'downtown');
     setShowAddForm(false);
-    setMsg('تم إنشاء المستخدم بنجاح');
-    window.setTimeout(() => setMsg(''), 3000);
+    setMsg('تم إنشاء وتفعيل المستخدم بنجاح');
+    window.setTimeout(() => setMsg(''), 3500);
     await fetchStaffUsers();
   };
 
@@ -1840,7 +1923,9 @@ export function AdminPermissionsPanel() {
                 className="gb-input"
               >
                 <option value="admin">{t('إدارة', 'Admin')}</option>
-                <option value="cashier">{t('كاشير', 'Cashier')}</option>
+                <option value="cashier">{t('كاشير عام', 'General Cashier')}</option>
+                <option value="hall_cashier">{t('كاشير صالة', 'Hall Cashier')}</option>
+                <option value="delivery_cashier">{t('كاشير دليفري', 'Delivery Cashier')}</option>
                 <option value="delivery">{t('مندوب', 'Delivery')}</option>
                 <option value="accountant">{t('محاسب', 'Accountant')}</option>
                 <option value="sales">{t('مبيعات', 'Sales')}</option>
@@ -1908,108 +1993,268 @@ export function AdminPermissionsPanel() {
             const rKey = (u.role || 'cashier');
             const details = roleDetails[rKey] || roleDetails.cashier;
             const branch = branches.find((b) => b.id === u.preferredBranchId);
-            const isOwner = u.uid === 'admin1' || u.email === 'khaledalnimr2212003@gmail.com';
+            const isOwner = u.uid === 'admin1' || u.email === 'khaledalnimr2212003@gmail.com' || u.email === 'admin@elmotam.com';
             const isSelf = currentUser?.uid === u.uid;
             const isActive = (u as any).active !== 0;
+            const isPosExpanded = posOpenUid === u.uid && posDraft !== null;
 
             return (
               <div
                 key={u.uid}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
+                className={`space-y-3 rounded-xl border p-4 ${
                   isActive ? 'border-[#12100E]/10 bg-[#FAF6EE]' : 'border-red-200 bg-red-50/50 opacity-75'
                 }`}
               >
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-black text-[#12100E]">{u.name}</p>
-                    <span className="rounded-md bg-[#0D0C0B] px-2 py-0.5 text-[10px] font-black text-[#D4A43A]">
-                      {lang === 'en' ? details.labelEn : details.labelAr}
-                    </span>
-                    {!isActive && (
-                      <span className="rounded-md bg-[#9E1C22] px-2 py-0.5 text-[10px] font-bold text-white">
-                        {t('موقوف', 'Inactive')}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-black text-[#12100E]">{u.name}</p>
+                      <span className="rounded-md bg-[#0D0C0B] px-2 py-0.5 text-[10px] font-black text-[#D4A43A]">
+                        {lang === 'en' ? details.labelEn : details.labelAr}
                       </span>
-                    )}
-                    {branch && (
-                      <span className="rounded-md border border-[#12100E]/12 bg-white px-2 py-0.5 text-[10px] font-bold text-[#12100E]/75">
-                        {lang === 'en' ? branch.nameEn || branch.name : branch.name}
-                      </span>
-                    )}
+                      {isActive ? (
+                        <span className="rounded-md bg-[#1B6B3A] px-2 py-0.5 text-[10px] font-bold text-white">
+                          {t('نشط', 'Active')}
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-[#9E1C22] px-2 py-0.5 text-[10px] font-bold text-white">
+                          {t('موقوف', 'Inactive')}
+                        </span>
+                      )}
+                      {branch && (
+                        <span className="rounded-md border border-[#12100E]/12 bg-white px-2 py-0.5 text-[10px] font-bold text-[#12100E]/75">
+                          {lang === 'en' ? branch.nameEn || branch.name : branch.name}
+                        </span>
+                      )}
+                    </div>
+                    <p dir="ltr" className="font-mono-num text-xs text-right text-[#12100E]/70">
+                      {u.email}
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#9C6F14]">
+                      {lang === 'en' ? details.permsEn : details.permsAr}
+                    </p>
                   </div>
-                  <p dir="ltr" className="font-mono-num text-xs text-right text-[#12100E]/70">
-                    {u.email}
-                  </p>
-                  <p className="text-[11px] font-semibold text-[#9C6F14]">
-                    {lang === 'en' ? details.permsEn : details.permsAr}
-                  </p>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={rKey}
-                    disabled={isOwner}
-                    onChange={async (e) => {
-                      await setUserRole(u.uid, e.target.value as UserRole);
-                      await fetchStaffUsers();
-                    }}
-                    className="gb-input !w-auto !min-h-[38px] !py-1 text-xs font-extrabold disabled:opacity-60"
-                  >
-                    <option value="admin">{t('إدارة', 'Admin')}</option>
-                    <option value="cashier">{t('كاشير', 'Cashier')}</option>
-                    <option value="delivery">{t('مندوب', 'Delivery')}</option>
-                    <option value="accountant">{t('محاسب', 'Accountant')}</option>
-                    <option value="sales">{t('مبيعات', 'Sales')}</option>
-                    <option value="warehouse">{t('مخازن', 'Warehouse')}</option>
-                  </select>
-
-                  {/* Activate / Deactivate button */}
-                  {!isOwner && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await updateUserActive(u.uid, !isActive);
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={rKey}
+                      disabled={isOwner}
+                      onChange={async (e) => {
+                        await setUserRole(u.uid, e.target.value as UserRole);
                         await fetchStaffUsers();
                       }}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
-                        isActive
-                          ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                          : 'border-green-300 bg-green-50 text-green-800 hover:bg-green-100'
-                      }`}
+                      className="gb-input !w-auto !min-h-[38px] !py-1 text-xs font-extrabold disabled:opacity-60"
                     >
-                      {isActive ? t('إيقاف', 'Deactivate') : t('تنشيط', 'Activate')}
-                    </button>
-                  )}
+                      <option value="admin">{t('إدارة', 'Admin')}</option>
+                      <option value="cashier">{t('كاشير عام', 'General Cashier')}</option>
+                      <option value="hall_cashier">{t('كاشير صالة', 'Hall Cashier')}</option>
+                      <option value="delivery_cashier">{t('كاشير دليفري', 'Delivery Cashier')}</option>
+                      <option value="delivery">{t('مندوب', 'Delivery')}</option>
+                      <option value="accountant">{t('محاسب', 'Accountant')}</option>
+                      <option value="sales">{t('مبيعات', 'Sales')}</option>
+                      <option value="warehouse">{t('مخازن', 'Warehouse')}</option>
+                    </select>
 
-                  {/* Reset Password button */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetModalUid(u.uid);
-                      setNewPassInput('');
-                      setResetMsg('');
-                    }}
-                    className="rounded-lg border border-[#12100E]/20 bg-white p-2 text-[#12100E] hover:bg-[#12100E] hover:text-[#D4A43A]"
-                    title={t('تغيير كلمة المرور', 'Reset Password')}
-                  >
-                    <Lock className="h-4 w-4" />
-                  </button>
+                    {/* Fine-grained POS Permissions toggle */}
+                    {!isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => openPosEditor(u)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold ${
+                          isPosExpanded
+                            ? 'border-[#0D0C0B] bg-[#0D0C0B] text-[#D4A43A]'
+                            : 'border-[#D4A43A]/50 bg-[#FFFDF9] text-[#9C6F14] hover:bg-[#D4A43A]/15'
+                        }`}
+                      >
+                        {t('صلاحيات الكاشير والدفع', 'POS & Pay Perms')}
+                      </button>
+                    )}
 
-                  {!isOwner && !isSelf && (
+                    {/* Activate / Deactivate button */}
+                    {!isOwner && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await updateUserActive(u.uid, !isActive);
+                          await fetchStaffUsers();
+                        }}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                          isActive
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            : 'border-green-300 bg-green-50 text-green-800 hover:bg-green-100'
+                        }`}
+                      >
+                        {isActive ? t('إيقاف', 'Deactivate') : t('تنشيط', 'Activate')}
+                      </button>
+                    )}
+
+                    {/* Reset Password button */}
                     <button
                       type="button"
-                      onClick={async () => {
-                        if (window.confirm(t('هل أنت متأكد من حذف هذا المستخدم؟', 'Are you sure you want to delete this user?'))) {
-                          await deleteStaffUser(u.uid);
-                          await fetchStaffUsers();
-                        }
+                      onClick={() => {
+                        setResetModalUid(u.uid);
+                        setNewPassInput('');
+                        setResetMsg('');
                       }}
-                      className="rounded-lg border border-[#9E1C22]/25 bg-white p-2 text-[#9E1C22] hover:bg-[#9E1C22] hover:text-white"
-                      title={t('حذف الحساب', 'Delete Account')}
+                      className="rounded-lg border border-[#12100E]/20 bg-white p-2 text-[#12100E] hover:bg-[#12100E] hover:text-[#D4A43A]"
+                      title={t('تغيير كلمة المرور', 'Reset Password')}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Lock className="h-4 w-4" />
                     </button>
-                  )}
+
+                    {!isOwner && !isSelf && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (window.confirm(t('هل أنت متأكد من حذف هذا المستخدم؟', 'Are you sure you want to delete this user?'))) {
+                            await deleteStaffUser(u.uid);
+                            await fetchStaffUsers();
+                          }
+                        }}
+                        className="rounded-lg border border-[#9E1C22]/25 bg-white p-2 text-[#9E1C22] hover:bg-[#9E1C22] hover:text-white"
+                        title={t('حذف الحساب', 'Delete Account')}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Expandable POS & Payment Methods Permissions Editor */}
+                {isPosExpanded && posDraft && (
+                  <div className="space-y-3 rounded-xl border border-[#D4A43A]/40 bg-[#FFFDF9] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-black text-[#12100E]">
+                        {t('صلاحيات الكاشير الدقيقة وطرق الدفع المسموحة', 'Granular POS Permissions & Allowed Payment Methods')}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPosOpenUid(null);
+                          setPosDraft(null);
+                        }}
+                        className="text-[11px] font-bold text-[#12100E]/60 hover:text-[#12100E]"
+                      >
+                        {t('إغلاق', 'Close')}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                      {(
+                        [
+                          ['canOpenHall', 'فتح كاشير الصالة'],
+                          ['canOpenDelivery', 'فتح كاشير الدليفري'],
+                          ['canVoid', 'إلغاء / فويد'],
+                          ['canDiscount', 'عمل خصم'],
+                          ['canSplit', 'تقسيم الفاتورة'],
+                          ['canTransfer', 'تحويل الطاولة'],
+                          ['canHold', 'عمل هولد'],
+                          ['canViewVoidReport', 'تقرير الفويد'],
+                          ['canViewSalesReports', 'تقارير المبيعات'],
+                        ] as [keyof PosUserPermissions, string][]
+                      ).map(([k, label]) => (
+                        <label
+                          key={String(k)}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#12100E]/10 bg-[#FAF6EE] px-2.5 py-2 text-[11px] font-bold"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(posDraft[k])}
+                            onChange={(e) =>
+                              setPosDraft((prev) => (prev ? { ...prev, [k]: e.target.checked } : prev))
+                            }
+                            className="h-3.5 w-3.5 accent-[#0D0C0B]"
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 border-t border-[#12100E]/10 pt-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-extrabold text-[#12100E]/80">
+                          {t('أقصى نسبة خصم %:', 'Max Discount %:')}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={posDraft.maxDiscountPercent}
+                          onChange={(e) =>
+                            setPosDraft((prev) =>
+                              prev
+                                ? { ...prev, maxDiscountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }
+                                : prev
+                            )
+                          }
+                          className="gb-input !w-20 !min-h-[34px] !py-1 text-center font-mono-num text-xs"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-extrabold text-[#12100E]/80">
+                          {t('طرق الدفع المسموحة:', 'Allowed Payments:')}
+                        </span>
+                        {(
+                          [
+                            ['cash', 'كاش'],
+                            ['visa', 'فيزا'],
+                            ['wallet', 'محفظة'],
+                            ['credit', 'آجل'],
+                          ] as [keyof PosUserPermissions['paymentMethods'], string][]
+                        ).map(([pk, plabel]) => (
+                          <label
+                            key={String(pk)}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#12100E]/12 bg-white px-2.5 py-1.5 text-[11px] font-bold"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(posDraft.paymentMethods[pk])}
+                              onChange={(e) =>
+                                setPosDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        paymentMethods: {
+                                          ...prev.paymentMethods,
+                                          [pk]: e.target.checked,
+                                        },
+                                      }
+                                    : prev
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[#1B6B3A]"
+                            />
+                            <span>{plabel}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div>
+                        {posMsg?.uid === u.uid && (
+                          <p
+                            className={`text-xs font-extrabold ${
+                              posMsg.ok ? 'text-[#1B6B3A]' : 'text-[#9E1C22]'
+                            }`}
+                          >
+                            {posMsg.text}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={posSavingUid === u.uid}
+                        onClick={() => handleSavePosPermissions(u)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-5 py-2 text-xs font-black text-[#D4A43A] disabled:opacity-60"
+                      >
+                        {posSavingUid === u.uid && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>{t('حفظ الصلاحيات', 'Save Permissions')}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

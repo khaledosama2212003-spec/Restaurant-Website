@@ -32,6 +32,14 @@ export default function AdminLoginPage({ portalType, onNavigate }: AdminLoginPag
       onNavigate('admin');
       return;
     }
+    if (currentUser.role === 'hall_cashier') {
+      onNavigate('hall-cashier');
+      return;
+    }
+    if (currentUser.role === 'delivery_cashier') {
+      onNavigate('delivery-cashier');
+      return;
+    }
     if (
       currentUser.role === 'cashier' ||
       currentUser.role === 'delivery' ||
@@ -105,10 +113,15 @@ export default function AdminLoginPage({ portalType, onNavigate }: AdminLoginPag
       const acc = res.user;
       if (
         acc.role === 'admin' ||
+        (acc.role as string) === 'owner' ||
         hasPermission(acc, 'editMenu') ||
         hasPermission(acc, 'viewReports')
       ) {
         onNavigate('admin');
+      } else if (acc.role === 'hall_cashier') {
+        onNavigate('hall-cashier');
+      } else if (acc.role === 'delivery_cashier') {
+        onNavigate('delivery-cashier');
       } else if (
         acc.role === 'cashier' ||
         acc.role === 'delivery' ||

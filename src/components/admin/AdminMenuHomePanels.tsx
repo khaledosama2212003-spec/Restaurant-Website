@@ -288,8 +288,14 @@ export function AdminMenuManagerPanel() {
     if (!sourceText.trim()) return;
     setTranslatingField(key);
     try {
-      const translated = await autoTranslateText(sourceText, 'ar', 'en');
-      if (translated) setter(translated);
+      const res = await autoTranslateText(sourceText, 'ar', 'en');
+      if (res.translatedText) {
+        setter(res.translatedText);
+      } else {
+        setter('');
+        setMenuPrefMsg(t('فشلت الترجمة، اكتبها يدويا', 'Translation failed, type manually.'));
+        window.setTimeout(() => setMenuPrefMsg(''), 3000);
+      }
     } finally {
       setTranslatingField(null);
     }

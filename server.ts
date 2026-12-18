@@ -17,7 +17,7 @@ const DEFAULT_NAME_EN = 'Al-Nimr Restaurant';
 const MAX_LOGO_BYTES = 12 * 1024 * 1024;
 const MAX_MENU_IMAGE_BYTES = 12 * 1024 * 1024;
 const SAFE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 const ALLOWED_IMAGE_TYPES = new Map<string, string>([
   ['image/png', 'png'],
   ['image/jpeg', 'jpg'],
@@ -162,16 +162,19 @@ const DEFAULT_APP_CONFIG = {
   ],
 };
 
-type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin' | 'accountant' | 'sales' | 'warehouse';
+type UserRole = 'customer' | 'cashier' | 'delivery' | 'admin' | 'accountant' | 'sales' | 'warehouse' | 'hall_cashier' | 'delivery_cashier';
 
 const DEFAULT_PERMISSIONS_BY_ROLE: Record<string, any> = {
   customer: { viewOrders: false, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
   delivery: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
   cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  hall_cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
+  delivery_cashier: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
   accountant: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: true },
   sales: { viewOrders: true, editMenu: false, manageBranches: false, manageLoyalty: true, sendNotifications: true, viewReports: false },
   warehouse: { viewOrders: false, editMenu: true, manageBranches: false, manageLoyalty: false, sendNotifications: false, viewReports: false },
   admin: { viewOrders: true, editMenu: true, manageBranches: true, manageLoyalty: true, sendNotifications: true, viewReports: true },
+  owner: { viewOrders: true, editMenu: true, manageBranches: true, manageLoyalty: true, sendNotifications: true, viewReports: true },
 };
 
 interface DevUserRecord {
@@ -184,6 +187,7 @@ interface DevUserRecord {
   display_name_set?: number;
   whatsapp_number?: string;
   role: string;
+  branch_id?: string;
   provider?: string;
   avatar_url?: string | null;
   created_at: string;
@@ -1573,154 +1577,262 @@ async function startServer() {
     res.status(201).json({ ok: true, token, user: userObj, redirectTo: '/menu' });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  const staffLoginHandler = (req: any, res: any) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     if (!email || !password) {
-      res.status(400).json({ ok: false, error: 'الإيميل أو الباسورد غلط' });
+      res.status(400).json({ ok: false, success: false, error: 'الايميل او الباسورد غلط' });
       return;
     }
 
-    const envAdminEmail = (process.env.ADMIN_EMAIL || 'khaledalnimr2212003@gmail.com').trim().toLowerCase();
-    const envAdminPassword = (process.env.ADMIN_PASSWORD || process.env.ADMIN_API_TOKEN || '').trim();
+    const envAdminEmail = (process.env.ADMIN_EMAIL || 'admin@elmotam.com').trim().toLowerCase();
+    const envAdminPassword = (process.env.ADMIN_PASSWORD || process.env.ADMIN_API_TOKEN || 'Elmotam@2026').trim();
 
-    if (envAdminEmail && envAdminPassword && email === envAdminEmail && (password === envAdminPassword || constantTimeEqual(password, envAdminPassword))) {
+    if ((email === 'admin@elmotam.com' || email === envAdminEmail) && (constantTimeEqual(password, 'Elmotam@2026') || constantTimeEqual(password, envAdminPassword))) {
       const userObj = {
         uid: 'admin1',
-        email: envAdminEmail,
+        email: 'admin@elmotam.com',
         name: 'خالد النمر (المالك)',
         role: 'admin',
-        permissions: DEFAULT_ROLE_PERMISSIONS.admin,
+        permissions: DEFAULT_PERMISSIONS_BY_ROLE.admin,
         provider: 'email',
         displayNameSet: true,
+        active: 1,
+        verified: 1,
+        status: 'active',
+        email_verified: 1,
       };
       const token = signJwt(userObj, jwtSecret);
-      res.json({ ok: true, token, user: userObj, redirectTo: '/admin' });
+      res.json({ ok: true, success: true, token, user: userObj, redirectTo: '/admin' });
       return;
     }
 
     const row = devUsers.get(email);
     if (row) {
-      if (row.active === 0) {
-        res.status(401).json({ ok: false, error: 'الحساب موقوف، تواصل مع الإدارة' });
-        return;
-      }
       const hashedInput = sha256Hex(password);
       const valid = constantTimeEqual(hashedInput, row.password_hash || '') || verifyUserRowPassword(password, row);
       if (!valid) {
-        res.status(401).json({ ok: false, error: 'الإيميل أو الباسورد غلط' });
+        res.status(401).json({ ok: false, success: false, error: 'الايميل او الباسورد غلط' });
         return;
       }
-      const resolvedRole = String(row.role || 'customer').toLowerCase();
-      const parsedPerms = row.permissions ? (typeof row.permissions === 'string' ? JSON.parse(row.permissions) : row.permissions) : (DEFAULT_PERMISSIONS_BY_ROLE[resolvedRole as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.customer);
+      const resolvedRole = String(row.role || 'cashier').toLowerCase();
+      let parsedPerms = DEFAULT_PERMISSIONS_BY_ROLE[resolvedRole] || DEFAULT_PERMISSIONS_BY_ROLE.cashier;
+      if (row.permissions) {
+        try {
+          parsedPerms = typeof row.permissions === 'string' ? JSON.parse(row.permissions) : row.permissions;
+        } catch {
+          // keep default
+        }
+      }
       const userObj = {
         uid: row.id,
         email: row.email,
         name: row.name || email.split('@')[0],
         role: resolvedRole,
+        branch: row.branch_id || '',
+        branchId: row.branch_id || '',
+        preferredBranchId: row.branch_id || '',
         permissions: parsedPerms,
         provider: 'email',
         displayNameSet: true,
+        active: 1,
+        verified: 1,
+        status: 'active',
+        email_verified: 1,
       };
       const token = signJwt(userObj, jwtSecret);
-      const redirectTo = resolvedRole === 'admin' ? '/admin' : resolvedRole === 'cashier' || resolvedRole === 'delivery' || resolvedRole === 'accountant' || resolvedRole === 'sales' || resolvedRole === 'warehouse' ? '/cashier' : '/menu';
-      res.json({ ok: true, token, user: userObj, redirectTo });
+      const redirectTo =
+        resolvedRole === 'admin' || resolvedRole === 'owner'
+          ? '/admin'
+          : resolvedRole === 'hall_cashier'
+          ? '/hall-cashier'
+          : resolvedRole === 'delivery_cashier'
+          ? '/delivery-cashier'
+          : ['cashier', 'delivery', 'accountant', 'sales', 'warehouse'].includes(resolvedRole)
+          ? '/cashier'
+          : '/menu';
+      res.json({ ok: true, success: true, token, user: userObj, redirectTo });
       return;
     }
 
-    res.status(401).json({ ok: false, error: 'الإيميل أو الباسورد غلط' });
-  });
+    res.status(401).json({ ok: false, success: false, error: 'الايميل او الباسورد غلط' });
+  };
 
-  // Admin Users CRUD (/api/admin/users)
-  app.get('/api/admin/users', (req, res) => {
+  app.post('/api/auth/login', staffLoginHandler);
+  app.post('/api/login', staffLoginHandler);
+
+  const RESERVED_ADMIN_EMAILS = new Set([
+    'admin@elmotam.com',
+    'khaledalnimr2212003@gmail.com',
+  ]);
+
+  const sanitizeDevUser = (u: DevUserRecord) => {
+    let parsedPerms: any = DEFAULT_PERMISSIONS_BY_ROLE[String(u.role || 'cashier').toLowerCase()] || DEFAULT_PERMISSIONS_BY_ROLE.cashier;
+    if (u.permissions) {
+      try {
+        parsedPerms = typeof u.permissions === 'string' ? JSON.parse(u.permissions) : u.permissions;
+      } catch {
+        // fallback to role default
+      }
+    }
+    const branchVal = u.branch_id || '';
+    return {
+      id: u.id,
+      uid: u.id,
+      name: u.name || u.display_name || '',
+      email: u.email,
+      role: u.role || 'cashier',
+      branch: branchVal,
+      branchId: branchVal,
+      preferredBranchId: branchVal,
+      permissions: parsedPerms,
+      created_at: u.created_at || '',
+      active: u.active === 0 ? 0 : 1,
+      verified: 1,
+      status: u.active === 0 ? 'inactive' : 'active',
+      email_verified: 1,
+    };
+  };
+
+  const isAdminOrOwner = (authUser: any) =>
+    Boolean(authUser && (authUser.role === 'admin' || authUser.role === 'owner' || authUser.provider === 'token'));
+
+  // Admin Users CRUD (/api/admin/users and /api/users)
+  const getUsersHandler = (req: any, res: any) => {
     const authUser = authenticate(req);
-    if (!authUser || authUser.role !== 'admin') {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
+    if (!isAdminOrOwner(authUser)) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
       return;
     }
-    const users = Array.from(devUsers.values()).map(u => ({
-      ...u,
-      permissions: u.permissions ? (typeof u.permissions === 'string' ? JSON.parse(u.permissions) : u.permissions) : (DEFAULT_PERMISSIONS_BY_ROLE[u.role as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.customer)
-    }));
-    res.json({ ok: true, users });
-  });
+    const users = Array.from(devUsers.values()).map(sanitizeDevUser);
+    res.json({ ok: true, success: true, users });
+  };
 
-  app.post('/api/admin/users', (req, res) => {
+  const postUsersHandler = (req: any, res: any) => {
     const authUser = authenticate(req);
-    if (!authUser || authUser.role !== 'admin') {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
+    if (!isAdminOrOwner(authUser)) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بإنشاء مستخدمين.' });
       return;
     }
     const name = String(req.body?.name || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
-    const role = String(req.body?.role || 'cashier').trim();
-    const permissions = req.body?.permissions ? req.body.permissions : (DEFAULT_PERMISSIONS_BY_ROLE[role as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.cashier);
+    const role = String(req.body?.role || 'cashier').trim().toLowerCase();
+    const branch = String(req.body?.branch ?? req.body?.branchId ?? '').trim();
+    const permissions =
+      req.body?.permissions && typeof req.body.permissions === 'object'
+        ? req.body.permissions
+        : DEFAULT_PERMISSIONS_BY_ROLE[role as UserRole] || DEFAULT_PERMISSIONS_BY_ROLE.cashier;
+
+    if (RESERVED_ADMIN_EMAILS.has(email)) {
+      res.status(400).json({ ok: false, success: false, error: 'الايميل ده محجوز للادارة الرئيسية' });
+      return;
+    }
 
     if (!name || !email || !password) {
-      res.status(400).json({ ok: false, error: 'الاسم والإيميل وباسورد الحساب مطلوبين.' });
+      res.status(400).json({ ok: false, success: false, error: 'الاسم والايميل والباسورد مطلوبين.' });
+      return;
+    }
+    if (!EMAIL_PATTERN.test(email)) {
+      res.status(400).json({ ok: false, success: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+      return;
+    }
+    if (password.length < 4) {
+      res.status(400).json({ ok: false, success: false, error: 'كلمة المرور يجب ألا تقل عن 4 أحرف.' });
       return;
     }
     if (devUsers.has(email)) {
-      res.status(400).json({ ok: false, error: 'الإيميل موجود قبل كده' });
+      res.status(400).json({ ok: false, success: false, error: 'الايميل موجود قبل كده' });
       return;
     }
     const id = `usr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const hashedPassword = sha256Hex(password);
-    const userRec = {
+    const userRec: DevUserRecord = {
       id,
       name,
       email,
       password_hash: hashedPassword,
       role,
+      branch_id: branch,
       permissions: typeof permissions === 'string' ? permissions : JSON.stringify(permissions),
       created_at: new Date().toISOString(),
       active: 1,
     };
     devUsers.set(email, userRec);
-    res.status(201).json({ ok: true, success: true, message: 'تم إنشاء المستخدم بنجاح', id });
-  });
+    res.status(201).json({
+      ok: true,
+      success: true,
+      message: 'تم انشاء المستخدم بنجاح',
+      id,
+      user: sanitizeDevUser(userRec),
+    });
+  };
 
-  app.patch('/api/admin/users/:id', (req, res) => {
+  app.get('/api/admin/users', getUsersHandler);
+  app.get('/api/users', getUsersHandler);
+
+  app.post('/api/admin/users', postUsersHandler);
+  app.post('/api/users', postUsersHandler);
+
+  const patchUsersHandler = (req: any, res: any) => {
     const authUser = authenticate(req);
-    if (!authUser || authUser.role !== 'admin') {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
+    if (!isAdminOrOwner(authUser)) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بتعديل المستخدمين.' });
       return;
     }
     const targetId = req.params.id;
-    let targetUser: any = null;
-    for (const [em, u] of devUsers.entries()) {
+    let targetUser: DevUserRecord | null = null;
+    for (const [, u] of devUsers.entries()) {
       if (u.id === targetId) {
         targetUser = u;
         break;
       }
     }
     if (!targetUser) {
-      res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+      res.status(404).json({ ok: false, success: false, error: 'المستخدم غير موجود' });
+      return;
+    }
+    if (targetId === 'admin1' || RESERVED_ADMIN_EMAILS.has(String(targetUser.email || '').toLowerCase())) {
+      res.status(403).json({ ok: false, success: false, error: 'لا يمكن تعديل حساب الإدارة الرئيسية' });
       return;
     }
     if (req.body?.name !== undefined) targetUser.name = String(req.body.name).trim();
-    if (req.body?.role !== undefined) targetUser.role = String(req.body.role).trim();
+    if (req.body?.role !== undefined) targetUser.role = String(req.body.role).trim().toLowerCase();
+    if (req.body?.branch !== undefined || req.body?.branchId !== undefined) {
+      targetUser.branch_id = String(req.body.branch ?? req.body.branchId ?? '').trim();
+    }
     if (req.body?.active !== undefined) targetUser.active = req.body.active ? 1 : 0;
-    if (req.body?.permissions !== undefined) targetUser.permissions = typeof req.body.permissions === 'string' ? req.body.permissions : JSON.stringify(req.body.permissions);
+    if (req.body?.permissions !== undefined) {
+      targetUser.permissions =
+        typeof req.body.permissions === 'string'
+          ? req.body.permissions
+          : JSON.stringify(req.body.permissions);
+    }
 
-    res.json({ ok: true, success: true, message: 'تم تحديث المستخدم بنجاح' });
-  });
+    res.json({ ok: true, success: true, message: 'تم تحديث المستخدم بنجاح', user: sanitizeDevUser(targetUser) });
+  };
 
-  app.delete('/api/admin/users/:id', (req, res) => {
+  const deleteUsersHandler = (req: any, res: any) => {
     const authUser = authenticate(req);
-    if (!authUser || authUser.role !== 'admin') {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
+    if (!authUser || !isAdminOrOwner(authUser)) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بحذف المستخدمين.' });
       return;
     }
-    const isOwner = authUser.uid === 'admin1' || authUser.email === (process.env.ADMIN_EMAIL || 'khaledalnimr2212003@gmail.com').toLowerCase();
+    const envAdminEmail = (process.env.ADMIN_EMAIL || 'admin@elmotam.com').toLowerCase();
+    const authEmail = String(authUser.email || '').toLowerCase();
+    const isOwner =
+      authUser.uid === 'admin1' ||
+      authUser.role === 'owner' ||
+      authUser.provider === 'token' ||
+      authEmail === envAdminEmail ||
+      RESERVED_ADMIN_EMAILS.has(authEmail);
     if (!isOwner) {
-      res.status(403).json({ ok: false, error: 'معندكش صلاحية لحذف المستخدمين (الإدارة العليا فقط)' });
+      res.status(403).json({ ok: false, success: false, error: 'معندكش صلاحية لحذف المستخدمين (الإدارة العليا فقط)' });
       return;
     }
     const targetId = req.params.id;
     if (targetId === 'admin1') {
-      res.status(400).json({ ok: false, error: 'لا يمكن حذف حساب المالك الرئيسي' });
+      res.status(400).json({ ok: false, success: false, error: 'لا يمكن حذف حساب المالك الرئيسي' });
       return;
     }
     let foundEmail = '';
@@ -1731,39 +1843,56 @@ async function startServer() {
       }
     }
     if (foundEmail) {
+      if (RESERVED_ADMIN_EMAILS.has(foundEmail.toLowerCase())) {
+        res.status(403).json({ ok: false, success: false, error: 'لا يمكن حذف حساب الإدارة الرئيسية' });
+        return;
+      }
       devUsers.delete(foundEmail);
-      res.json({ ok: true, success: true, deleted: targetId });
+      res.json({ ok: true, success: true, deleted: targetId, message: 'تم حذف المستخدم بنجاح' });
       return;
     }
-    res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
-  });
+    res.status(404).json({ ok: false, success: false, error: 'المستخدم غير موجود' });
+  };
 
-  app.post('/api/admin/users/:id/reset-password', (req, res) => {
+  const resetPasswordHandler = (req: any, res: any) => {
     const authUser = authenticate(req);
-    if (!authUser || authUser.role !== 'admin') {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
+    if (!isAdminOrOwner(authUser)) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بتغيير كلمة المرور.' });
       return;
     }
     const targetId = req.params.id;
     const newPassword = String(req.body?.newPassword || '').trim();
     if (newPassword.length < 4) {
-      res.status(400).json({ ok: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف' });
+      res.status(400).json({ ok: false, success: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف' });
       return;
     }
-    let targetUser: any = null;
-    for (const [em, u] of devUsers.entries()) {
+    let targetUser: DevUserRecord | null = null;
+    for (const [, u] of devUsers.entries()) {
       if (u.id === targetId) {
         targetUser = u;
         break;
       }
     }
     if (!targetUser) {
-      res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+      res.status(404).json({ ok: false, success: false, error: 'المستخدم غير موجود' });
+      return;
+    }
+    if (targetId === 'admin1' || RESERVED_ADMIN_EMAILS.has(String(targetUser.email || '').toLowerCase())) {
+      res.status(403).json({ ok: false, success: false, error: 'لا يمكن تغيير كلمة مرور حساب الإدارة الرئيسية من هنا' });
       return;
     }
     targetUser.password_hash = sha256Hex(newPassword);
     res.json({ ok: true, success: true, message: 'تم تغيير كلمة المرور بنجاح' });
-  });
+  };
+
+  app.patch('/api/admin/users/:id', patchUsersHandler);
+  app.patch('/api/users/:id', patchUsersHandler);
+
+  app.delete('/api/admin/users/:id', deleteUsersHandler);
+  app.delete('/api/users/:id', deleteUsersHandler);
+
+  app.post('/api/admin/users/:id/reset-password', resetPasswordHandler);
+  app.post('/api/users/:id/reset-password', resetPasswordHandler);
 
   app.post('/api/auth/refresh', (req, res) => {
     const authUser = authenticate(req, 60 * 60 * 24 * 30);
@@ -2576,30 +2705,1015 @@ async function startServer() {
       return;
     }
     try {
-      const trUrl = new URL('https://translate.googleapis.com/translate_a/single');
-      trUrl.searchParams.set('client', 'gtx');
-      trUrl.searchParams.set('sl', from);
-      trUrl.searchParams.set('tl', to);
-      trUrl.searchParams.set('dt', 't');
-      trUrl.searchParams.set('q', text);
-      const trRes = await fetch(trUrl.toString());
+      const myMemoryUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
+      const trRes = await fetch(myMemoryUrl);
       if (trRes.ok) {
-        const trData = (await trRes.json()) as unknown[];
-        const chunks = Array.isArray(trData?.[0]) ? (trData[0] as unknown[][]) : [];
-        const translated = chunks.map((c) => String(c?.[0] || '')).join('').trim();
-        if (translated) {
-          res.json({ ok: true, translatedText: translated, source: 'google_translate' });
+        const trData = await trRes.json() as any;
+        const translated = trData?.responseData?.translatedText;
+        if (translated && typeof translated === 'string' && !translated.includes('MYMEMORY WARNING')) {
+          res.json({ ok: true, translatedText: translated, source: 'mymemory' });
           return;
         }
       }
     } catch {
-      // fallback
+      // ignore
     }
+    res.json({ ok: false, error: 'اكتبها يدويا', translatedText: '' });
+  });
+
+  // ============== POS SYSTEM (Hall Cashier, Delivery Cashier, Extras, Voids, Holds, Discounts, Transfers, Shift Closings) ==============
+  const POS_SNAPSHOT_FILE = '/tmp/nimr-pos-store.json';
+  const defaultPosSettings = {
+    servicePercent: 12,
+    taxPercent: 14,
+    deliveryCommissionType: 'percent',
+    deliveryCommissionValue: 10,
+    deliveryCommissionBase: 'total',
+    managerOverrideLimit: 200,
+    maxCashierDiscountPercent: 10,
+    creditCustomers: [] as any[],
+    promoCodes: [] as any[],
+  };
+  const createDefaultPosTables = () =>
+    Array.from({ length: 20 }, (_, i) => ({
+      id: `tbl_${i + 1}`,
+      code: `T${i + 1}`,
+      name: i < 12 ? `صالة ${i + 1}` : i < 17 ? `تراس ${i - 11}` : `VIP ${i - 16}`,
+      seats: i < 8 ? 4 : i < 14 ? 2 : i < 17 ? 6 : 8,
+      area: i < 12 ? 'indoor' : i < 17 ? 'terrace' : 'vip',
+      status: 'available',
+      reservedBy: '',
+      reservedAt: '',
+      cleaningUntil: '',
+      activeOrderId: '',
+      sortOrder: i + 1,
+    }));
+  const defaultPosExtras = [
+    { id: 'ext_cheese', name: 'إضافة جبن', price: 15, appliesTo: 'all', required: false, active: true },
+    { id: 'ext_sauce', name: 'إضافة صوص باربكيو', price: 10, appliesTo: 'all', required: false, active: true },
+    { id: 'ext_no_onion', name: 'بدون بصل', price: 0, appliesTo: 'all', required: false, active: true },
+    { id: 'ext_spicy', name: 'سبايسي', price: 0, appliesTo: 'all', required: false, active: true },
+    { id: 'ext_large', name: 'حجم كبير', price: 30, appliesTo: 'all', required: false, active: true },
+    { id: 'ext_light_sugar', name: 'سكر خفيف', price: 0, appliesTo: 'all', required: false, active: true },
+  ];
+
+  let posStore: {
+    tables: any[];
+    extras: any[];
+    orders: any[];
+    voidLogs: any[];
+    holdLogs: any[];
+    discountLogs: any[];
+    transferLogs: any[];
+    closings: any[];
+    settings: any;
+    shiftLocks: Record<string, any>;
+  } = {
+    tables: createDefaultPosTables(),
+    extras: defaultPosExtras,
+    orders: [],
+    voidLogs: [],
+    holdLogs: [],
+    discountLogs: [],
+    transferLogs: [],
+    closings: [],
+    settings: { ...defaultPosSettings },
+    shiftLocks: {},
+  };
+
+  try {
+    if (fs.existsSync(POS_SNAPSHOT_FILE)) {
+      const loaded = JSON.parse(fs.readFileSync(POS_SNAPSHOT_FILE, 'utf-8'));
+      if (loaded && Array.isArray(loaded.tables)) {
+        posStore = { ...posStore, ...loaded, settings: { ...defaultPosSettings, ...(loaded.settings || {}) } };
+      }
+    }
+  } catch {
+    // start fresh
+  }
+
+  const persistPosStore = () => {
+    try {
+      fs.writeFileSync(POS_SNAPSHOT_FILE, JSON.stringify(posStore));
+    } catch {
+      // ignore disk errors
+    }
+  };
+
+  const verifyDevManagerPassword = (password: string) => {
+    const clean = String(password || '');
+    if (!clean) return false;
+    const envAdminPassword = (process.env.ADMIN_PASSWORD || process.env.ADMIN_API_TOKEN || 'Elmotam@2026').trim();
+    if (constantTimeEqual(clean, 'Elmotam@2026') || constantTimeEqual(clean, envAdminPassword)) return true;
+    const hashed = sha256Hex(clean);
+    for (const u of devUsers.values()) {
+      const r = String(u.role || '').toLowerCase();
+      if (r === 'admin' || r === 'owner') {
+        if (u.password_hash && constantTimeEqual(hashed, u.password_hash)) return true;
+      }
+    }
+    return false;
+  };
+
+  const authPosStaff = (req: any) => {
+    const u = authenticate(req);
+    if (!u) return null;
+    const r = String(u.role || '').toLowerCase();
+    if (r === 'customer' || r === 'guest' || !r) return null;
+    return u;
+  };
+
+  const isPosAdmin = (u: any) => Boolean(u && (u.role === 'admin' || u.role === 'owner' || u.provider === 'token'));
+
+  app.get('/api/pos/state', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const nowMs = Date.now();
+    const tables = posStore.tables.map((t) => {
+      if (t.status === 'cleaning' && t.cleaningUntil && new Date(t.cleaningUntil).getTime() <= nowMs) {
+        return { ...t, status: 'available', cleaningUntil: '' };
+      }
+      return t;
+    });
+    const admin = isPosAdmin(authUser);
+    const orders = admin
+      ? posStore.orders
+      : authUser.role === 'delivery_cashier'
+      ? posStore.orders.filter((o) => o.type === 'delivery' && o.cashierUid === authUser.uid)
+      : authUser.role === 'hall_cashier'
+      ? posStore.orders.filter((o) => o.type === 'hall')
+      : posStore.orders;
+    const closings = admin ? posStore.closings : posStore.closings.filter((c) => c.cashierUid === authUser.uid);
+
     res.json({
       ok: true,
-      translatedText: deterministicTranslate(text),
-      source: 'fallback',
+      success: true,
+      tables,
+      extras: posStore.extras,
+      orders,
+      voidLogs: posStore.voidLogs,
+      holdLogs: posStore.holdLogs,
+      discountLogs: posStore.discountLogs,
+      transferLogs: posStore.transferLogs,
+      closings,
+      settings: posStore.settings,
+      shiftLocks: posStore.shiftLocks,
     });
+  });
+
+  app.post('/api/pos/verify-manager', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const ok = verifyDevManagerPassword(req.body?.password);
+    res.status(ok ? 200 : 403).json({ ok, success: ok, error: ok ? undefined : 'باسورد المدير غير صحيح' });
+  });
+
+  app.post('/api/pos/tables', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const id = String(req.body?.id || `tbl_${Date.now()}`).trim();
+    const code = String(req.body?.code || '').trim();
+    if (!code) {
+      res.status(400).json({ ok: false, success: false, error: 'رقم الطاولة مطلوب' });
+      return;
+    }
+    const nextTable = {
+      id,
+      code,
+      name: String(req.body?.name || code).trim(),
+      seats: Number(req.body?.seats) || 4,
+      area: String(req.body?.area || 'indoor'),
+      status: String(req.body?.status || 'available'),
+      reservedBy: String(req.body?.reservedBy || ''),
+      reservedAt: String(req.body?.reservedAt || ''),
+      cleaningUntil: String(req.body?.cleaningUntil || ''),
+      activeOrderId: String(req.body?.activeOrderId || ''),
+      sortOrder: Number(req.body?.sortOrder) || posStore.tables.length + 1,
+    };
+    const idx = posStore.tables.findIndex((t) => t.id === id);
+    if (idx >= 0) posStore.tables[idx] = nextTable;
+    else posStore.tables.push(nextTable);
+    persistPosStore();
+    res.json({ ok: true, success: true, id, table: nextTable });
+  });
+
+  app.delete('/api/pos/tables/:id', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser || !isPosAdmin(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط' });
+      return;
+    }
+    posStore.tables = posStore.tables.filter((t) => t.id !== req.params.id);
+    persistPosStore();
+    res.json({ ok: true, success: true });
+  });
+
+  app.post('/api/pos/extras', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser || !isPosAdmin(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط' });
+      return;
+    }
+    const id = String(req.body?.id || `ext_${Date.now()}`).trim();
+    const name = String(req.body?.name || '').trim();
+    if (!name) {
+      res.status(400).json({ ok: false, success: false, error: 'اسم الإضافة مطلوب' });
+      return;
+    }
+    const nextExtra = {
+      id,
+      name,
+      price: Number(req.body?.price) || 0,
+      appliesTo: String(req.body?.appliesTo || 'all'),
+      required: Boolean(req.body?.required),
+      active: req.body?.active !== false,
+    };
+    const idx = posStore.extras.findIndex((e) => e.id === id);
+    if (idx >= 0) posStore.extras[idx] = nextExtra;
+    else posStore.extras.push(nextExtra);
+    persistPosStore();
+    res.json({ ok: true, success: true, id, extra: nextExtra });
+  });
+
+  app.delete('/api/pos/extras/:id', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser || !isPosAdmin(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط' });
+      return;
+    }
+    posStore.extras = posStore.extras.filter((e) => e.id !== req.params.id);
+    persistPosStore();
+    res.json({ ok: true, success: true });
+  });
+
+  app.post('/api/pos/settings', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser || !isPosAdmin(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط' });
+      return;
+    }
+    posStore.settings = { ...defaultPosSettings, ...posStore.settings, ...(req.body || {}) };
+    persistPosStore();
+    res.json({ ok: true, success: true, settings: posStore.settings });
+  });
+
+  app.post('/api/pos/orders', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const order = req.body?.order || req.body;
+    if (!order || !order.id) {
+      res.status(400).json({ ok: false, success: false, error: 'بيانات الأوردر ناقصة' });
+      return;
+    }
+    if (!isPosAdmin(authUser) && req.body?.isNew && posStore.shiftLocks[authUser.uid]?.locked) {
+      res.status(403).json({ ok: false, success: false, error: 'تم تقفيل الشيفت الخاص بك. انتظر فتح شيفت جديد من الإدارة.' });
+      return;
+    }
+    const nextOrder = { ...order, updatedAt: new Date().toISOString() };
+    const idx = posStore.orders.findIndex((o) => o.id === nextOrder.id);
+    if (idx >= 0) posStore.orders[idx] = nextOrder;
+    else posStore.orders.unshift(nextOrder);
+    persistPosStore();
+    res.json({ ok: true, success: true, order: nextOrder });
+  });
+
+  app.post('/api/pos/void', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const totalAmt = Number(req.body?.total) || 0;
+    const limit = Number(posStore.settings.managerOverrideLimit) || 200;
+    let approved = isPosAdmin(authUser);
+    if (totalAmt >= limit && !approved) {
+      approved = verifyDevManagerPassword(req.body?.managerPassword);
+      if (!approved) {
+        res.status(403).json({ ok: false, success: false, error: `الفويد بقيمة ${limit}ج أو أكثر يتطلب باسورد المدير.` });
+        return;
+      }
+    }
+    const entry = {
+      id: `void_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      orderId: String(req.body?.orderId || ''),
+      invoiceNumber: String(req.body?.invoiceNumber || ''),
+      tableCode: String(req.body?.tableCode || ''),
+      itemName: String(req.body?.itemName || ''),
+      price: Number(req.body?.price) || 0,
+      qty: Number(req.body?.qty) || 1,
+      total: totalAmt,
+      reason: String(req.body?.reason || 'غيره'),
+      note: String(req.body?.note || ''),
+      cashierUid: authUser.uid,
+      cashierName: authUser.name || authUser.email,
+      approvedByManager: approved,
+      createdAt: new Date().toISOString(),
+    };
+    posStore.voidLogs.unshift(entry);
+    persistPosStore();
+    res.json({ ok: true, success: true, id: entry.id, approvedByManager: approved });
+  });
+
+  app.post('/api/pos/hold', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    if (req.body?.action === 'release' && req.body?.id) {
+      const target = posStore.holdLogs.find((h) => h.id === req.body.id);
+      if (target) target.releasedAt = new Date().toISOString();
+      persistPosStore();
+      res.json({ ok: true, success: true });
+      return;
+    }
+    const entry = {
+      id: `hold_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      orderId: String(req.body?.orderId || ''),
+      invoiceNumber: String(req.body?.invoiceNumber || ''),
+      tableCode: String(req.body?.tableCode || ''),
+      itemName: String(req.body?.itemName || ''),
+      durationMin: req.body?.durationMin ?? null,
+      cashierUid: authUser.uid,
+      cashierName: authUser.name || authUser.email,
+      heldAt: new Date().toISOString(),
+      releasedAt: '',
+    };
+    posStore.holdLogs.unshift(entry);
+    persistPosStore();
+    res.json({ ok: true, success: true, id: entry.id });
+  });
+
+  app.post('/api/pos/discount', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const isPercent = req.body?.type === 'percent';
+    const val = Number(req.body?.value) || 0;
+    const pctEq = isPercent ? val : Number(req.body?.percentEquivalent) || 0;
+    const maxPct = Number(posStore.settings.maxCashierDiscountPercent) || 10;
+    let approved = isPosAdmin(authUser);
+    if (pctEq > maxPct && !approved) {
+      approved = verifyDevManagerPassword(req.body?.managerPassword);
+      if (!approved) {
+        res.status(403).json({ ok: false, success: false, error: `الخصم أكثر من ${maxPct}% يتطلب باسورد المدير.` });
+        return;
+      }
+    }
+    const entry = {
+      id: `disc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      orderId: String(req.body?.orderId || ''),
+      invoiceNumber: String(req.body?.invoiceNumber || ''),
+      type: String(req.body?.type || 'percent'),
+      value: val,
+      amount: Number(req.body?.amount) || 0,
+      code: String(req.body?.code || ''),
+      reason: String(req.body?.reason || ''),
+      customerName: String(req.body?.customerName || ''),
+      cashierUid: authUser.uid,
+      cashierName: authUser.name || authUser.email,
+      approvedByManager: approved,
+      createdAt: new Date().toISOString(),
+    };
+    posStore.discountLogs.unshift(entry);
+    persistPosStore();
+    res.json({ ok: true, success: true, id: entry.id, approvedByManager: approved });
+  });
+
+  app.post('/api/pos/transfer', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const entry = {
+      id: `trf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      orderId: String(req.body?.orderId || ''),
+      invoiceNumber: String(req.body?.invoiceNumber || ''),
+      fromTable: String(req.body?.fromTable || ''),
+      toTable: String(req.body?.toTable || ''),
+      cashierUid: authUser.uid,
+      cashierName: authUser.name || authUser.email,
+      createdAt: new Date().toISOString(),
+    };
+    posStore.transferLogs.unshift(entry);
+    persistPosStore();
+    res.json({ ok: true, success: true, id: entry.id });
+  });
+
+  app.post('/api/pos/closings', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const closing = req.body?.closing || req.body;
+    const id = String(closing?.id || `cls_${Date.now()}`).trim();
+    const record = {
+      ...closing,
+      id,
+      cashierUid: closing?.cashierUid || authUser.uid,
+      cashierName: closing?.cashierName || authUser.name || authUser.email,
+      cashierRole: closing?.cashierRole || authUser.role,
+      locked: true,
+      closedAt: closing?.closedAt || new Date().toISOString(),
+    };
+    posStore.closings.unshift(record);
+    posStore.shiftLocks[record.cashierUid] = {
+      locked: true,
+      lastClosingId: id,
+      shiftOpenedAt: '',
+    };
+    persistPosStore();
+    res.status(201).json({ ok: true, success: true, closing: record });
+  });
+
+  app.post('/api/pos/unlock-shift', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser || !isPosAdmin(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط' });
+      return;
+    }
+    const targetUid = String(req.body?.cashierUid || '').trim();
+    if (!targetUid) {
+      res.status(400).json({ ok: false, success: false, error: 'معرف الكاشير مطلوب' });
+      return;
+    }
+    posStore.shiftLocks[targetUid] = {
+      locked: false,
+      lastClosingId: '',
+      shiftOpenedAt: new Date().toISOString(),
+    };
+    persistPosStore();
+    res.json({ ok: true, success: true, message: 'تم فتح شيفت جديد للكاشير بنجاح' });
+  });
+
+  // ========== COMPREHENSIVE RESTAURANT SUITE (/api/suite/*) ==========
+  const SUITE_STORE_FILE = '/tmp/nimr-suite-store.json';
+  const todaySuiteKey = () => new Date().toISOString().slice(0, 10);
+  const DEFAULT_SUITE_CFG = {
+    restaurantName: 'مطعم النمر',
+    logoUrl: '',
+    whatsappSupport: '01034285561',
+    whatsappReportPhone: '01034285561',
+    whatsappReportTime: '23:59',
+    whatsappReportEnabled: true,
+    lastReportDate: '',
+    lastBackupDate: '',
+    instapayHandle: 'alnimr@instapay',
+    vodafoneCashNumber: '01034285561',
+    qrBaseUrl: 'https://alnimr-restaurant.pages.dev',
+    installmentMinTotal: 1000,
+    loyaltyPointsPer100: 10,
+    loyaltyValuePer100Pts: 50,
+  };
+  const nowIso = new Date().toISOString();
+  let suiteStore: any = {
+    coupons: [
+      { id: 'cpn_elmotam10', code: 'ELMOTAM10', type: 'percent', value: 10, maxDiscount: 150, expiresAt: '2027-12-31', maxUses: 1000, usedCount: 0, totalSaved: 0, scope: 'both', active: true, createdAt: nowIso },
+      { id: 'cpn_ramadan20', code: 'RAMADAN20', type: 'fixed', value: 20, maxDiscount: 20, expiresAt: '2027-12-31', maxUses: 1000, usedCount: 0, totalSaved: 0, scope: 'both', active: true, createdAt: nowIso },
+    ],
+    loyaltyAccounts: [],
+    loyaltyLogs: [],
+    inventory: [
+      { id: 'inv_chicken', name: 'صدور فراخ', unit: 'kg', qty: 18, minQty: 5, costPrice: 165, branchId: 'main', consumedQty: 0, wasteQty: 0, updatedAt: nowIso },
+      { id: 'inv_beef', name: 'لحم مفروم', unit: 'kg', qty: 12, minQty: 4, costPrice: 340, branchId: 'main', consumedQty: 0, wasteQty: 0, updatedAt: nowIso },
+      { id: 'inv_bread', name: 'عيش برجر / شاورما', unit: 'piece', qty: 120, minQty: 30, costPrice: 3, branchId: 'main', consumedQty: 0, wasteQty: 0, updatedAt: nowIso },
+      { id: 'inv_cheese', name: 'شرائح جبنة شيدر', unit: 'piece', qty: 80, minQty: 20, costPrice: 6, branchId: 'main', consumedQty: 0, wasteQty: 0, updatedAt: nowIso },
+      { id: 'inv_oil', name: 'زيت قلي', unit: 'liter', qty: 15, minQty: 5, costPrice: 78, branchId: 'main', consumedQty: 0, wasteQty: 0, updatedAt: nowIso },
+    ],
+    recipes: [],
+    suppliers: [],
+    purchaseInvoices: [],
+    employees: [],
+    attendance: [],
+    reviews: [],
+    branches: [
+      { id: 'main', name: 'الفرع الرئيسي', address: 'وسط البلد', phone: '01034285561', managerName: 'خالد النمر', managerEmail: 'admin@elmotam.com', active: true, createdAt: nowIso },
+    ],
+    reservations: [],
+    installments: [],
+    backups: [],
+    settings: { ...DEFAULT_SUITE_CFG },
+  };
+  try {
+    if (fs.existsSync(SUITE_STORE_FILE)) {
+      const loaded = JSON.parse(fs.readFileSync(SUITE_STORE_FILE, 'utf8'));
+      suiteStore = { ...suiteStore, ...loaded, settings: { ...DEFAULT_SUITE_CFG, ...(loaded.settings || {}) } };
+    }
+  } catch { /* ignore */ }
+  const persistSuiteStore = () => {
+    try { fs.writeFileSync(SUITE_STORE_FILE, JSON.stringify(suiteStore, null, 2)); } catch { /* ignore */ }
+  };
+
+  const evalSuiteCoupon = (coupon: any, subtotal: number, scope: string) => {
+    if (!coupon || !coupon.active) return { ok: false, error: 'الكود غلط او منتهي' };
+    if (coupon.expiresAt && coupon.expiresAt < todaySuiteKey()) return { ok: false, error: 'الكود غلط او منتهي' };
+    if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) return { ok: false, error: 'الكود غلط او منتهي' };
+    if (coupon.scope !== 'both' && coupon.scope !== scope) return { ok: false, error: 'هذا الكود لا ينطبق على هذا النوع من الطلبات' };
+    let discount = coupon.type === 'percent' ? (subtotal * coupon.value) / 100 : coupon.value;
+    if (coupon.maxDiscount > 0) discount = Math.min(discount, coupon.maxDiscount);
+    discount = Math.max(0, Math.min(subtotal, Math.round(discount * 100) / 100));
+    return { ok: true, discountAmount: discount, coupon };
+  };
+
+  // Public suite endpoints
+  app.get('/api/suite/public', (_req, res) => {
+    res.json({
+      ok: true,
+      settings: suiteStore.settings,
+      branches: suiteStore.branches.filter((b: any) => b.active !== false),
+      tables: posStore.tables.map((t: any) => ({ id: t.id, code: t.code, name: t.name, seats: t.seats, area: t.area, status: t.status })),
+      bookedSlots: suiteStore.reservations
+        .filter((r: any) => r.status !== 'cancelled')
+        .map((r: any) => ({ date: r.date, time: r.time, tableCode: r.tableCode, branchId: r.branchId })),
+      extras: (posStore.extras || [])
+        .filter((e: any) => e.active !== false)
+        .map((e: any) => ({ id: e.id, name: e.name, price: Number(e.price) || 0 })),
+    });
+  });
+
+  app.post('/api/suite/coupons/validate', (req, res) => {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const subtotal = Number(req.body?.subtotal) || 0;
+    const scope = req.body?.scope === 'hall' ? 'hall' : 'delivery';
+    const found = suiteStore.coupons.find((c: any) => String(c.code || '').toUpperCase() === code);
+    const check = evalSuiteCoupon(found, subtotal, scope);
+    if (!check.ok) { res.status(400).json({ ok: false, error: check.error }); return; }
+    res.json({ ok: true, coupon: check.coupon, discountAmount: check.discountAmount });
+  });
+
+  app.post('/api/suite/coupons/redeem', (req, res) => {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const amt = Math.max(0, Number(req.body?.discountAmount) || 0);
+    const found = suiteStore.coupons.find((c: any) => String(c.code || '').toUpperCase() === code);
+    if (found) { found.usedCount += 1; found.totalSaved = Math.round((found.totalSaved + amt) * 100) / 100; persistSuiteStore(); }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/loyalty/lookup', (req, res) => {
+    const phone = String(req.body?.phone || '').replace(/[^\d]/g, '');
+    const acc = suiteStore.loyaltyAccounts.find((a: any) => a.phone === phone) || null;
+    res.json({ ok: true, account: acc });
+  });
+
+  app.post('/api/suite/loyalty/earn', (req, res) => {
+    const phone = String(req.body?.phone || '').replace(/[^\d]/g, '');
+    const spent = Math.max(0, Number(req.body?.spent) || 0);
+    if (!phone || spent <= 0) { res.json({ ok: true, pointsAdded: 0 }); return; }
+    const pts = Math.floor((spent / 100) * (Number(suiteStore.settings.loyaltyPointsPer100) || 10));
+    const ts = new Date().toISOString();
+    let acc = suiteStore.loyaltyAccounts.find((a: any) => a.phone === phone);
+    if (acc) {
+      acc.points += pts; acc.totalSpent += spent; acc.updatedAt = ts;
+      if (req.body?.name) acc.name = String(req.body.name);
+      if (req.body?.birthday) acc.birthday = String(req.body.birthday);
+    } else {
+      acc = { phone, name: String(req.body?.name || ''), birthday: String(req.body?.birthday || ''), points: pts, totalSpent: spent, lastBirthdayYear: 0, updatedAt: ts };
+      suiteStore.loyaltyAccounts.unshift(acc);
+    }
+    if (pts > 0) suiteStore.loyaltyLogs.unshift({ id: `lyl_${Date.now()}`, phone, type: 'earn', points: pts, amountEgp: spent, note: String(req.body?.note || 'مشتريات'), createdAt: ts });
+    persistSuiteStore();
+    res.json({ ok: true, pointsAdded: pts });
+  });
+
+  app.post('/api/suite/reservations', (req, res) => {
+    const b = req.body || {};
+    const date = String(b.date || '').trim();
+    const time = String(b.time || '').trim();
+    const guests = Math.max(1, Number(b.guests) || 2);
+    const customerName = String(b.customerName || '').trim();
+    const customerPhone = String(b.customerPhone || '').trim();
+    if (!date || !time || !customerName || !customerPhone) { res.status(400).json({ ok: false, error: 'برجاء استكمال جميع البيانات المطلوبة' }); return; }
+    let tableCode = String(b.tableCode || '').trim();
+    if (tableCode) {
+      const conflict = suiteStore.reservations.find((r: any) => r.date === date && r.time === time && r.tableCode === tableCode && r.status !== 'cancelled');
+      if (conflict) { res.status(400).json({ ok: false, error: 'هذه الطاولة محجوزة في نفس الوقت' }); return; }
+    } else {
+      const booked = new Set(suiteStore.reservations.filter((r: any) => r.date === date && r.time === time && r.status !== 'cancelled').map((r: any) => r.tableCode));
+      const pick = posStore.tables.find((t: any) => !booked.has(t.code) && Number(t.seats) >= guests) || posStore.tables.find((t: any) => !booked.has(t.code));
+      tableCode = pick ? pick.code : 'T1';
+    }
+    const rsv = {
+      id: `rsv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      code: `R${String(Date.now()).slice(-4)}`,
+      tableId: '', tableCode, branchId: String(b.branchId || 'main'), date, time, guests,
+      customerName, customerPhone, occasion: String(b.occasion || ''), status: 'pending',
+      notes: String(b.notes || ''), whatsappReminded: false, createdAt: new Date().toISOString(),
+    };
+    suiteStore.reservations.unshift(rsv);
+    persistSuiteStore();
+    res.status(201).json({ ok: true, reservation: rsv });
+  });
+
+  app.post('/api/suite/reviews', (req, res) => {
+    const b = req.body || {};
+    const food = Math.max(1, Math.min(5, Number(b.foodRating) || 5));
+    const service = Math.max(1, Math.min(5, Number(b.serviceRating) || 5));
+    const speed = Math.max(1, Math.min(5, Number(b.speedRating) || 5));
+    const avg = Math.round(((food + service + speed) / 3) * 10) / 10;
+    const alertSent = food <= 2 || service <= 2 || speed <= 2 || avg <= 2.5;
+    const rev = {
+      id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      orderId: String(b.orderId || ''), invoiceNumber: String(b.invoiceNumber || ''),
+      customerName: String(b.customerName || 'عميل'), customerPhone: String(b.customerPhone || ''),
+      foodRating: food, serviceRating: service, speedRating: speed, avgRating: avg,
+      note: String(b.note || ''), alertSent, branchId: String(b.branchId || 'main'), createdAt: new Date().toISOString(),
+    };
+    suiteStore.reviews.unshift(rev);
+    persistSuiteStore();
+    res.status(201).json({ ok: true, id: rev.id, avgRating: avg, alertTriggered: alertSent });
+  });
+
+  app.post('/api/suite/public-order', (req, res) => {
+    const b = req.body || {};
+    const type = b.type === 'hall' ? 'hall' : 'delivery';
+    const rawItems = Array.isArray(b.items) ? b.items : [];
+    if (rawItems.length === 0) { res.status(400).json({ ok: false, error: 'السلة فارغة' }); return; }
+    const ts = new Date().toISOString();
+    const tableCode = String(b.tableCode || '').trim().toUpperCase();
+    const newItems = rawItems.map((it: any) => ({
+      lineId: `ln_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      productId: String(it.productId || 'custom'), name: String(it.name || 'صنف'),
+      price: Number(it.price) || 0, qty: Math.max(1, Number(it.qty) || 1),
+      extras: Array.isArray(it.extras) ? it.extras : [], note: String(it.note || ''),
+      hold: null, voided: false, billIndex: 1, sentToKitchen: true, kitchenReady: false,
+    }));
+
+    if (type === 'hall' && tableCode) {
+      const existing = posStore.orders.find((o: any) => o.type === 'hall' && o.status === 'open' && String(o.tableCode || '').toUpperCase() === tableCode);
+      if (existing) {
+        existing.items = [...(existing.items || []), ...newItems];
+        const subtotal = existing.items.filter((x: any) => !x.voided).reduce((s: number, x: any) => s + (x.price + (x.extras || []).reduce((es: number, e: any) => es + e.price * (e.qty || 1), 0)) * x.qty, 0);
+        existing.subtotal = subtotal;
+        existing.total = Math.max(0, subtotal - (existing.discountAmount || 0) + (existing.serviceAmount || 0) + (existing.taxAmount || 0));
+        existing.updatedAt = ts;
+        persistPosStore();
+        res.json({ ok: true, order: existing, trackingCode: existing.invoiceNumber, etaMinutes: 20, addedToExisting: true });
+        return;
+      }
+    }
+
+    const day = todaySuiteKey();
+    const dailySeq = posStore.orders.filter((o: any) => String(o.openedAt || '').startsWith(day)).length + 1;
+    const invoiceNumber = `#${dailySeq}`;
+    const subtotal = newItems.reduce((s: number, x: any) => s + (x.price + (x.extras || []).reduce((es: number, e: any) => es + e.price * (e.qty || 1), 0)) * x.qty, 0);
+    let discountAmount = 0;
+    let appliedDiscount: any = null;
+    if (b.couponCode) {
+      const found = suiteStore.coupons.find((c: any) => String(c.code || '').toUpperCase() === String(b.couponCode).trim().toUpperCase());
+      const check = evalSuiteCoupon(found, subtotal, type);
+      if (check.ok) {
+        discountAmount = check.discountAmount || 0;
+        appliedDiscount = { type: found.type, value: found.value, scope: 'order', code: found.code, amount: discountAmount, byName: 'كوبون' };
+        found.usedCount += 1; found.totalSaved += discountAmount; persistSuiteStore();
+      }
+    }
+    const total = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
+    const order: any = {
+      id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      invoiceNumber, dailySeq, type, status: type === 'hall' ? 'open' : 'new',
+      tableId: tableCode ? `tbl_${tableCode}` : '', tableCode, tableName: tableCode ? `طاولة ${tableCode}` : '',
+      customerName: String(b.customerName || (type === 'hall' ? `عميل طاولة ${tableCode}` : 'عميل اونلاين')),
+      customerPhone: String(b.customerPhone || ''), customerAddress: String(b.customerAddress || ''),
+      cashierUid: type === 'hall' ? 'qr_table' : 'online_web',
+      cashierName: type === 'hall' ? 'طلب QR طاولة' : 'طلب أونلاين',
+      cashierRole: type === 'hall' ? 'hall_cashier' : 'delivery_cashier',
+      openedAt: ts, updatedAt: ts, items: newItems, discount: appliedDiscount,
+      servicePercent: 0, taxPercent: 0, subtotal, discountAmount, serviceAmount: 0, taxAmount: 0, total,
+      commissionAmount: 0, netAmount: total, splitMode: 'none', splitCount: 1, paidBills: {}, payments: [], transferLogs: [],
+      notes: String(b.notes || ''), source: type === 'hall' ? 'qr_table' : 'online', paymentMethodRequested: b.paymentMethod || 'cash',
+    };
+    posStore.orders.unshift(order);
+    if (type === 'hall' && tableCode) {
+      const tb = posStore.tables.find((t: any) => String(t.code || '').toUpperCase() === tableCode);
+      if (tb) { tb.status = 'occupied'; tb.activeOrderId = order.id; }
+    }
+    persistPosStore();
+
+    if (order.customerPhone && total > 0) {
+      const cleanPh = order.customerPhone.replace(/[^\d]/g, '');
+      if (cleanPh.length >= 8) {
+        const pts = Math.floor((total / 100) * (Number(suiteStore.settings.loyaltyPointsPer100) || 10));
+        const ex = suiteStore.loyaltyAccounts.find((a: any) => a.phone === cleanPh);
+        if (ex) { ex.points += pts; ex.totalSpent += total; ex.updatedAt = ts; }
+        else { suiteStore.loyaltyAccounts.unshift({ phone: cleanPh, name: order.customerName, birthday: '', points: pts, totalSpent: total, lastBirthdayYear: 0, updatedAt: ts }); }
+        persistSuiteStore();
+      }
+    }
+    res.status(201).json({ ok: true, order, trackingCode: order.invoiceNumber, etaMinutes: type === 'hall' ? 20 : 35 });
+  });
+
+  app.get('/api/suite/track/:code', (req, res) => {
+    const rawCode = String(req.params.code || '').trim();
+    const normCode = rawCode.startsWith('#') ? rawCode : `#${rawCode}`;
+    const o = posStore.orders.find((x: any) => x.invoiceNumber === rawCode || x.invoiceNumber === normCode || x.id === rawCode);
+    if (!o) { res.status(404).json({ ok: false, error: 'لم يتم العثور على هذا الطلب' }); return; }
+    res.json({
+      ok: true,
+      order: {
+        id: o.id, invoiceNumber: o.invoiceNumber, type: o.type, status: o.status, openedAt: o.openedAt, total: o.total,
+        tableCode: o.tableCode, customerName: o.customerName, driverName: o.driverName || '',
+        items: (o.items || []).map((x: any) => ({ name: x.name, qty: x.qty, kitchenReady: Boolean(x.kitchenReady), voided: Boolean(x.voided) })),
+        etaMinutes: o.status === 'delivering' ? 15 : o.status === 'preparing' ? 25 : o.status === 'delivered' ? 0 : 35,
+      },
+    });
+  });
+
+  // Protected suite endpoints
+  app.get('/api/suite/state', (req, res) => {
+    const u = authPosStaff(req);
+    if (!u) { res.status(401).json({ ok: false, error: 'غير مصرح لك بالوصول' }); return; }
+    res.json({ ok: true, ...suiteStore });
+  });
+
+  app.post('/api/suite/coupons', (req, res) => {
+    const u = authPosStaff(req);
+    if (!isPosAdmin(u)) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const code = String(b.code || '').trim().toUpperCase();
+    if (!code) { res.status(400).json({ ok: false, error: 'كود الكوبون مطلوب' }); return; }
+    const id = b.id || `cpn_${Date.now()}`;
+    const idx = suiteStore.coupons.findIndex((c: any) => c.id === id);
+    const rec = { id, code, type: b.type === 'fixed' ? 'fixed' : 'percent', value: Number(b.value) || 0, maxDiscount: Number(b.maxDiscount) || 0, expiresAt: String(b.expiresAt || ''), maxUses: Number(b.maxUses) || 100, usedCount: idx >= 0 ? suiteStore.coupons[idx].usedCount : 0, totalSaved: idx >= 0 ? suiteStore.coupons[idx].totalSaved : 0, scope: b.scope || 'both', active: b.active !== false, createdAt: idx >= 0 ? suiteStore.coupons[idx].createdAt : new Date().toISOString() };
+    if (idx >= 0) suiteStore.coupons[idx] = rec; else suiteStore.coupons.unshift(rec);
+    persistSuiteStore();
+    res.json({ ok: true, id });
+  });
+
+  app.delete('/api/suite/coupons/:id', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    suiteStore.coupons = suiteStore.coupons.filter((c: any) => c.id !== req.params.id);
+    persistSuiteStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/loyalty/redeem', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const phone = String(req.body?.phone || '').replace(/[^\d]/g, '');
+    const points = Math.max(0, Math.floor(Number(req.body?.points) || 0));
+    const acc = suiteStore.loyaltyAccounts.find((a: any) => a.phone === phone);
+    if (!acc || acc.points < points || points < 100) { res.status(400).json({ ok: false, error: 'رصيد النقاط غير كافٍ (الحد الأدنى 100 نقطة)' }); return; }
+    const discountAmount = Math.round(((points / 100) * (Number(suiteStore.settings.loyaltyValuePer100Pts) || 50)) * 100) / 100;
+    acc.points -= points;
+    acc.updatedAt = new Date().toISOString();
+    suiteStore.loyaltyLogs.unshift({ id: `lyl_${Date.now()}`, phone, type: 'redeem', points: -points, amountEgp: discountAmount, note: String(req.body?.note || 'استبدال نقاط'), createdAt: acc.updatedAt });
+    persistSuiteStore();
+    res.json({ ok: true, discountAmount, remainingPoints: acc.points });
+  });
+
+  app.post('/api/suite/loyalty/birthday-bonus', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const phone = String(req.body?.phone || '').replace(/[^\d]/g, '');
+    const yr = new Date().getFullYear();
+    const acc = suiteStore.loyaltyAccounts.find((a: any) => a.phone === phone);
+    if (!acc) { res.status(404).json({ ok: false, error: 'العميل غير موجود' }); return; }
+    if (acc.lastBirthdayYear === yr) { res.status(400).json({ ok: false, error: 'تم منح هدية عيد الميلاد هذا العام بالفعل' }); return; }
+    acc.points += 100; acc.lastBirthdayYear = yr; acc.updatedAt = new Date().toISOString();
+    suiteStore.loyaltyLogs.unshift({ id: `lyl_${Date.now()}`, phone, type: 'birthday', points: 100, amountEgp: 0, note: 'هدية عيد ميلاد', createdAt: acc.updatedAt });
+    persistSuiteStore();
+    res.json({ ok: true, bonusPoints: 100, message: 'كل سنة وانت طيب! تم إضافة 100 نقطة هدية لرصيدك 🎉' });
+  });
+
+  app.post('/api/suite/inventory', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const id = b.id || `inv_${Date.now()}`;
+    const idx = suiteStore.inventory.findIndex((i: any) => i.id === id);
+    const rec = { id, name: String(b.name || 'خامة'), unit: b.unit || 'kg', qty: Number(b.qty) || 0, minQty: Number(b.minQty) || 5, costPrice: Number(b.costPrice) || 0, branchId: String(b.branchId || 'main'), consumedQty: idx >= 0 ? suiteStore.inventory[idx].consumedQty : 0, wasteQty: idx >= 0 ? suiteStore.inventory[idx].wasteQty : 0, updatedAt: new Date().toISOString() };
+    if (idx >= 0) suiteStore.inventory[idx] = rec; else suiteStore.inventory.unshift(rec);
+    persistSuiteStore();
+    res.json({ ok: true, id });
+  });
+
+  app.delete('/api/suite/inventory/:id', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    suiteStore.inventory = suiteStore.inventory.filter((i: any) => i.id !== req.params.id);
+    persistSuiteStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/inventory/waste', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const w = Math.max(0, Number(req.body?.wasteQty) || 0);
+    const it = suiteStore.inventory.find((i: any) => i.id === req.body?.id);
+    if (it) { it.qty = Math.max(0, it.qty - w); it.wasteQty += w; it.updatedAt = new Date().toISOString(); persistSuiteStore(); }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/inventory/consume', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    for (const it of items) {
+      const rec = suiteStore.recipes.find((r: any) => r.productId === it.productId);
+      if (!rec) continue;
+      for (const ing of rec.ingredients || []) {
+        const inv = suiteStore.inventory.find((x: any) => x.id === ing.inventoryId);
+        const used = (Number(ing.qty) || 0) * (Number(it.qty) || 1);
+        if (inv && used > 0) { inv.qty = Math.max(0, inv.qty - used); inv.consumedQty += used; inv.updatedAt = new Date().toISOString(); }
+      }
+    }
+    persistSuiteStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/recipes', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const idx = suiteStore.recipes.findIndex((r: any) => r.productId === b.productId);
+    const rec = { productId: String(b.productId || ''), productName: String(b.productName || ''), ingredients: Array.isArray(b.ingredients) ? b.ingredients : [], updatedAt: new Date().toISOString() };
+    if (idx >= 0) suiteStore.recipes[idx] = rec; else suiteStore.recipes.unshift(rec);
+    persistSuiteStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/suppliers', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const id = b.id || `sup_${Date.now()}`;
+    const idx = suiteStore.suppliers.findIndex((s: any) => s.id === id);
+    const rec = { id, name: String(b.name || 'مورد'), phone: String(b.phone || ''), materials: String(b.materials || ''), totalDue: Number(b.totalDue) || 0, createdAt: idx >= 0 ? suiteStore.suppliers[idx].createdAt : new Date().toISOString() };
+    if (idx >= 0) suiteStore.suppliers[idx] = rec; else suiteStore.suppliers.unshift(rec);
+    persistSuiteStore();
+    res.json({ ok: true, id });
+  });
+
+  app.post('/api/suite/purchases', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const items = Array.isArray(b.items) ? b.items : [];
+    const total = items.reduce((s: number, x: any) => s + (Number(x.qty) || 0) * (Number(x.unitCost) || 0), 0);
+    const paid = Math.max(0, Number(b.paid) || 0);
+    const sup = suiteStore.suppliers.find((s: any) => s.id === b.supplierId);
+    const inv = { id: `pur_${Date.now()}`, supplierId: String(b.supplierId || ''), supplierName: sup?.name || '', items, total, paid, date: String(b.date || todaySuiteKey()), notes: String(b.notes || ''), createdAt: new Date().toISOString() };
+    suiteStore.purchaseInvoices.unshift(inv);
+    for (const it of items) {
+      const stock = suiteStore.inventory.find((x: any) => x.id === it.inventoryId);
+      if (stock && Number(it.qty) > 0) { stock.qty += Number(it.qty); stock.costPrice = Number(it.unitCost) || stock.costPrice; stock.updatedAt = new Date().toISOString(); }
+    }
+    if (sup && total > paid) sup.totalDue += total - paid;
+    persistSuiteStore();
+    res.json({ ok: true, id: inv.id, total });
+  });
+
+  app.post('/api/suite/employees', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const id = b.id || `emp_${Date.now()}`;
+    const idx = suiteStore.employees.findIndex((e: any) => e.id === id);
+    const rec = { id, name: String(b.name || 'موظف'), role: String(b.role || 'كاشير'), phone: String(b.phone || ''), monthlySalary: Number(b.monthlySalary) || 0, hireDate: String(b.hireDate || todaySuiteKey()), shiftStart: String(b.shiftStart || '10:00'), branchId: String(b.branchId || 'main'), active: b.active !== false, createdAt: idx >= 0 ? suiteStore.employees[idx].createdAt : new Date().toISOString() };
+    if (idx >= 0) suiteStore.employees[idx] = rec; else suiteStore.employees.unshift(rec);
+    persistSuiteStore();
+    res.json({ ok: true, id });
+  });
+
+  app.delete('/api/suite/employees/:id', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    suiteStore.employees = suiteStore.employees.filter((e: any) => e.id !== req.params.id);
+    persistSuiteStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/attendance/clock', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const emp = suiteStore.employees.find((e: any) => e.id === req.body?.employeeId);
+    if (!emp) { res.status(404).json({ ok: false, error: 'الموظف غير موجود' }); return; }
+    const day = todaySuiteKey();
+    const nowDate = new Date();
+    const existing = suiteStore.attendance.find((a: any) => a.employeeId === emp.id && a.date === day);
+    if (req.body?.action === 'in') {
+      const [sh, sm] = String(emp.shiftStart || '10:00').split(':').map((n: string) => Number(n) || 0);
+      const late = Math.max(0, (nowDate.getHours() * 60 + nowDate.getMinutes()) - (sh * 60 + sm));
+      const status = late > 15 ? 'late' : 'present';
+      if (existing) { existing.clockIn = nowDate.toISOString(); existing.lateMinutes = late; existing.status = status; }
+      else suiteStore.attendance.unshift({ id: `att_${Date.now()}`, employeeId: emp.id, employeeName: emp.name, date: day, clockIn: nowDate.toISOString(), clockOut: '', lateMinutes: late, hoursWorked: 0, status, overtimeEgp: 0, deductionEgp: 0, notes: '' });
+      persistSuiteStore();
+      res.json({ ok: true, lateMinutes: late, status });
+    } else {
+      if (!existing || !existing.clockIn) { res.status(400).json({ ok: false, error: 'لم يتم تسجيل دخول اليوم بعد' }); return; }
+      const hrs = Math.max(0, Math.round(((nowDate.getTime() - new Date(existing.clockIn).getTime()) / 3600000) * 100) / 100);
+      existing.clockOut = nowDate.toISOString(); existing.hoursWorked = hrs;
+      existing.overtimeEgp = Number(req.body?.overtimeEgp) || existing.overtimeEgp || 0;
+      existing.deductionEgp = Number(req.body?.deductionEgp) || existing.deductionEgp || 0;
+      persistSuiteStore();
+      res.json({ ok: true, hoursWorked: hrs });
+    }
+  });
+
+  app.post('/api/suite/branches', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const b = req.body || {};
+    const id = b.id || `br_${Date.now()}`;
+    const idx = suiteStore.branches.findIndex((x: any) => x.id === id);
+    const rec = { id, name: String(b.name || 'فرع جديد'), address: String(b.address || ''), phone: String(b.phone || ''), managerName: String(b.managerName || ''), managerEmail: String(b.managerEmail || ''), active: b.active !== false, createdAt: idx >= 0 ? suiteStore.branches[idx].createdAt : new Date().toISOString() };
+    if (idx >= 0) suiteStore.branches[idx] = rec; else suiteStore.branches.push(rec);
+    persistSuiteStore();
+    res.json({ ok: true, id });
+  });
+
+  app.delete('/api/suite/branches/:id', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    suiteStore.branches = suiteStore.branches.filter((x: any) => x.id !== req.params.id);
+    persistSuiteStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/reservations/status', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const r = suiteStore.reservations.find((x: any) => x.id === req.body?.id);
+    if (r) {
+      if (['pending', 'confirmed', 'arrived', 'cancelled'].includes(req.body?.status)) r.status = req.body.status;
+      if (req.body?.whatsappReminded === true) r.whatsappReminded = true;
+      persistSuiteStore();
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/installments', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const b = req.body || {};
+    const total = Number(b.total) || 0;
+    const paidToday = Number(b.paidToday) || Math.round(total / 2);
+    const dueLater = Math.max(0, total - paidToday);
+    const dueDate = b.dueDate || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const inst = { id: `inst_${Date.now()}`, orderId: String(b.orderId || ''), invoiceNumber: String(b.invoiceNumber || ''), customerName: String(b.customerName || 'عميل'), customerPhone: String(b.customerPhone || ''), total, paidToday, dueLater, dueDate, status: 'pending', createdAt: new Date().toISOString() };
+    suiteStore.installments.unshift(inst);
+    persistSuiteStore();
+    res.json({ ok: true, id: inst.id, dueLater, dueDate });
+  });
+
+  app.post('/api/suite/installments/pay', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const inst = suiteStore.installments.find((x: any) => x.id === req.body?.id);
+    if (inst) { inst.status = 'paid'; persistSuiteStore(); }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/suite/settings', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    suiteStore.settings = { ...suiteStore.settings, ...(req.body || {}) };
+    persistSuiteStore();
+    res.json({ ok: true, settings: suiteStore.settings });
+  });
+
+  app.post('/api/suite/backups/run', (req, res) => {
+    if (!isPosAdmin(authPosStaff(req))) { res.status(403).json({ ok: false, error: 'صلاحية إدارة فقط' }); return; }
+    const snap = {
+      id: `bkp_${Date.now()}`, kind: 'manual',
+      summary: { ordersCount: posStore.orders.length, couponsCount: suiteStore.coupons.length, inventoryCount: suiteStore.inventory.length, employeesCount: suiteStore.employees.length, reviewsCount: suiteStore.reviews.length },
+      createdAt: new Date().toISOString(),
+    };
+    suiteStore.backups.unshift(snap);
+    suiteStore.settings.lastBackupDate = todaySuiteKey();
+    persistSuiteStore();
+    res.json({ ok: true, backup: snap });
+  });
+
+  app.post('/api/suite/reports/whatsapp-daily', (req, res) => {
+    if (!authPosStaff(req)) { res.status(401).json({ ok: false, error: 'غير مصرح' }); return; }
+    const day = todaySuiteKey();
+    const todayOrders = posStore.orders.filter((o: any) => String(o.openedAt || '').startsWith(day));
+    let totalSales = 0, hallCount = 0, deliveryCount = 0, voidsTotal = 0, voidsItems = 0, discountsTotal = 0;
+    const itemCounts = new Map<string, number>();
+    const cashierSales = new Map<string, number>();
+    for (const o of todayOrders) {
+      if (o.status !== 'voided') {
+        totalSales += Number(o.total) || 0;
+        if (o.type === 'hall') hallCount++; else deliveryCount++;
+        discountsTotal += Number(o.discountAmount) || 0;
+        if (o.cashierName) cashierSales.set(o.cashierName, (cashierSales.get(o.cashierName) || 0) + (Number(o.total) || 0));
+      }
+      for (const it of o.items || []) {
+        if (it.voided) { voidsItems += Number(it.qty) || 1; voidsTotal += (Number(it.price) || 0) * (Number(it.qty) || 1); }
+        else itemCounts.set(it.name, (itemCounts.get(it.name) || 0) + (Number(it.qty) || 1));
+      }
+    }
+    const topItem = [...itemCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+    const topCashier = [...cashierSales.entries()].sort((a, b) => b[1] - a[1])[0];
+    const text = [
+      `تقرير اليوم - ${suiteStore.settings.restaurantName || 'المطعم'}:`,
+      `مبيعات اليوم: ${Math.round(totalSales)}ج`,
+      `عدد الاوردرات: ${hallCount + deliveryCount} (صالة ${hallCount} + دليفري ${deliveryCount})`,
+      `احسن صنف: ${topItem ? `${topItem[0]} (${topItem[1]} قطعة)` : 'لا يوجد بعد'}`,
+      `اجمالي الفويد: ${Math.round(voidsTotal)}ج (${voidsItems} اصناف)`,
+      `اجمالي الخصومات: ${Math.round(discountsTotal)}ج`,
+      `اكتر كاشير مبيعا: ${topCashier ? topCashier[0] : 'لا يوجد بعد'}`,
+    ].join('\n');
+    res.json({ ok: true, text, phone: suiteStore.settings.whatsappReportPhone || '01034285561', stats: { totalSales, hallCount, deliveryCount, voidsTotal, voidsItems, discountsTotal } });
   });
 
   const httpServer = http.createServer(app);

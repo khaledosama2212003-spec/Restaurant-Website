@@ -1,0 +1,662 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  FileSpreadsheet,
+  Lock,
+  Plus,
+  Printer,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
+import { formatEgp } from '../data/restaurant';
+import { useStore } from '../store/useStore';
+import { exportRowsToExcel, getElapsedMinutes } from './posApi';
+import { PosShiftClosing, PosTableArea, VOID_REASONS } from './posTypes';
+import PosPrintModal from './PosPrintModal';
+import { usePosData } from './usePosData';
+
+export function AdminPosConfigPanel() {
+  const { menuItems, categories } = useStore();
+  const { state, saveTable, deleteTable, saveExtra, deleteExtra, saveSettings } = usePosData(true);
+
+  const [msg, setMsg] = useState('');
+  const notify = (t: string) => {
+    setMsg(t);
+    window.setTimeout(() => setMsg(''), 3000);
+  };
+
+  // New Table
+  const [tblCode, setTblCode] = useState('');
+  const [tblName, setTblName] = useState('');
+  const [tblSeats, setTblSeats] = useState('4');
+  const [tblArea, setTblArea] = useState<PosTableArea>('indoor');
+
+  // New Extra
+  const [extName, setExtName] = useState('');
+  const [extPrice, setExtPrice] = useState('15');
+  const [extApplies, setExtApplies] = useState('all');
+  const [extRequired, setExtRequired] = useState(false);
+
+  // Settings
+  const [servicePct, setServicePct] = useState(String(state.settings.servicePercent ?? 12));
+  const [taxPct, setTaxPct] = useState(String(state.settings.taxPercent ?? 14));
+  const [commType, setCommType] = useState<'percent' | 'fixed'>(state.settings.deliveryCommissionType);
+  const [commVal, setCommVal] = useState(String(state.settings.deliveryCommissionValue ?? 10));
+  const [commBase, setCommBase] = useState<'total' | 'count'>(state.settings.deliveryCommissionBase);
+  const [overrideLim, setOverrideLim] = useState(String(state.settings.managerOverrideLimit ?? 200));
+  const [maxDiscPct, setMaxDiscPct] = useState(String(state.settings.maxCashierDiscountPercent ?? 10));
+
+  // Promo & Credit Customer
+  const [promoCode, setPromoCode] = useState('');
+  const [promoType, setPromoType] = useState<'percent' | 'fixed'>('percent');
+  const [promoVal, setPromoVal] = useState('10');
+  const [credName, setCredName] = useState('');
+  const [credPhone, setCredPhone] = useState('');
+
+  return (
+    <div dir="rtl" className="space-y-6">
+      {msg && <p className="rounded-xl border border-green-300 bg-green-50 px-4 py-2.5 text-xs font-black text-green-800">{msg}</p>}
+
+      {/* 1. Tables Manager */}
+      <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <h2 className="text-base font-black">إدارة طاولات الصالة ({state.tables.length})</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <input value={tblCode} onChange={(e) => setTblCode(e.target.value)} placeholder="الرقم (T21)" className="gb-input" />
+          <input value={tblName} onChange={(e) => setTblName(e.target.value)} placeholder="الاسم (VIP 4)" className="gb-input" />
+          <select value={tblSeats} onChange={(e) => setTblSeats(e.target.value)} className="gb-input">
+            {[2, 4, 6, 8, 10, 12].map((s) => <option key={s} value={s}>{s} كراسي</option>)}
+          </select>
+          <select value={tblArea} onChange={(e) => setTblArea(e.target.value as PosTableArea)} className="gb-input">
+            <option value="indoor">داخلي</option>
+            <option value="terrace">تراس</option>
+            <option value="vip">VIP</option>
+          </select>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!tblCode.trim()) return;
+              const res = await saveTable({
+                code: tblCode.trim(),
+                name: tblName.trim() || tblCode.trim(),
+                seats: Number(tblSeats) || 4,
+                area: tblArea,
+                status: 'available',
+                sortOrder: state.tables.length + 1,
+              });
+              if (res.ok) {
+                setTblCode('');
+                setTblName('');
+                notify('تم إضافة الطاولة بنجاح');
+              }
+            }}
+            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#0D0C0B] text-xs font-black text-[#D4A43A]"
+          >
+            <Plus className="h-4 w-4" /> إضافة طاولة
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-5">
+          {state.tables.map((t) => (
+            <div key={t.id} className="flex items-center justify-between rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-3 py-2 text-xs">
+              <div>
+                <p className="font-black">{t.code} — {t.name}</p>
+                <p className="text-[10px] text-[#12100E]/60">{t.seats} كراسي | {t.area === 'vip' ? 'VIP' : t.area === 'terrace' ? 'تراس' : 'داخلي'}</p>
+              </div>
+              <button type="button" onClick={() => deleteTable(t.id)} className="text-[#9E1C22] hover:opacity-75"><Trash2 className="h-3.5 w-3.5" /></button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. Extras Manager */}
+      <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <h2 className="text-base font-black">إدارة الإضافات (Extras)</h2>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+          <input value={extName} onChange={(e) => setExtName(e.target.value)} placeholder="اسم الإضافة (جبنة زيادة)" className="gb-input" />
+          <input type="number" min="0" value={extPrice} onChange={(e) => setExtPrice(e.target.value)} placeholder="السعر (ج.م)" className="gb-input" />
+          <select value={extApplies} onChange={(e) => setExtApplies(e.target.value)} className="gb-input">
+            <option value="all">كل الأصناف</option>
+            {categories.map((c) => <option key={c.id} value={c.id}>قسم: {c.name}</option>)}
+            {menuItems.map((m) => <option key={m.id} value={m.id}>صنف: {m.name}</option>)}
+          </select>
+          <label className="flex items-center gap-2 rounded-xl border px-3 text-xs font-bold">
+            <input type="checkbox" checked={extRequired} onChange={(e) => setExtRequired(e.target.checked)} />
+            إجبارية
+          </label>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!extName.trim()) return;
+              const res = await saveExtra({ name: extName.trim(), price: Number(extPrice) || 0, appliesTo: extApplies, required: extRequired, active: true });
+              if (res.ok) {
+                setExtName('');
+                setExtPrice('0');
+                setExtRequired(false);
+                notify('تم حفظ الإضافة');
+              }
+            }}
+            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#0D0C0B] text-xs font-black text-[#D4A43A]"
+          >
+            <Plus className="h-4 w-4" /> إضافة
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {state.extras.map((ex) => (
+            <div key={ex.id} className="flex items-center justify-between rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-3 py-2 text-xs">
+              <div>
+                <p className="font-black">{ex.name} {ex.required && <span className="text-[#9E1C22]">(إجبارية)</span>}</p>
+                <p className="text-[10px] text-[#9C6F14]">{ex.price > 0 ? `+${formatEgp(ex.price, 'ar')}` : 'مجاني'} — {ex.appliesTo === 'all' ? 'الكل' : ex.appliesTo}</p>
+              </div>
+              <button type="button" onClick={() => deleteExtra(ex.id)} className="text-[#9E1C22]"><Trash2 className="h-3.5 w-3.5" /></button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. POS Tax, Service & Delivery Commission Settings */}
+      <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
+        <h2 className="text-base font-black">إعدادات الخدمة والضريبة وعمولة الدليفري</h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold">نسبة الخدمة % (الصالة)</label>
+            <input type="number" value={servicePct} onChange={(e) => setServicePct(e.target.value)} className="gb-input" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">نسبة الضريبة %</label>
+            <input type="number" value={taxPct} onChange={(e) => setTaxPct(e.target.value)} className="gb-input" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">حد موافقة المدير للفويد (ج.م)</label>
+            <input type="number" value={overrideLim} onChange={(e) => setOverrideLim(e.target.value)} className="gb-input" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">أقصى خصم للكاشير %</label>
+            <input type="number" value={maxDiscPct} onChange={(e) => setMaxDiscPct(e.target.value)} className="gb-input" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">نوع نسبة المطعم (دليفري)</label>
+            <select value={commType} onChange={(e) => setCommType(e.target.value as any)} className="gb-input">
+              <option value="percent">نسبة مئوية %</option>
+              <option value="fixed">مبلغ ثابت لكل أوردر</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">القيمة</label>
+            <input type="number" value={commVal} onChange={(e) => setCommVal(e.target.value)} className="gb-input" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">تُحسب على</label>
+            <select value={commBase} onChange={(e) => setCommBase(e.target.value as any)} className="gb-input">
+              <option value="total">إجمالي المبيعات</option>
+              <option value="count">عدد الأوردرات</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Promo Codes */}
+        <div className="space-y-2 border-t border-[#12100E]/10 pt-3">
+          <p className="text-xs font-black">أكواد الخصم للكاشير:</p>
+          <div className="flex flex-wrap gap-2">
+            <input value={promoCode} onChange={(e) => setPromoCode(e.target.value)} placeholder="الكود (SAVE10)" className="gb-input !w-36" />
+            <select value={promoType} onChange={(e) => setPromoType(e.target.value as any)} className="gb-input !w-28">
+              <option value="percent">%</option>
+              <option value="fixed">ج.م</option>
+            </select>
+            <input type="number" value={promoVal} onChange={(e) => setPromoVal(e.target.value)} className="gb-input !w-24" />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!promoCode.trim()) return;
+                const next = [...(state.settings.promoCodes || []), { code: promoCode.trim().toUpperCase(), type: promoType, value: Number(promoVal) || 0 }];
+                await saveSettings({ promoCodes: next });
+                setPromoCode('');
+                notify('تم إضافة كود الخصم');
+              }}
+              className="rounded-xl bg-[#0D0C0B] px-4 py-2 text-xs font-black text-[#D4A43A]"
+            >
+              + إضافة كود
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(state.settings.promoCodes || []).map((p, idx) => (
+              <span key={idx} className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+                {p.code}: {p.value}{p.type === 'percent' ? '%' : 'ج'}
+                <button type="button" onClick={() => saveSettings({ promoCodes: state.settings.promoCodes.filter((_, i) => i !== idx) })}>×</button>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Credit Customers */}
+        <div className="space-y-2 border-t border-[#12100E]/10 pt-3">
+          <p className="text-xs font-black">عملاء الآجل المعتمدين:</p>
+          <div className="flex flex-wrap gap-2">
+            <input value={credName} onChange={(e) => setCredName(e.target.value)} placeholder="اسم العميل" className="gb-input !w-44" />
+            <input value={credPhone} onChange={(e) => setCredPhone(e.target.value)} placeholder="الموبايل" className="gb-input !w-36" />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!credName.trim()) return;
+                const next = [...(state.settings.creditCustomers || []), { id: `cc_${Date.now()}`, name: credName.trim(), phone: credPhone.trim() }];
+                await saveSettings({ creditCustomers: next });
+                setCredName('');
+                setCredPhone('');
+                notify('تم إضافة عميل الآجل');
+              }}
+              className="rounded-xl bg-[#0D0C0B] px-4 py-2 text-xs font-black text-[#D4A43A]"
+            >
+              + إضافة عميل
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            await saveSettings({
+              servicePercent: Number(servicePct) || 0,
+              taxPercent: Number(taxPct) || 0,
+              deliveryCommissionType: commType,
+              deliveryCommissionValue: Number(commVal) || 0,
+              deliveryCommissionBase: commBase,
+              managerOverrideLimit: Number(overrideLim) || 200,
+              maxCashierDiscountPercent: Number(maxDiscPct) || 10,
+            });
+            notify('تم حفظ إعدادات الكاشير بنجاح');
+          }}
+          className="rounded-xl bg-[#1B6B3A] px-6 py-2.5 text-xs font-black text-white"
+        >
+          حفظ الإعدادات
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type ReportSubTab = 'sales' | 'voids' | 'holds' | 'discounts' | 'extras' | 'closings';
+
+export function AdminPosReportsPanel({ initialTab = 'sales' }: { initialTab?: ReportSubTab }) {
+  const { restaurantSettings } = useStore();
+  const { state, unlockShift } = usePosData(true);
+
+  const [tab, setTab] = useState<ReportSubTab>(initialTab);
+  const [dateFilter, setDateFilter] = useState('');
+  const [cashierFilter, setCashierFilter] = useState('all');
+  const [reasonFilter, setReasonFilter] = useState('all');
+  const [printClosing, setPrintClosing] = useState<PosShiftClosing | null>(null);
+  const [msg, setMsg] = useState('');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+  const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+
+  const allCashiers = useMemo(() => {
+    const names = new Set<string>();
+    state.orders.forEach((o) => o.cashierName && names.add(o.cashierName));
+    state.voidLogs.forEach((v) => v.cashierName && names.add(v.cashierName));
+    state.closings.forEach((c) => c.cashierName && names.add(c.cashierName));
+    return Array.from(names);
+  }, [state]);
+
+  // Void alerts (>5 voids in a single day for any cashier)
+  const highVoidCashiers = useMemo(() => {
+    const map = new Map<string, number>();
+    state.voidLogs
+      .filter((v) => (v.createdAt || '').slice(0, 10) === today)
+      .forEach((v) => map.set(v.cashierName, (map.get(v.cashierName) || 0) + 1));
+    return Array.from(map.entries()).filter(([, cnt]) => cnt > 5);
+  }, [state.voidLogs, today]);
+
+  const filteredVoids = useMemo(() => {
+    return state.voidLogs.filter((v) => {
+      if (dateFilter && !(v.createdAt || '').startsWith(dateFilter)) return false;
+      if (cashierFilter !== 'all' && v.cashierName !== cashierFilter) return false;
+      if (reasonFilter !== 'all' && v.reason !== reasonFilter) return false;
+      return true;
+    });
+  }, [state.voidLogs, dateFilter, cashierFilter, reasonFilter]);
+
+  const voidStats = useMemo(() => {
+    const sumSince = (since: string) =>
+      state.voidLogs.filter((v) => (v.createdAt || '').slice(0, 10) >= since).reduce((s, v) => s + v.total, 0);
+    return {
+      today: sumSince(today),
+      week: sumSince(weekAgo),
+      month: sumSince(monthAgo),
+    };
+  }, [state.voidLogs, today, weekAgo, monthAgo]);
+
+  const salesStats = useMemo(() => {
+    const valid = state.orders.filter((o) => o.status !== 'voided');
+    const sumRange = (since: string) =>
+      valid.filter((o) => (o.openedAt || '').slice(0, 10) >= since).reduce((s, o) => s + (Number(o.total) || 0), 0);
+
+    const byTable = new Map<string, number>();
+    const hallDurations: number[] = [];
+    const extrasCount = new Map<string, { name: string; count: number; total: number }>();
+
+    for (const o of valid) {
+      if (o.type === 'hall' && o.tableCode) {
+        byTable.set(o.tableCode, (byTable.get(o.tableCode) || 0) + (Number(o.total) || 0));
+        if (o.closedAt) {
+          hallDurations.push(getElapsedMinutes(o.openedAt, new Date(o.closedAt).getTime()));
+        }
+      }
+      for (const it of o.items || []) {
+        if (it.voided) continue;
+        for (const ex of it.extras || []) {
+          const cur = extrasCount.get(ex.name) || { name: ex.name, count: 0, total: 0 };
+          cur.count += (ex.qty || 1) * (it.qty || 1);
+          cur.total += (ex.price || 0) * (ex.qty || 1) * (it.qty || 1);
+          extrasCount.set(ex.name, cur);
+        }
+      }
+    }
+    const busiest = Array.from(byTable.entries()).sort((a, b) => b[1] - a[1])[0];
+    const avgDur = hallDurations.length ? Math.round(hallDurations.reduce((a, b) => a + b, 0) / hallDurations.length) : 0;
+
+    return {
+      today: sumRange(today),
+      week: sumRange(weekAgo),
+      month: sumRange(monthAgo),
+      busiestTable: busiest ? `${busiest[0]} (${formatEgp(busiest[1], 'ar')})` : '-',
+      avgDurationMin: avgDur,
+      topExtras: Array.from(extrasCount.values()).sort((a, b) => b.count - a.count),
+    };
+  }, [state.orders, today, weekAgo, monthAgo]);
+
+  const filteredClosings = useMemo(() => {
+    return state.closings.filter((c) => {
+      if (dateFilter && c.date !== dateFilter) return false;
+      if (cashierFilter !== 'all' && c.cashierName !== cashierFilter) return false;
+      return true;
+    });
+  }, [state.closings, dateFilter, cashierFilter]);
+
+  const handlePrintPage = () => window.print();
+
+  return (
+    <div dir="rtl" className="space-y-4">
+      {/* High Void Alert */}
+      {highVoidCashiers.length > 0 && (
+        <div className="flex items-center gap-2 rounded-2xl border border-red-500 bg-red-600 px-4 py-3 text-xs font-black text-white">
+          <AlertTriangle className="h-5 w-5 shrink-0" />
+          <span>
+            تنبيه عاجل: راجع {highVoidCashiers.map(([name, cnt]) => `كاشير ${name} (${cnt} فويد اليوم)`).join(' — ')}
+          </span>
+        </div>
+      )}
+
+      {msg && <p className="rounded-xl bg-green-50 px-4 py-2 text-xs font-black text-green-800">{msg}</p>}
+
+      {/* Sub-tabs */}
+      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-2.5">
+        {([
+          ['sales', 'تقرير المبيعات'],
+          ['voids', 'تقرير الفويد'],
+          ['holds', 'تقرير الهولد'],
+          ['discounts', 'تقرير الخصومات'],
+          ['extras', 'الأكثر طلباً (إضافات)'],
+          ['closings', 'تقارير التقفيلة'],
+        ] as [ReportSubTab, string][]).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`rounded-xl px-3.5 py-2 text-xs font-black ${
+              tab === id ? 'bg-[#0D0C0B] text-[#D4A43A]' : 'bg-[#FAF6EE] text-[#12100E]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3">
+        <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="gb-input !w-auto" />
+        <select value={cashierFilter} onChange={(e) => setCashierFilter(e.target.value)} className="gb-input !w-auto">
+          <option value="all">كل الكاشيرية</option>
+          {allCashiers.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        {tab === 'voids' && (
+          <select value={reasonFilter} onChange={(e) => setReasonFilter(e.target.value)} className="gb-input !w-auto">
+            <option value="all">كل الأسباب</option>
+            {VOID_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        )}
+        <button type="button" onClick={handlePrintPage} className="inline-flex items-center gap-1 rounded-xl border bg-white px-3 py-2 text-xs font-black">
+          <Printer className="h-3.5 w-3.5" /> طباعة / PDF
+        </button>
+      </div>
+
+      {/* SALES */}
+      {tab === 'sales' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="rounded-2xl bg-[#FFFDF9] p-4 border"><p className="text-[11px] text-[#12100E]/60">مبيعات اليوم</p><p className="font-mono-num text-lg font-black">{formatEgp(salesStats.today, 'ar')}</p></div>
+            <div className="rounded-2xl bg-[#FFFDF9] p-4 border"><p className="text-[11px] text-[#12100E]/60">الأسبوع</p><p className="font-mono-num text-lg font-black">{formatEgp(salesStats.week, 'ar')}</p></div>
+            <div className="rounded-2xl bg-[#FFFDF9] p-4 border"><p className="text-[11px] text-[#12100E]/60">الشهر</p><p className="font-mono-num text-lg font-black">{formatEgp(salesStats.month, 'ar')}</p></div>
+            <div className="rounded-2xl bg-[#FFFDF9] p-4 border"><p className="text-[11px] text-[#12100E]/60">متوسط مدة الجلوس</p><p className="font-mono-num text-lg font-black">{salesStats.avgDurationMin} دقيقة</p></div>
+            <div className="rounded-2xl bg-[#FFFDF9] p-4 border"><p className="text-[11px] text-[#12100E]/60">أكثر طاولة عملاً</p><p className="text-sm font-black">{salesStats.busiestTable}</p></div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              exportRowsToExcel(
+                `pos-sales-${today}.xlsx`,
+                'المبيعات',
+                state.orders.map((o) => ({
+                  الفاتورة: o.invoiceNumber,
+                  النوع: o.type === 'hall' ? 'صالة' : 'دليفري',
+                  الطاولة: o.tableCode || '-',
+                  الكاشير: o.cashierName,
+                  التاريخ: o.openedAt.slice(0, 16),
+                  الإجمالي: o.total,
+                  الحالة: o.status,
+                }))
+              )
+            }
+            className="inline-flex items-center gap-1 rounded-xl bg-[#1B6B3A] px-4 py-2 text-xs font-black text-white"
+          >
+            <FileSpreadsheet className="h-4 w-4" /> تصدير Excel
+          </button>
+        </div>
+      )}
+
+      {/* VOIDS */}
+      {tab === 'voids' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4"><p className="text-[11px] font-bold text-red-800">خسارة اليوم</p><p className="font-mono-num text-lg font-black text-[#9E1C22]">{formatEgp(voidStats.today, 'ar')}</p></div>
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4"><p className="text-[11px] font-bold text-red-800">خسارة الأسبوع</p><p className="font-mono-num text-lg font-black text-[#9E1C22]">{formatEgp(voidStats.week, 'ar')}</p></div>
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4"><p className="text-[11px] font-bold text-red-800">خسارة الشهر</p><p className="font-mono-num text-lg font-black text-[#9E1C22]">{formatEgp(voidStats.month, 'ar')}</p></div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              exportRowsToExcel(
+                `void-report-${today}.xlsx`,
+                'تقرير الفويد',
+                filteredVoids.map((v) => ({
+                  التاريخ: v.createdAt.slice(0, 16),
+                  الفاتورة: v.invoiceNumber,
+                  الطاولة: v.tableCode,
+                  الصنف: v.itemName,
+                  الكمية: v.qty,
+                  السعر: v.total,
+                  السبب: v.reason,
+                  ملاحظة: v.note,
+                  الكاشير: v.cashierName,
+                  'موافقة مدير': v.approvedByManager ? 'نعم' : 'لا',
+                }))
+              )
+            }
+            className="inline-flex items-center gap-1 rounded-xl bg-[#1B6B3A] px-4 py-2 text-xs font-black text-white"
+          >
+            <FileSpreadsheet className="h-4 w-4" /> تصدير Excel
+          </button>
+          <div className="overflow-x-auto rounded-2xl border bg-[#FFFDF9]">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-[#FAF6EE]">
+                <tr><th className="p-3">التاريخ</th><th className="p-3">الطاولة</th><th className="p-3">الصنف</th><th className="p-3">الكاشير</th><th className="p-3">السبب</th><th className="p-3">المبلغ</th><th className="p-3">موافقة مدير</th></tr>
+              </thead>
+              <tbody>
+                {filteredVoids.map((v) => (
+                  <tr key={v.id} className="border-t">
+                    <td className="p-3 font-mono-num">{v.createdAt.slice(0, 16).replace('T', ' ')}</td>
+                    <td className="p-3 font-bold">{v.tableCode || '-'}</td>
+                    <td className="p-3 font-black">{v.itemName}</td>
+                    <td className="p-3">{v.cashierName}</td>
+                    <td className="p-3 text-[#9E1C22] font-bold">{v.reason} {v.note ? `(${v.note})` : ''}</td>
+                    <td className="p-3 font-mono-num font-black">{formatEgp(v.total, 'ar')}</td>
+                    <td className="p-3">{v.approvedByManager ? '✓ نعم' : 'لا'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* HOLDS */}
+      {tab === 'holds' && (
+        <div className="overflow-x-auto rounded-2xl border bg-[#FFFDF9]">
+          <table className="w-full text-right text-xs">
+            <thead className="bg-[#FAF6EE]">
+              <tr><th className="p-3">الصنف</th><th className="p-3">الطاولة</th><th className="p-3">المدة</th><th className="p-3">الكاشير</th><th className="p-3">الوقت</th><th className="p-3">الحالة</th></tr>
+            </thead>
+            <tbody>
+              {state.holdLogs.map((h) => (
+                <tr key={h.id} className="border-t">
+                  <td className="p-3 font-black">{h.itemName}</td>
+                  <td className="p-3">{h.tableCode || '-'}</td>
+                  <td className="p-3">{h.durationMin ? `${h.durationMin} دقيقة` : 'يدوي'}</td>
+                  <td className="p-3">{h.cashierName}</td>
+                  <td className="p-3 font-mono-num">{h.heldAt.slice(0, 16).replace('T', ' ')}</td>
+                  <td className="p-3">{h.releasedAt ? 'تم الإرسال للمطبخ' : 'HOLD'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* DISCOUNTS */}
+      {tab === 'discounts' && (
+        <div className="overflow-x-auto rounded-2xl border bg-[#FFFDF9]">
+          <table className="w-full text-right text-xs">
+            <thead className="bg-[#FAF6EE]">
+              <tr><th className="p-3">الفاتورة</th><th className="p-3">القيمة</th><th className="p-3">المخصوم</th><th className="p-3">الكاشير</th><th className="p-3">السبب / الكود</th><th className="p-3">موافقة مدير</th></tr>
+            </thead>
+            <tbody>
+              {state.discountLogs.map((d) => (
+                <tr key={d.id} className="border-t">
+                  <td className="p-3 font-mono-num font-bold">{d.invoiceNumber}</td>
+                  <td className="p-3">{d.value}{d.type === 'percent' ? '%' : 'ج'}</td>
+                  <td className="p-3 font-mono-num font-black text-amber-800">-{formatEgp(d.amount, 'ar')}</td>
+                  <td className="p-3">{d.cashierName}</td>
+                  <td className="p-3">{d.code || d.reason || '-'}</td>
+                  <td className="p-3">{d.approvedByManager ? '✓ نعم' : 'لا'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* TOP EXTRAS */}
+      {tab === 'extras' && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {salesStats.topExtras.map((ex, idx) => (
+            <div key={idx} className="flex items-center justify-between rounded-2xl border bg-[#FFFDF9] p-4 text-xs">
+              <div>
+                <p className="font-black">{ex.name}</p>
+                <p className="text-[11px] text-[#9C6F14]">اتطلبت {ex.count} مرة</p>
+              </div>
+              <span className="font-mono-num font-black text-[#1B6B3A]">{formatEgp(ex.total, 'ar')}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* CLOSINGS (تقارير التقفيلة) */}
+      {tab === 'closings' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                exportRowsToExcel(
+                  `all-closings-${today}.xlsx`,
+                  'تقارير التقفيلة',
+                  filteredClosings.map((c) => ({
+                    'رقم الشيفت': c.shiftNumber,
+                    التاريخ: c.date,
+                    الكاشير: c.cashierName,
+                    الدور: c.cashierRole,
+                    'المبيعات': c.totalSales,
+                    كاش: c.cashSales,
+                    فيزا: c.visaSales,
+                    محفظة: c.walletSales,
+                    آجل: c.creditSales,
+                    الخصومات: c.discountsTotal,
+                    الفويد: c.voidsTotal,
+                    'نسبة المطعم': c.commissionTotal,
+                    الصافي: c.netTotal,
+                    'المسلم فعليا': c.actualCash,
+                    'العجز/الزيادة': c.variance,
+                  }))
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-xl bg-[#1B6B3A] px-4 py-2 text-xs font-black text-white"
+            >
+              <FileSpreadsheet className="h-4 w-4" /> استخراج الكل (Excel)
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {filteredClosings.map((c) => (
+              <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-[#FFFDF9] p-4 text-xs">
+                <div>
+                  <p className="text-sm font-black">{c.cashierName} <span className="rounded bg-[#0D0C0B] px-2 py-0.5 text-[10px] text-[#D4A43A]">{c.shiftNumber}</span></p>
+                  <p className="font-mono-num text-[#12100E]/70">{c.date} | إجمالي: {formatEgp(c.totalSales, 'ar')} | {c.variance >= 0 ? `زيادة: +${formatEgp(c.variance, 'ar')}` : `عجز: ${formatEgp(c.variance, 'ar')}`}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => setPrintClosing(c)} className="inline-flex items-center gap-1 rounded-xl bg-[#0D0C0B] px-3 py-2 font-black text-[#D4A43A]">
+                    <Printer className="h-3.5 w-3.5" /> عرض / طباعة التقفيلة
+                  </button>
+                  {state.shiftLocks[c.cashierUid]?.locked && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await unlockShift(c.cashierUid);
+                        if (res.ok) setMsg(`تم فتح شيفت جديد للكاشير ${c.cashierName}`);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-2 font-black text-[#0D0C0B]"
+                    >
+                      <Unlock className="h-3.5 w-3.5" /> فتح شيفت جديد
+                    </button>
+                  )}
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1 text-[10px] font-bold">
+                    <Lock className="h-3 w-3" /> مقفول
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {printClosing && (
+        <PosPrintModal
+          closing={printClosing}
+          restaurantName={restaurantSettings.heroTitleAr || 'مطعم النمر'}
+          logoUrl={restaurantSettings.logoUrl}
+          onClose={() => setPrintClosing(null)}
+        />
+      )}
+    </div>
+  );
+}

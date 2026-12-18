@@ -56,6 +56,7 @@ import {
   resetPwaCachesAndServiceWorkers,
   resizeLogoFileToPngBlobs,
   resizeLogoToPngIcons,
+  safeReadJson,
   setAdminLoginNotice,
   setAuthToken,
   setGuestEntered,
@@ -4373,29 +4374,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // TEAM & PERMISSIONS
   const fetchStaffUsers = async () => {
-    if (!currentUser || currentUser.role !== 'admin') return;
+    if (!currentUser || (currentUser.role !== 'admin' && (currentUser.role as string) !== 'owner')) return;
     try {
-      const res = await apiFetch('/api/admin/users');
-      if (res.ok) {
-        const data = await res.json() as { users?: UserAccount[] };
-        const usersListSafe = data?.users || [];
-        if (Array.isArray(usersListSafe)) {
-          persistAndBroadcast((prev) => {
-            const nextUsers = { ...prev.users };
-            for (const u of usersListSafe) {
-              const uId = u.uid || (u as any).id;
-              nextUsers[uId] = {
-                ...u,
-                uid: uId,
-                permissions: u.permissions || DEFAULT_PERMISSIONS_BY_ROLE[u.role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier,
-              };
-            }
-            return { ...prev, users: nextUsers };
-          });
-        }
+      const res = await apiFetch('/api/users');
+      const parsed = await safeReadJson<{ ok?: boolean; success?: boolean; users?: UserAccount[] }>(res);
+      if (res.ok && parsed.parsed && Array.isArray(parsed.data?.users)) {
+        const usersListSafe = parsed.data.users;
+        persistAndBroadcast((prev) => {
+          const nextUsers = { ...prev.users };
+          for (const u of usersListSafe) {
+            const uId = u.uid || (u as any).id;
+            if (!uId) continue;
+            nextUsers[uId] = {
+              ...u,
+              uid: uId,
+              preferredBranchId: u.preferredBranchId || (u as any).branchId || (u as any).branch || '',
+              permissions: u.permissions || DEFAULT_PERMISSIONS_BY_ROLE[u.role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier,
+            };
+          }
+          return { ...prev, users: nextUsers };
+        });
       }
     } catch {
-      // ignore
+      // ignore network fetch errors on silent refresh
     }
   };
 
@@ -4407,7 +4408,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     password,
     branchId
   ) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || (currentUser.role !== 'admin' && (currentUser.role as string) !== 'owner')) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const email = rawEmail.trim().toLowerCase();
@@ -4420,39 +4421,80 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const res = await apiFetch('/api/admin/users', {
+      const res = await apiFetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password: cleanPass, role, permissions, branchId }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email,
+          password: cleanPass,
+          role,
+          permissions,
+          branch: branchId || '',
+          branchId: branchId || '',
+        }),
       });
-      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string; message?: string; id?: string };
-      if (!res.ok || data.success === false || !data.ok) {
-        return { ok: false, error: data.error || 'الإيميل موجود قبل كده' };
+      const parsed = await safeReadJson<{
+        ok?: boolean;
+        success?: boolean;
+        error?: string;
+        message?: string;
+        id?: string;
+        user?: UserAccount & { id?: string; branch?: string; branchId?: string };
+      }>(res);
+      if (!parsed.parsed) {
+        return { ok: false, error: parsed.error };
+      }
+      const data = parsed.data;
+      const succeeded = res.ok && data.success !== false && (data.ok === true || data.success === true);
+      if (!succeeded) {
+        return { ok: false, error: data.error || 'تعذر إنشاء المستخدم.' };
+      }
+      if (data.user) {
+        const u = data.user;
+        const uId = u.uid || u.id || data.id || `usr_${Date.now()}`;
+        persistAndBroadcast((prev) => ({
+          ...prev,
+          users: {
+            ...prev.users,
+            [uId]: {
+              ...u,
+              uid: uId,
+              preferredBranchId: u.preferredBranchId || u.branchId || u.branch || branchId || '',
+              permissions: u.permissions || DEFAULT_PERMISSIONS_BY_ROLE[u.role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier,
+            },
+          },
+        }));
       }
       await fetchStaffUsers();
-      return { ok: true, message: data.message || 'تم إنشاء المستخدم بنجاح' };
+      return { ok: true, message: data.message || 'تم انشاء المستخدم بنجاح' };
     } catch (err: any) {
       return { ok: false, error: err?.message || 'تعذر الاتصال بالخادم لحفظ المستخدم.' };
     }
   };
 
   const deleteStaffUser: StoreContextValue['deleteStaffUser'] = async (targetUid) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || (currentUser.role !== 'admin' && (currentUser.role as string) !== 'owner')) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const target = state.users[targetUid];
     if (target?.uid === currentUser.uid) {
       return { ok: false, error: 'لا يمكنك حذف حسابك الحالي.' };
     }
-    if (target?.uid === 'admin1') {
+    if (target?.uid === 'admin1' || ['admin@elmotam.com', 'khaledalnimr2212003@gmail.com'].includes((target?.email || '').toLowerCase())) {
       return { ok: false, error: 'لا يمكن حذف حساب المالك الرئيسي.' };
     }
     try {
-      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}`, {
+      const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}`, {
         method: 'DELETE',
       });
-      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string };
-      if (!res.ok || data.success === false || !data.ok) {
+      const parsed = await safeReadJson<{ ok?: boolean; success?: boolean; error?: string }>(res);
+      if (!parsed.parsed) {
+        return { ok: false, error: parsed.error };
+      }
+      const data = parsed.data;
+      const succeeded = res.ok && data.success !== false && (data.ok === true || data.success === true);
+      if (!succeeded) {
         return { ok: false, error: data.error || 'تعذر حذف الحساب من الخادم.' };
       }
       persistAndBroadcast((prev) => {
@@ -4467,23 +4509,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setUserRole: StoreContextValue['setUserRole'] = async (targetUid, role) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || (currentUser.role !== 'admin' && (currentUser.role as string) !== 'owner')) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const target = state.users[targetUid];
     if (!target) return { ok: false, error: 'المستخدم غير موجود.' };
-    if (target.uid === 'admin1' && role !== 'admin') {
+    if (
+      (target.uid === 'admin1' || ['admin@elmotam.com', 'khaledalnimr2212003@gmail.com'].includes((target.email || '').toLowerCase())) &&
+      role !== 'admin'
+    ) {
       return { ok: false, error: 'لا يمكن سحب صلاحية الإدارة من المالك الرئيسي.' };
     }
     const nextPerms = DEFAULT_PERMISSIONS_BY_ROLE[role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier;
     try {
-      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}`, {
+      const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role, permissions: nextPerms, name: target.name, active: (target as any).active ?? 1 }),
       });
-      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string };
-      if (!res.ok || data.success === false || !data.ok) {
+      const parsed = await safeReadJson<{ ok?: boolean; success?: boolean; error?: string }>(res);
+      if (!parsed.parsed) {
+        return { ok: false, error: parsed.error };
+      }
+      const data = parsed.data;
+      const succeeded = res.ok && data.success !== false && (data.ok === true || data.success === true);
+      if (!succeeded) {
         return { ok: false, error: data.error || 'تعذر تحديث دور المستخدم' };
       }
       persistAndBroadcast((prev) => ({
@@ -4504,19 +4554,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateUserActive: StoreContextValue['updateUserActive'] = async (targetUid, active) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || (currentUser.role !== 'admin' && (currentUser.role as string) !== 'owner')) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     const target = state.users[targetUid];
     if (!target) return { ok: false, error: 'المستخدم غير موجود.' };
     try {
-      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}`, {
+      const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: active ? 1 : 0, name: target.name, role: target.role, permissions: target.permissions }),
       });
-      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string };
-      if (!res.ok || data.success === false || !data.ok) {
+      const parsed = await safeReadJson<{ ok?: boolean; success?: boolean; error?: string }>(res);
+      if (!parsed.parsed) {
+        return { ok: false, error: parsed.error };
+      }
+      const data = parsed.data;
+      const succeeded = res.ok && data.success !== false && (data.ok === true || data.success === true);
+      if (!succeeded) {
         return { ok: false, error: data.error || 'تعذر تحديث حالة المستخدم' };
       }
       persistAndBroadcast((prev) => ({
@@ -4536,20 +4591,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const resetStaffUserPassword: StoreContextValue['resetStaffUserPassword'] = async (targetUid, newPassword) => {
-    if (!currentUser || currentUser.role !== 'admin') {
+    if (!currentUser || (currentUser.role !== 'admin' && (currentUser.role as string) !== 'owner')) {
       return { ok: false, error: 'صلاحية الإدارة فقط.' };
     }
     if (!newPassword || newPassword.trim().length < 4) {
       return { ok: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف.' };
     }
     try {
-      const res = await apiFetch(`/api/admin/users/${encodeURIComponent(targetUid)}/reset-password`, {
+      const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}/reset-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ newPassword: newPassword.trim() }),
       });
-      const data = await res.json() as { ok?: boolean; success?: boolean; error?: string; message?: string };
-      if (!res.ok || data.success === false || !data.ok) {
+      const parsed = await safeReadJson<{ ok?: boolean; success?: boolean; error?: string; message?: string }>(res);
+      if (!parsed.parsed) {
+        return { ok: false, error: parsed.error };
+      }
+      const data = parsed.data;
+      const succeeded = res.ok && data.success !== false && (data.ok === true || data.success === true);
+      if (!succeeded) {
         return { ok: false, error: data.error || 'تعذر تغيير كلمة المرور' };
       }
       return { ok: true, message: data.message || 'تم تغيير كلمة المرور بنجاح' };
