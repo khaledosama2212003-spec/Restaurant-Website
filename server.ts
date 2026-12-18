@@ -2844,9 +2844,18 @@ async function startServer() {
       : authUser.role === 'delivery_cashier'
       ? posStore.orders.filter((o) => o.type === 'delivery' && o.cashierUid === authUser.uid)
       : authUser.role === 'hall_cashier'
-      ? posStore.orders.filter((o) => o.type === 'hall')
-      : posStore.orders;
+      ? posStore.orders.filter((o) => o.type === 'hall' && o.cashierUid === authUser.uid)
+      : posStore.orders.filter((o) => o.cashierUid === authUser.uid);
     const closings = admin ? posStore.closings : posStore.closings.filter((c) => c.cashierUid === authUser.uid);
+    const voidLogs = admin ? posStore.voidLogs : posStore.voidLogs.filter((v) => v.cashierUid === authUser.uid);
+    const holdLogs = admin ? posStore.holdLogs : posStore.holdLogs.filter((h) => h.cashierUid === authUser.uid);
+    const discountLogs = admin ? posStore.discountLogs : posStore.discountLogs.filter((d) => d.cashierUid === authUser.uid);
+    const transferLogs = admin ? posStore.transferLogs : posStore.transferLogs.filter((tr) => tr.cashierUid === authUser.uid);
+    const shiftLocks = admin
+      ? posStore.shiftLocks
+      : posStore.shiftLocks[authUser.uid]
+      ? { [authUser.uid]: posStore.shiftLocks[authUser.uid] }
+      : {};
 
     res.json({
       ok: true,
@@ -2854,13 +2863,13 @@ async function startServer() {
       tables,
       extras: posStore.extras,
       orders,
-      voidLogs: posStore.voidLogs,
-      holdLogs: posStore.holdLogs,
-      discountLogs: posStore.discountLogs,
-      transferLogs: posStore.transferLogs,
+      voidLogs,
+      holdLogs,
+      discountLogs,
+      transferLogs,
       closings,
       settings: posStore.settings,
-      shiftLocks: posStore.shiftLocks,
+      shiftLocks,
     });
   });
 
@@ -2977,12 +2986,30 @@ async function startServer() {
       res.status(400).json({ ok: false, success: false, error: 'بيانات الأوردر ناقصة' });
       return;
     }
-    if (!isPosAdmin(authUser) && req.body?.isNew && posStore.shiftLocks[authUser.uid]?.locked) {
-      res.status(403).json({ ok: false, success: false, error: 'تم تقفيل الشيفت الخاص بك. انتظر فتح شيفت جديد من الإدارة.' });
-      return;
+    const idx = posStore.orders.findIndex((o) => o.id === order.id);
+    if (!isPosAdmin(authUser)) {
+      if (idx >= 0 && posStore.orders[idx].cashierUid && posStore.orders[idx].cashierUid !== authUser.uid) {
+        res.status(403).json({ ok: false, success: false, error: 'ممنوع تعديل أوردر خاص بكاشير آخر.' });
+        return;
+      }
+      if ((req.body?.isNew || idx < 0) && posStore.shiftLocks[authUser.uid]?.locked) {
+        res.status(403).json({ ok: false, success: false, error: 'تم تقفيل الشيفت الخاص بك. انتظر فتح شيفت جديد من الإدارة.' });
+        return;
+      }
+      if (authUser.role === 'hall_cashier' && String(order.type || 'hall') !== 'hall') {
+        res.status(403).json({ ok: false, success: false, error: 'كاشير الصالة لا يمكنه إنشاء أوردرات دليفري.' });
+        return;
+      }
+      if (authUser.role === 'delivery_cashier' && String(order.type || 'delivery') !== 'delivery') {
+        res.status(403).json({ ok: false, success: false, error: 'كاشير الدليفري لا يمكنه إنشاء أوردرات صالة.' });
+        return;
+      }
     }
-    const nextOrder = { ...order, updatedAt: new Date().toISOString() };
-    const idx = posStore.orders.findIndex((o) => o.id === nextOrder.id);
+    const nextOrder = {
+      ...order,
+      cashierUid: !isPosAdmin(authUser) ? authUser.uid : String(order.cashierUid || authUser.uid),
+      updatedAt: new Date().toISOString(),
+    };
     if (idx >= 0) posStore.orders[idx] = nextOrder;
     else posStore.orders.unshift(nextOrder);
     persistPosStore();

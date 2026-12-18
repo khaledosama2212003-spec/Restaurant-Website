@@ -2,13 +2,21 @@ import { useEffect, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { FileDown, FileSpreadsheet, MessageCircle, Printer, X } from 'lucide-react';
 import { BRAND_LOGO, formatEgp } from '../data/restaurant';
-import { PosOrder, PosShiftClosing } from './posTypes';
+import { PosOrder, PosShiftClosing, PosVoidLog } from './posTypes';
 import { calcItemTotal, exportRowsToExcel, formatShortTimer } from './posApi';
 import { buildWhatsAppLink, fetchSuitePublic, getReviewUrl } from '../suite/suiteApi';
+
+export interface PosVoidReportPayload {
+  date: string;
+  cashierLabel: string;
+  voids: PosVoidLog[];
+  totalLoss: number;
+}
 
 interface PosPrintModalProps {
   order?: PosOrder | null;
   closing?: PosShiftClosing | null;
+  voidReport?: PosVoidReportPayload | null;
   restaurantName: string;
   logoUrl?: string;
   instapayHandle?: string;
@@ -19,7 +27,7 @@ interface PosPrintModalProps {
 const ROLE_LABELS: Record<string, string> = {
   admin: 'إدارة',
   owner: 'المالك',
-  cashier: 'كاشير عام',
+  cashier: 'كاشير',
   hall_cashier: 'كاشير صالة',
   delivery_cashier: 'كاشير دليفري',
   delivery: 'مندوب',
@@ -35,6 +43,7 @@ const PAY_LABELS: Record<string, string> = {
 export default function PosPrintModal({
   order,
   closing,
+  voidReport,
   restaurantName,
   logoUrl,
   instapayHandle,
@@ -66,7 +75,7 @@ export default function PosPrintModal({
     };
   }, [order, instapayHandle, vodafoneCashNumber]);
 
-  if (!order && !closing) return null;
+  if (!order && !closing && !voidReport) return null;
 
   const handlePrint = () => {
     const area = document.getElementById('pos-printable-sheet');
@@ -197,14 +206,14 @@ export default function PosPrintModal({
           <div className="flex items-center gap-2">
             <Printer className="h-4 w-4 text-[#D4A43A]" />
             <span className="text-sm font-black">
-              {closing ? 'معاينة وطباعة تقفيلة الكاشير' : 'معاينة وطباعة الفاتورة'}
+              {voidReport ? 'معاينة وطباعة تقرير الفويد' : closing ? 'معاينة وطباعة تقفيلة الكاشير' : 'معاينة وطباعة الفاتورة'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setPaperSize('80mm')}
-              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
                 paperSize === '80mm' ? 'bg-[#D4A43A] text-[#0D0C0B]' : 'bg-white/10 text-white'
               }`}
             >
@@ -213,7 +222,7 @@ export default function PosPrintModal({
             <button
               type="button"
               onClick={() => setPaperSize('a4')}
-              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
                 paperSize === 'a4' ? 'bg-[#D4A43A] text-[#0D0C0B]' : 'bg-white/10 text-white'
               }`}
             >
@@ -222,18 +231,18 @@ export default function PosPrintModal({
             <button
               type="button"
               onClick={handlePrint}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#D4A43A] px-3 py-1.5 text-xs font-black text-[#0D0C0B]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4A43A] px-4 py-2 text-sm font-black text-[#0D0C0B]"
             >
-              <Printer className="h-3.5 w-3.5" />
+              <Printer className="h-4 w-4" />
               طباعة
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1.5 text-xs font-bold text-white"
+              className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-2 text-xs font-bold text-white"
             >
               <FileDown className="h-3.5 w-3.5" />
-              PDF
+              تحميل PDF
             </button>
             {closing && (
               <button
@@ -273,7 +282,13 @@ export default function PosPrintModal({
               />
               <p className="text-sm font-black">{restaurantName}</p>
               <p className="font-bold">
-                {closing ? 'تقفيلة كاشير' : order?.type === 'hall' ? 'فاتورة صالة' : 'فاتورة دليفري'}
+                {voidReport
+                  ? 'تقرير الفويد'
+                  : closing
+                  ? 'تقفيلة كاشير'
+                  : order?.type === 'hall'
+                  ? 'فاتورة صالة'
+                  : 'فاتورة دليفري'}
               </p>
             </div>
 
@@ -392,6 +407,18 @@ export default function PosPrintModal({
                     <span>الإجمالي النهائي:</span>
                     <span className="font-mono-num">{formatEgp(order.total, 'ar')}</span>
                   </div>
+                  {order.type === 'delivery' && (
+                    <>
+                      <div className="flex justify-between pt-0.5 text-[10px] font-bold">
+                        <span>نسبة المطعم:</span>
+                        <span className="font-mono-num">{formatEgp(order.commissionAmount, 'ar')}</span>
+                      </div>
+                      <div className="flex justify-between text-[10px] font-bold">
+                        <span>الصافي بعد النسبة:</span>
+                        <span className="font-mono-num">{formatEgp(order.netAmount, 'ar')}</span>
+                      </div>
+                    </>
+                  )}
                   {paidTotal > 0 && (
                     <>
                       <div className="flex justify-between pt-0.5">
@@ -515,6 +542,42 @@ export default function PosPrintModal({
 
                 {closing.notes && <p className="py-1 text-[10px]">ملاحظات: {closing.notes}</p>}
 
+                <div className="mt-4 grid grid-cols-2 gap-4 pt-2 text-center text-[10px] font-bold">
+                  <div className="border-t border-black pt-1">توقيع الكاشير</div>
+                  <div className="border-t border-black pt-1">توقيع المدير</div>
+                </div>
+              </>
+            )}
+
+            {voidReport && (
+              <>
+                <div className="space-y-0.5 border-b border-dashed border-black py-2">
+                  <div className="flex justify-between"><span>التاريخ:</span><strong className="font-mono-num">{voidReport.date || 'كل الأيام'}</strong></div>
+                  <div className="flex justify-between"><span>الكاشير:</span><strong>{voidReport.cashierLabel}</strong></div>
+                  <div className="flex justify-between"><span>عدد عمليات الفويد:</span><strong className="font-mono-num">{voidReport.voids.length}</strong></div>
+                  <div className="flex justify-between font-black"><span>إجمالي الخسارة:</span><span className="font-mono-num">{formatEgp(voidReport.totalLoss, 'ar')}</span></div>
+                </div>
+                <div className="border-b border-dashed border-black py-2">
+                  <table>
+                    <thead>
+                      <tr><th>الصنف</th><th>الكاشير</th><th>السبب</th><th>المبلغ</th></tr>
+                    </thead>
+                    <tbody>
+                      {voidReport.voids.length === 0 ? (
+                        <tr><td colSpan={4} className="text-center">لا توجد عمليات فويد</td></tr>
+                      ) : (
+                        voidReport.voids.map((v) => (
+                          <tr key={v.id}>
+                            <td>{v.itemName}</td>
+                            <td>{v.cashierName}</td>
+                            <td>{v.reason}</td>
+                            <td className="mono">{formatEgp(v.total, 'ar')}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
                 <div className="mt-4 grid grid-cols-2 gap-4 pt-2 text-center text-[10px] font-bold">
                   <div className="border-t border-black pt-1">توقيع الكاشير</div>
                   <div className="border-t border-black pt-1">توقيع المدير</div>

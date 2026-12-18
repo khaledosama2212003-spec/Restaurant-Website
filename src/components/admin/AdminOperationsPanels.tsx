@@ -1675,22 +1675,22 @@ export function AdminPermissionsPanel() {
       permsEn: 'All pages and full permissions',
     },
     cashier: {
-      labelAr: 'كاشير عام',
-      labelEn: 'General Cashier',
-      permsAr: 'الطلبات + الورديات + ملخص اليوم (وصلاحيات POS المخصصة)',
-      permsEn: 'Orders + Shifts + Today Summary (+ custom POS)',
+      labelAr: 'كاشير',
+      labelEn: 'Cashier',
+      permsAr: 'صالة + دليفري | اوردر جديد / فويد / خصم / هولد / اكسترا | اوردراته وتقفيلته فقط (بدون تقارير الإدارة)',
+      permsEn: 'Hall + Delivery | Orders / Void / Discount / Hold / Extras | Own orders & closing only',
     },
     hall_cashier: {
       labelAr: 'كاشير صالة',
       labelEn: 'Hall Cashier',
-      permsAr: 'خريطة الطاولات + فتح الطلبات + الإضافات + الهولد/الفويد حسب الصلاحية',
-      permsEn: 'Tables map + Hall POS orders + Extras + Hold/Void per permission',
+      permsAr: 'صفحة كاشير الصالة فقط | فتح/قفل/نقل/تقسيم طاولة | فويد / خصم / هولد / اكسترا | طاولاته وتقفيلته فقط',
+      permsEn: 'Hall POS only | Open/Close/Transfer/Split | Own tables & closing only',
     },
     delivery_cashier: {
       labelAr: 'كاشير دليفري',
       labelEn: 'Delivery Cashier',
-      permsAr: 'كانبان الدليفري + إسناد الطيارين + تقفيلة اليوم',
-      permsEn: 'Delivery Kanban + Drivers + Shift closing',
+      permsAr: 'صفحة كاشير الدليفري فقط | اوردراته فقط | فويد / خصم / هولد / اكسترا | نسبة المطعم وتقفيلته فقط',
+      permsEn: 'Delivery POS only | Own orders only | Commission & closing only',
     },
     delivery: {
       labelAr: 'مندوب',
@@ -1916,16 +1916,16 @@ export function AdminPermissionsPanel() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-bold">{t('الصلاحية *', 'Role *')}</label>
+              <label className="mb-1 block text-xs font-bold">{t('الصلاحية / الدور *', 'Role *')}</label>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as UserRole)}
-                className="gb-input"
+                className="gb-input font-bold"
               >
+                <option value="cashier">كاشير</option>
+                <option value="hall_cashier">كاشير صالة</option>
+                <option value="delivery_cashier">كاشير دليفري</option>
                 <option value="admin">{t('إدارة', 'Admin')}</option>
-                <option value="cashier">{t('كاشير عام', 'General Cashier')}</option>
-                <option value="hall_cashier">{t('كاشير صالة', 'Hall Cashier')}</option>
-                <option value="delivery_cashier">{t('كاشير دليفري', 'Delivery Cashier')}</option>
                 <option value="delivery">{t('مندوب', 'Delivery')}</option>
                 <option value="accountant">{t('محاسب', 'Accountant')}</option>
                 <option value="sales">{t('مبيعات', 'Sales')}</option>
@@ -1947,6 +1947,16 @@ export function AdminPermissionsPanel() {
                 ))}
               </select>
             </div>
+          </div>
+
+          {/* Live auto-assigned permissions summary */}
+          <div className="rounded-xl border border-[#D4A43A]/40 bg-[#FAF6EE] p-3 text-xs">
+            <p className="font-black text-[#12100E]">
+              الصلاحيات المحددة تلقائياً لدور «{(roleDetails[role] || roleDetails.cashier).labelAr}»:
+            </p>
+            <p className="mt-1 font-bold text-[#9C6F14]">
+              {(roleDetails[role] || roleDetails.cashier).permsAr}
+            </p>
           </div>
 
           {errMsg && (
@@ -2040,15 +2050,32 @@ export function AdminPermissionsPanel() {
                       value={rKey}
                       disabled={isOwner}
                       onChange={async (e) => {
-                        await setUserRole(u.uid, e.target.value as UserRole);
+                        const nextRole = e.target.value as UserRole;
+                        await setUserRole(u.uid, nextRole);
+                        const nextPos = DEFAULT_POS_PERMISSIONS_BY_ROLE[nextRole];
+                        if (nextPos) {
+                          const nextPerms = {
+                            ...(DEFAULT_PERMISSIONS_BY_ROLE[nextRole] || DEFAULT_PERMISSIONS_BY_ROLE.cashier),
+                            pos: nextPos,
+                          };
+                          await apiFetch(`/api/users/${encodeURIComponent(u.uid)}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                              name: u.name,
+                              role: nextRole,
+                              active: (u as any).active ?? 1,
+                              permissions: nextPerms,
+                            }),
+                          });
+                        }
                         await fetchStaffUsers();
                       }}
                       className="gb-input !w-auto !min-h-[38px] !py-1 text-xs font-extrabold disabled:opacity-60"
                     >
+                      <option value="cashier">كاشير</option>
+                      <option value="hall_cashier">كاشير صالة</option>
+                      <option value="delivery_cashier">كاشير دليفري</option>
                       <option value="admin">{t('إدارة', 'Admin')}</option>
-                      <option value="cashier">{t('كاشير عام', 'General Cashier')}</option>
-                      <option value="hall_cashier">{t('كاشير صالة', 'Hall Cashier')}</option>
-                      <option value="delivery_cashier">{t('كاشير دليفري', 'Delivery Cashier')}</option>
                       <option value="delivery">{t('مندوب', 'Delivery')}</option>
                       <option value="accountant">{t('محاسب', 'Accountant')}</option>
                       <option value="sales">{t('مبيعات', 'Sales')}</option>

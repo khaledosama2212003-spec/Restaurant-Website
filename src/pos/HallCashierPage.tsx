@@ -163,7 +163,14 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
   const myLock = currentUser ? state.shiftLocks[currentUser.uid] : undefined;
   const isShiftLocked = Boolean(!isAdmin && myLock?.locked);
 
-  const hallOrders = useMemo(() => state.orders.filter((o) => o.type === 'hall'), [state.orders]);
+  // Hall cashier strictly sees ONLY their own orders; admin sees all
+  const hallOrders = useMemo(
+    () =>
+      state.orders.filter(
+        (o) => o.type === 'hall' && (isAdmin || o.cashierUid === currentUser?.uid)
+      ),
+    [state.orders, isAdmin, currentUser]
+  );
   const activeOrder = useMemo(
     () => hallOrders.find((o) => o.id === activeOrderId) || null,
     [hallOrders, activeOrderId]
@@ -197,6 +204,10 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     const existing = getOrderForTable(tbl);
     if (existing) {
       setActiveOrderId(existing.id);
+      return;
+    }
+    if (tbl.status === 'occupied' && !isAdmin) {
+      showToast('هذه الطاولة مفتوحة بواسطة كاشير آخر.', 'err');
       return;
     }
     if (isShiftLocked) {
@@ -944,6 +955,11 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
                         >
                           جاهز ✓
                         </button>
+                      </div>
+                    ) : isOccupied && !ord ? (
+                      <div className="space-y-1 text-[11px] font-black">
+                        <p>مشغولة (كاشير آخر)</p>
+                        <p className="text-[10px] opacity-80">غير متاحة للعرض</p>
                       </div>
                     ) : tbl.status === 'reserved' ? (
                       <div className="text-[11px] font-bold">

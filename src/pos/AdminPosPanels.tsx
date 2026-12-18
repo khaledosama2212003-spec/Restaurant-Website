@@ -12,8 +12,18 @@ import { formatEgp } from '../data/restaurant';
 import { useStore } from '../store/useStore';
 import { exportRowsToExcel, getElapsedMinutes } from './posApi';
 import { PosShiftClosing, PosTableArea, VOID_REASONS } from './posTypes';
-import PosPrintModal from './PosPrintModal';
+import PosPrintModal, { PosVoidReportPayload } from './PosPrintModal';
 import { usePosData } from './usePosData';
+
+const ADMIN_ROLE_LABELS: Record<string, string> = {
+  admin: 'إدارة',
+  owner: 'المالك',
+  cashier: 'كاشير',
+  hall_cashier: 'كاشير صالة',
+  delivery_cashier: 'كاشير دليفري',
+  delivery: 'مندوب',
+  all: 'تقرير مجمع (كل الكاشيرية)',
+};
 
 export function AdminPosConfigPanel() {
   const { menuItems, categories } = useStore();
@@ -175,10 +185,10 @@ export function AdminPosConfigPanel() {
             <input type="number" value={maxDiscPct} onChange={(e) => setMaxDiscPct(e.target.value)} className="gb-input" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-bold">نوع نسبة المطعم (دليفري)</label>
+            <label className="mb-1 block text-xs font-bold">نسبة المطعم على الدليفري</label>
             <select value={commType} onChange={(e) => setCommType(e.target.value as any)} className="gb-input">
-              <option value="percent">نسبة مئوية %</option>
-              <option value="fixed">مبلغ ثابت لكل أوردر</option>
+              <option value="percent">نسبة مئوية % (مثلاً 10%)</option>
+              <option value="fixed">مبلغ ثابت على كل أوردر (ج.م)</option>
             </select>
           </div>
           <div>
@@ -285,6 +295,7 @@ export function AdminPosReportsPanel({ initialTab = 'sales' }: { initialTab?: Re
   const [cashierFilter, setCashierFilter] = useState('all');
   const [reasonFilter, setReasonFilter] = useState('all');
   const [printClosing, setPrintClosing] = useState<PosShiftClosing | null>(null);
+  const [printVoidReport, setPrintVoidReport] = useState<PosVoidReportPayload | null>(null);
   const [msg, setMsg] = useState('');
 
   const today = new Date().toISOString().slice(0, 10);
@@ -374,7 +385,99 @@ export function AdminPosReportsPanel({ initialTab = 'sales' }: { initialTab?: Re
     });
   }, [state.closings, dateFilter, cashierFilter]);
 
-  const handlePrintPage = () => window.print();
+  const buildCombinedClosing = (list: PosShiftClosing[], label: string): PosShiftClosing => {
+    const itemsMap = new Map<string, { name: string; qty: number; total: number }>();
+    const extrasMap = new Map<string, { name: string; count: number; total: number }>();
+    let hallOrdersCount = 0;
+    let deliveryOrdersCount = 0;
+    let cashSales = 0;
+    let visaSales = 0;
+    let walletSales = 0;
+    let creditSales = 0;
+    let totalSales = 0;
+    let discountsTotal = 0;
+    let voidsTotal = 0;
+    let holdsCount = 0;
+    let commissionTotal = 0;
+    let netTotal = 0;
+    let expectedCash = 0;
+    let actualCash = 0;
+    let variance = 0;
+
+    for (const c of list) {
+      hallOrdersCount += Number(c.hallOrdersCount) || 0;
+      deliveryOrdersCount += Number(c.deliveryOrdersCount) || 0;
+      cashSales += Number(c.cashSales) || 0;
+      visaSales += Number(c.visaSales) || 0;
+      walletSales += Number(c.walletSales) || 0;
+      creditSales += Number(c.creditSales) || 0;
+      totalSales += Number(c.totalSales) || 0;
+      discountsTotal += Number(c.discountsTotal) || 0;
+      voidsTotal += Number(c.voidsTotal) || 0;
+      holdsCount += Number(c.holdsCount) || 0;
+      commissionTotal += Number(c.commissionTotal) || 0;
+      netTotal += Number(c.netTotal) || 0;
+      expectedCash += Number(c.expectedCash) || 0;
+      actualCash += Number(c.actualCash) || 0;
+      variance += Number(c.variance) || 0;
+      for (const it of c.itemsBreakdown || []) {
+        const cur = itemsMap.get(it.name) || { name: it.name, qty: 0, total: 0 };
+        cur.qty += Number(it.qty) || 0;
+        cur.total += Number(it.total) || 0;
+        itemsMap.set(it.name, cur);
+      }
+      for (const ex of c.extrasBreakdown || []) {
+        const cur = extrasMap.get(ex.name) || { name: ex.name, count: 0, total: 0 };
+        cur.count += Number(ex.count) || 0;
+        cur.total += Number(ex.total) || 0;
+        extrasMap.set(ex.name, cur);
+      }
+    }
+
+    const reportDate = dateFilter || today;
+    return {
+      id: `combined_${Date.now()}`,
+      shiftNumber: `ALL-${reportDate.replace(/-/g, '')}`,
+      cashierUid: 'all',
+      cashierName: label,
+      cashierRole: 'all',
+      date: reportDate,
+      openedAt: list[list.length - 1]?.openedAt || `${reportDate}T08:00:00.000Z`,
+      closedAt: list[0]?.closedAt || new Date().toISOString(),
+      hallOrdersCount,
+      deliveryOrdersCount,
+      cashSales,
+      visaSales,
+      walletSales,
+      creditSales,
+      totalSales,
+      discountsTotal,
+      voidsTotal,
+      holdsCount,
+      extrasBreakdown: Array.from(extrasMap.values()),
+      itemsBreakdown: Array.from(itemsMap.values()),
+      commissionTotal,
+      netTotal,
+      expectedCash,
+      actualCash,
+      variance,
+      notes: `تقرير مجمع لعدد ${list.length} تقفيلة`,
+      locked: true,
+    };
+  };
+
+  const handlePrintPage = () => {
+    if (tab === 'voids') {
+      setPrintVoidReport({
+        date: dateFilter || today,
+        cashierLabel: cashierFilter === 'all' ? 'كل الكاشيرية' : cashierFilter,
+        voids: filteredVoids,
+        totalLoss: filteredVoids.reduce((s, v) => s + (Number(v.total) || 0), 0),
+      });
+      return;
+    }
+    window.print();
+  };
 
   return (
     <div dir="rtl" className="space-y-4">
@@ -585,18 +688,42 @@ export function AdminPosReportsPanel({ initialTab = 'sales' }: { initialTab?: Re
       {tab === 'closings' && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
+            {cashierFilter !== 'all' && filteredClosings.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPrintClosing(filteredClosings[0])}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A43A] px-4 py-2.5 text-xs font-black text-[#0D0C0B]"
+              >
+                <Printer className="h-4 w-4" /> استخراج تقفيلة ({cashierFilter})
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={filteredClosings.length === 0}
+              onClick={() =>
+                setPrintClosing(
+                  buildCombinedClosing(
+                    filteredClosings,
+                    cashierFilter === 'all' ? 'تقرير مجمع لجميع الكاشيرية' : cashierFilter
+                  )
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D0C0B] px-4 py-2.5 text-xs font-black text-[#D4A43A] disabled:opacity-50"
+            >
+              <Printer className="h-4 w-4" /> استخراج الكل (طباعة / PDF)
+            </button>
             <button
               type="button"
               onClick={() =>
                 exportRowsToExcel(
-                  `all-closings-${today}.xlsx`,
+                  `all-closings-${dateFilter || today}.xlsx`,
                   'تقارير التقفيلة',
                   filteredClosings.map((c) => ({
                     'رقم الشيفت': c.shiftNumber,
                     التاريخ: c.date,
                     الكاشير: c.cashierName,
-                    الدور: c.cashierRole,
-                    'المبيعات': c.totalSales,
+                    الدور: ADMIN_ROLE_LABELS[c.cashierRole] || c.cashierRole,
+                    المبيعات: c.totalSales,
                     كاش: c.cashSales,
                     فيزا: c.visaSales,
                     محفظة: c.walletSales,
@@ -610,51 +737,69 @@ export function AdminPosReportsPanel({ initialTab = 'sales' }: { initialTab?: Re
                   }))
                 )
               }
-              className="inline-flex items-center gap-1 rounded-xl bg-[#1B6B3A] px-4 py-2 text-xs font-black text-white"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B6B3A] px-4 py-2.5 text-xs font-black text-white"
             >
               <FileSpreadsheet className="h-4 w-4" /> استخراج الكل (Excel)
             </button>
           </div>
 
           <div className="space-y-2.5">
-            {filteredClosings.map((c) => (
-              <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-[#FFFDF9] p-4 text-xs">
-                <div>
-                  <p className="text-sm font-black">{c.cashierName} <span className="rounded bg-[#0D0C0B] px-2 py-0.5 text-[10px] text-[#D4A43A]">{c.shiftNumber}</span></p>
-                  <p className="font-mono-num text-[#12100E]/70">{c.date} | إجمالي: {formatEgp(c.totalSales, 'ar')} | {c.variance >= 0 ? `زيادة: +${formatEgp(c.variance, 'ar')}` : `عجز: ${formatEgp(c.variance, 'ar')}`}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => setPrintClosing(c)} className="inline-flex items-center gap-1 rounded-xl bg-[#0D0C0B] px-3 py-2 font-black text-[#D4A43A]">
-                    <Printer className="h-3.5 w-3.5" /> عرض / طباعة التقفيلة
-                  </button>
-                  {state.shiftLocks[c.cashierUid]?.locked && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await unlockShift(c.cashierUid);
-                        if (res.ok) setMsg(`تم فتح شيفت جديد للكاشير ${c.cashierName}`);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-2 font-black text-[#0D0C0B]"
-                    >
-                      <Unlock className="h-3.5 w-3.5" /> فتح شيفت جديد
+            {filteredClosings.length === 0 ? (
+              <p className="rounded-2xl border bg-[#FFFDF9] p-6 text-center text-xs font-bold text-[#12100E]/60">
+                لا توجد تقفيلات مطابقة للتاريخ أو الكاشير المحدد.
+              </p>
+            ) : (
+              filteredClosings.map((c) => (
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-[#FFFDF9] p-4 text-xs">
+                  <div>
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-black">
+                      <span>{c.cashierName}</span>
+                      <span className="rounded bg-[#D4A43A]/20 px-2 py-0.5 text-[10px] font-black text-[#9C6F14]">
+                        {ADMIN_ROLE_LABELS[c.cashierRole] || c.cashierRole}
+                      </span>
+                      <span className="rounded bg-[#0D0C0B] px-2 py-0.5 text-[10px] text-[#D4A43A]">{c.shiftNumber}</span>
+                    </p>
+                    <p className="font-mono-num text-[#12100E]/70">
+                      {c.date} | أوردرات: {c.hallOrdersCount + c.deliveryOrdersCount} | إجمالي: {formatEgp(c.totalSales, 'ar')} | نسبة المطعم: {formatEgp(c.commissionTotal, 'ar')} | {c.variance >= 0 ? `زيادة: +${formatEgp(c.variance, 'ar')}` : `عجز: ${formatEgp(c.variance, 'ar')}`}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => setPrintClosing(c)} className="inline-flex items-center gap-1 rounded-xl bg-[#0D0C0B] px-3 py-2 font-black text-[#D4A43A]">
+                      <Printer className="h-3.5 w-3.5" /> استخراج تقفيلة / طباعة
                     </button>
-                  )}
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1 text-[10px] font-bold">
-                    <Lock className="h-3 w-3" /> مقفول
-                  </span>
+                    {state.shiftLocks[c.cashierUid]?.locked && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await unlockShift(c.cashierUid);
+                          if (res.ok) setMsg(`تم فتح شيفت جديد للكاشير ${c.cashierName}`);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-2 font-black text-[#0D0C0B]"
+                      >
+                        <Unlock className="h-3.5 w-3.5" /> فتح شيفت جديد
+                      </button>
+                    )}
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1 text-[10px] font-bold">
+                      <Lock className="h-3 w-3" /> مقفول
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
 
-      {printClosing && (
+      {(printClosing || printVoidReport) && (
         <PosPrintModal
           closing={printClosing}
+          voidReport={printVoidReport}
           restaurantName={restaurantSettings.heroTitleAr || 'مطعم النمر'}
           logoUrl={restaurantSettings.logoUrl}
-          onClose={() => setPrintClosing(null)}
+          onClose={() => {
+            setPrintClosing(null);
+            setPrintVoidReport(null);
+          }}
         />
       )}
     </div>

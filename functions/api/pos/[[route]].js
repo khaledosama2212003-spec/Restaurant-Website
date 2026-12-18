@@ -284,14 +284,14 @@ export async function onRequest(context) {
         try { return JSON.parse(o.data_json); } catch { return null; }
       }).filter(Boolean);
 
-      // Delivery cashier sees ONLY their own delivery orders; hall cashier sees hall orders; admin sees all
+      // Strict per-cashier isolation: admin/owner sees all; each cashier sees ONLY their own work
       const orders = admin
         ? allOrders
         : authUser.role === 'delivery_cashier'
         ? allOrders.filter((o) => o.type === 'delivery' && o.cashierUid === authUser.uid)
         : authUser.role === 'hall_cashier'
-        ? allOrders.filter((o) => o.type === 'hall')
-        : allOrders;
+        ? allOrders.filter((o) => o.type === 'hall' && o.cashierUid === authUser.uid)
+        : allOrders.filter((o) => o.cashierUid === authUser.uid);
 
       const allClosings = (closingsRes?.results || []).map((c) => {
         try { return JSON.parse(c.data_json); } catch { return null; }
@@ -300,6 +300,7 @@ export async function onRequest(context) {
 
       const shiftLocks = {};
       for (const l of locksRes?.results || []) {
+        if (!admin && l.cashier_uid !== authUser.uid) continue;
         shiftLocks[l.cashier_uid] = {
           locked: Boolean(l.locked),
           lastClosingId: l.last_closing_id || '',
@@ -312,13 +313,9 @@ export async function onRequest(context) {
         try { settings = { ...DEFAULT_POS_SETTINGS, ...JSON.parse(cfgRow.settings_json) }; } catch { /* fallback */ }
       }
 
-      return json({
-        ok: true,
-        success: true,
-        tables,
-        extras,
-        orders,
-        voidLogs: (voidRes?.results || []).map((v) => ({
+      const voidLogs = (voidRes?.results || [])
+        .filter((v) => admin || v.cashier_uid === authUser.uid)
+        .map((v) => ({
           id: v.id,
           orderId: v.order_id,
           invoiceNumber: v.invoice_number,
@@ -333,8 +330,11 @@ export async function onRequest(context) {
           cashierName: v.cashier_name,
           approvedByManager: Boolean(v.approved_by_manager),
           createdAt: v.created_at,
-        })),
-        holdLogs: (holdRes?.results || []).map((h) => ({
+        }));
+
+      const holdLogs = (holdRes?.results || [])
+        .filter((h) => admin || h.cashier_uid === authUser.uid)
+        .map((h) => ({
           id: h.id,
           orderId: h.order_id,
           invoiceNumber: h.invoice_number,
@@ -345,8 +345,11 @@ export async function onRequest(context) {
           cashierName: h.cashier_name,
           heldAt: h.held_at,
           releasedAt: h.released_at || '',
-        })),
-        discountLogs: (discountRes?.results || []).map((d) => ({
+        }));
+
+      const discountLogs = (discountRes?.results || [])
+        .filter((d) => admin || d.cashier_uid === authUser.uid)
+        .map((d) => ({
           id: d.id,
           orderId: d.order_id,
           invoiceNumber: d.invoice_number,
@@ -360,8 +363,11 @@ export async function onRequest(context) {
           cashierName: d.cashier_name,
           approvedByManager: Boolean(d.approved_by_manager),
           createdAt: d.created_at,
-        })),
-        transferLogs: (transferRes?.results || []).map((tr) => ({
+        }));
+
+      const transferLogs = (transferRes?.results || [])
+        .filter((tr) => admin || tr.cashier_uid === authUser.uid)
+        .map((tr) => ({
           id: tr.id,
           orderId: tr.order_id,
           invoiceNumber: tr.invoice_number,
@@ -370,7 +376,18 @@ export async function onRequest(context) {
           cashierUid: tr.cashier_uid,
           cashierName: tr.cashier_name,
           createdAt: tr.created_at,
-        })),
+        }));
+
+      return json({
+        ok: true,
+        success: true,
+        tables,
+        extras,
+        orders,
+        voidLogs,
+        holdLogs,
+        discountLogs,
+        transferLogs,
         closings,
         settings,
         shiftLocks,
@@ -469,15 +486,32 @@ export async function onRequest(context) {
       const order = body?.order || body;
       if (!order || !order.id) return json({ ok: false, error: 'بيانات الأوردر ناقصة' }, 400);
 
-      // Enforce shift lock on creating new orders for non-admin cashiers
-      if (!isAdminUser(authUser) && body?.isNew) {
-        const lockRow = await db.prepare('SELECT locked FROM pos_shift_locks WHERE cashier_uid = ?').bind(authUser.uid).first();
-        if (lockRow && Number(lockRow.locked) === 1) {
-          return json({ ok: false, error: 'تم تقفيل الشيفت الخاص بك. انتظر فتح شيفت جديد من الإدارة.' }, 403);
+      // Enforce shift lock & ownership for non-admin cashiers
+      if (!isAdminUser(authUser)) {
+        const existingRow = await db.prepare('SELECT cashier_uid FROM pos_orders WHERE id = ?').bind(String(order.id)).first();
+        if (existingRow && existingRow.cashier_uid && existingRow.cashier_uid !== authUser.uid) {
+          return json({ ok: false, error: 'ممنوع تعديل أوردر خاص بكاشير آخر.' }, 403);
+        }
+        if (body?.isNew || !existingRow) {
+          const lockRow = await db.prepare('SELECT locked FROM pos_shift_locks WHERE cashier_uid = ?').bind(authUser.uid).first();
+          if (lockRow && Number(lockRow.locked) === 1) {
+            return json({ ok: false, error: 'تم تقفيل الشيفت الخاص بك. انتظر فتح شيفت جديد من الإدارة.' }, 403);
+          }
+        }
+        if (authUser.role === 'hall_cashier' && String(order.type || 'hall') !== 'hall') {
+          return json({ ok: false, error: 'كاشير الصالة لا يمكنه إنشاء أوردرات دليفري.' }, 403);
+        }
+        if (authUser.role === 'delivery_cashier' && String(order.type || 'delivery') !== 'delivery') {
+          return json({ ok: false, error: 'كاشير الدليفري لا يمكنه إنشاء أوردرات صالة.' }, 403);
         }
       }
 
-      const nextOrder = { ...order, updatedAt: now };
+      const nextOrder = {
+        ...order,
+        cashierUid: !isAdminUser(authUser) ? authUser.uid : String(order.cashierUid || authUser.uid),
+        cashierName: !isAdminUser(authUser) ? String(order.cashierName || authUser.name) : String(order.cashierName || authUser.name),
+        updatedAt: now,
+      };
       await db
         .prepare(
           `INSERT INTO pos_orders (id, invoice_number, daily_seq, type, status, table_id, table_code, cashier_uid, cashier_name, opened_at, closed_at, total, data_json, updated_at)

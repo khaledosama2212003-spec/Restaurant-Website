@@ -57,6 +57,8 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
     refresh,
     saveOrder,
     recordVoid,
+    recordHold,
+    recordDiscount,
     closeShift,
   } = usePosData(isAuthorized);
 
@@ -106,6 +108,14 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
   const [voidReason, setVoidReason] = useState<string>(VOID_REASONS[0]);
   const [voidNote, setVoidNote] = useState('');
   const [managerPass, setManagerPass] = useState('');
+
+  const [discountOrder, setDiscountOrder] = useState<PosOrder | null>(null);
+  const [discTypeInput, setDiscTypeInput] = useState<'percent' | 'fixed'>('percent');
+  const [discValInput, setDiscValInput] = useState('');
+  const [discReasonInput, setDiscReasonInput] = useState('');
+  const [discMgrPass, setDiscMgrPass] = useState('');
+
+  const [extraOrder, setExtraOrder] = useState<PosOrder | null>(null);
 
   const [printOrder, setPrintOrder] = useState<PosOrder | null>(null);
   const [printClosing, setPrintClosing] = useState<PosShiftClosing | null>(null);
@@ -306,19 +316,25 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
         scope="delivery"
       />
 
+      {isShiftLocked && (
+        <div className="rounded-2xl border border-[#9E1C22]/40 bg-red-50 px-4 py-3 text-xs font-black text-[#9E1C22]">
+          تم تقفيل الشيفت الخاص بك. لا يمكنك إنشاء أوردرات جديدة حتى تقوم الإدارة بفتح شيفت جديد.
+        </div>
+      )}
+
       {/* Commission Summary Bar */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5">
-          <p className="text-[11px] font-bold text-[#12100E]/60">إجمالي أوردرات اليوم</p>
-          <p className="font-mono-num text-xl font-black">{todayStats.count}</p>
+        <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5 text-[#12100E]">
+          <p className="text-[11px] font-bold text-[#12100E]/60">إجمالي أوردراتي اليوم</p>
+          <p className="font-mono-num text-xl font-black">{todayStats.count} <span className="text-xs font-bold">أوردر</span></p>
         </div>
-        <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5">
-          <p className="text-[11px] font-bold text-[#12100E]/60">إجمالي المبيعات</p>
+        <div className="rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5 text-[#12100E]">
+          <p className="text-[11px] font-bold text-[#12100E]/60">إجمالي المبلغ</p>
           <p className="font-mono-num text-xl font-black">{formatEgp(todayStats.totalSales, 'ar')}</p>
         </div>
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
           <p className="text-[11px] font-bold text-amber-900">
-            نسبة المطعم ({state.settings.deliveryCommissionType === 'percent' ? `${state.settings.deliveryCommissionValue}%` : `${state.settings.deliveryCommissionValue}ج`})
+            نسبة المطعم ({state.settings.deliveryCommissionType === 'percent' ? `${state.settings.deliveryCommissionValue}%` : `${state.settings.deliveryCommissionValue}ج / أوردر`})
           </p>
           <p className="font-mono-num text-xl font-black text-amber-900">{formatEgp(todayStats.totalComm, 'ar')}</p>
         </div>
@@ -394,14 +410,28 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
                           </p>
                         )}
                         <div className="rounded-lg bg-[#FAF6EE] p-2 text-[11px]">
-                          <div className="flex justify-between font-black">
+                          <div className="space-y-0.5 pb-1 text-[10px] text-[#12100E]/80">
+                            {(ord.items || []).filter((i) => !i.voided).map((it) => (
+                              <div key={it.lineId} className="flex flex-wrap items-center justify-between gap-1">
+                                <span>
+                                  {it.qty}× {it.name}
+                                  {it.hold?.active && <span className="mr-1 rounded bg-amber-300 px-1 text-[9px] font-black text-[#0D0C0B]">HOLD</span>}
+                                </span>
+                                {it.extras?.length > 0 && (
+                                  <span className="font-bold text-[#9E1C22]">
+                                    ({it.extras.map((e) => e.name).join('، ')})
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex justify-between border-t border-[#12100E]/10 pt-1 font-black">
                             <span>الإجمالي:</span>
                             <span className="font-mono-num">{formatEgp(ord.total, 'ar')}</span>
                           </div>
-                          <div className="flex justify-between text-amber-800">
-                            <span>نسبة المطعم: {formatEgp(ord.commissionAmount, 'ar')}</span>
-                            <span className="font-bold text-green-800">صافي: {formatEgp(ord.netAmount, 'ar')}</span>
-                          </div>
+                          <p className="mt-0.5 font-bold text-amber-900">
+                            نسبة المطعم: {formatEgp(ord.commissionAmount, 'ar')} - الصافي: <span className="text-green-800">{formatEgp(ord.netAmount, 'ar')}</span>
+                          </p>
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -415,6 +445,59 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
                             <button type="button" onClick={() => { setDeliverOrder(ord); setCollectedInput(String(ord.total)); }} className="flex-1 rounded-lg bg-[#1B6B3A] py-1.5 text-[11px] font-black text-white">تم التوصيل</button>
                           )}
                           <button type="button" onClick={() => setPrintOrder(ord)} className="rounded-lg border px-2 py-1.5" title="طباعة"><Printer className="h-3.5 w-3.5" /></button>
+                          {ord.status !== 'delivered' && posPerms.canHold && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const firstActive = ord.items.find((i) => !i.voided);
+                                const isHeld = Boolean(firstActive?.hold?.active);
+                                const nextItems = ord.items.map((it) =>
+                                  it.voided
+                                    ? it
+                                    : {
+                                        ...it,
+                                        hold: isHeld
+                                          ? null
+                                          : { active: true, durationMin: 15, until: new Date(Date.now() + 15 * 60000).toISOString(), byName: currentUser?.name || 'كاشير', at: new Date().toISOString() },
+                                      }
+                                );
+                                await recordHold({
+                                  orderId: ord.id,
+                                  invoiceNumber: ord.invoiceNumber,
+                                  tableCode: 'DELIVERY',
+                                  itemName: isHeld ? 'فك هولد أوردر دليفري' : 'هولد أوردر دليفري',
+                                  durationMin: isHeld ? null : 15,
+                                });
+                                await saveOrder({ ...ord, items: nextItems });
+                                showToast(isHeld ? 'تم فك الهولد وإرسال الأوردر للمطبخ' : 'تم وضع الأوردر هولد (15 دقيقة)');
+                              }}
+                              className={`rounded-lg px-2 py-1.5 text-[10px] font-black ${
+                                ord.items.some((i) => !i.voided && i.hold?.active)
+                                  ? 'bg-green-700 text-white'
+                                  : 'bg-amber-400 text-[#0D0C0B]'
+                              }`}
+                            >
+                              {ord.items.some((i) => !i.voided && i.hold?.active) ? 'تشغيل' : 'هولد'}
+                            </button>
+                          )}
+                          {ord.status !== 'delivered' && (
+                            <button
+                              type="button"
+                              onClick={() => setExtraOrder(ord)}
+                              className="rounded-lg border border-[#D4A43A] bg-[#FAF6EE] px-2 py-1.5 text-[10px] font-black text-[#9C6F14]"
+                            >
+                              + إكسترا
+                            </button>
+                          )}
+                          {ord.status !== 'delivered' && posPerms.canDiscount && (
+                            <button
+                              type="button"
+                              onClick={() => { setDiscountOrder(ord); setDiscTypeInput('percent'); setDiscValInput(''); setDiscReasonInput(''); setDiscMgrPass(''); }}
+                              className="rounded-lg border border-amber-400 bg-amber-50 px-2 py-1.5 text-[10px] font-black text-amber-900"
+                            >
+                              خصم
+                            </button>
+                          )}
                           {posPerms.canVoid && ord.status !== 'delivered' && (
                             <button type="button" onClick={() => { setVoidOrder(ord); setVoidReason(VOID_REASONS[0]); setVoidNote(''); setManagerPass(''); }} className="rounded-lg bg-[#9E1C22] px-2 py-1.5 text-[10px] font-black text-white">Void</button>
                           )}
@@ -475,14 +558,47 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
             </div>
 
             {draftItems.length > 0 && (
-              <div className="space-y-1 rounded-xl border border-[#12100E]/10 bg-white p-3 text-xs">
+              <div className="space-y-2 rounded-xl border border-[#12100E]/10 bg-white p-3 text-xs">
                 {draftItems.map((di) => (
-                  <div key={di.lineId} className="flex items-center justify-between">
-                    <span>{di.qty}× {di.name}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-num font-bold">{formatEgp(calcItemTotal(di), 'ar')}</span>
-                      <button type="button" onClick={() => setDraftItems((p) => p.filter((x) => x.lineId !== di.lineId))} className="text-[#9E1C22]">×</button>
+                  <div key={di.lineId} className="space-y-1 border-b border-dashed border-[#12100E]/10 pb-1.5 last:border-0 last:pb-0">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">{di.qty}× {di.name}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-num font-bold">{formatEgp(calcItemTotal(di), 'ar')}</span>
+                        <button type="button" onClick={() => setDraftItems((p) => p.filter((x) => x.lineId !== di.lineId))} className="text-[#9E1C22]">×</button>
+                      </div>
                     </div>
+                    {state.extras.filter((e) => e.active !== false).length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {state.extras.filter((e) => e.active !== false).map((ex) => {
+                          const has = di.extras.some((x) => x.extraId === ex.id);
+                          return (
+                            <button
+                              key={ex.id}
+                              type="button"
+                              onClick={() =>
+                                setDraftItems((prev) =>
+                                  prev.map((row) => {
+                                    if (row.lineId !== di.lineId) return row;
+                                    return {
+                                      ...row,
+                                      extras: has
+                                        ? row.extras.filter((x) => x.extraId !== ex.id)
+                                        : [...row.extras, { extraId: ex.id, name: ex.name, price: ex.price, qty: 1 }],
+                                    };
+                                  })
+                                )
+                              }
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                has ? 'border-[#9E1C22] bg-[#9E1C22] text-white' : 'border-[#12100E]/15 bg-[#FAF6EE] text-[#12100E]'
+                              }`}
+                            >
+                              {ex.name}{ex.price > 0 ? ` +${ex.price}ج` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -601,6 +717,101 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
         </div>
       )}
 
+      {/* Add Extra to Existing Delivery Order Modal */}
+      {extraOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm space-y-3 rounded-2xl bg-[#FFFDF9] p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black">إضافة إكسترا للأوردر {extraOrder.invoiceNumber}</h3>
+              <button type="button" onClick={() => setExtraOrder(null)}><X className="h-4 w-4" /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {state.extras.filter((e) => e.active !== false).map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={async () => {
+                    const nextItems = extraOrder.items.map((it, idx) =>
+                      idx === 0
+                        ? { ...it, extras: [...(it.extras || []), { extraId: ex.id, name: ex.name, price: ex.price, qty: 1 }] }
+                        : it
+                    );
+                    const totals = computeOrderTotals(nextItems, extraOrder.discount, 'delivery', state.settings);
+                    await saveOrder({ ...extraOrder, items: nextItems, ...totals });
+                    setExtraOrder(null);
+                    showToast(`تمت إضافة "${ex.name}" للأوردر`);
+                  }}
+                  className="rounded-xl border border-[#D4A43A]/50 bg-[#FAF6EE] p-2.5 text-xs font-black hover:bg-[#D4A43A]"
+                >
+                  <p>{ex.name}</p>
+                  <p className="font-mono-num text-[10px] text-[#9C6F14]">{ex.price > 0 ? `+${formatEgp(ex.price, 'ar')}` : 'مجاني'}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Discount Delivery Order Modal */}
+      {discountOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm space-y-3 rounded-2xl bg-[#FFFDF9] p-5 shadow-2xl">
+            <h3 className="text-sm font-black">خصم على الأوردر {discountOrder.invoiceNumber}</h3>
+            <select value={discTypeInput} onChange={(e) => setDiscTypeInput(e.target.value as 'percent' | 'fixed')} className="gb-input">
+              <option value="percent">نسبة مئوية %</option>
+              <option value="fixed">مبلغ ثابت (ج.م)</option>
+            </select>
+            <input type="number" min="0" value={discValInput} onChange={(e) => setDiscValInput(e.target.value)} placeholder="القيمة" className="gb-input font-mono-num" />
+            <input value={discReasonInput} onChange={(e) => setDiscReasonInput(e.target.value)} placeholder="سبب الخصم" className="gb-input" />
+            {!isAdmin && <input type="password" value={discMgrPass} onChange={(e) => setDiscMgrPass(e.target.value)} placeholder="باسورد المدير (إذا زاد عن الحد)" className="gb-input" />}
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setDiscountOrder(null)} className="flex-1 rounded-xl border py-2 text-xs font-bold">إلغاء</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const val = Number(discValInput) || 0;
+                  if (val <= 0 || !currentUser) return;
+                  const amount = discTypeInput === 'percent' ? Math.round((discountOrder.subtotal * val) / 100 * 100) / 100 : Math.min(discountOrder.subtotal, val);
+                  const pctEq = discountOrder.subtotal > 0 ? Math.round((amount / discountOrder.subtotal) * 1000) / 10 : 0;
+                  const res = await recordDiscount({
+                    orderId: discountOrder.id,
+                    invoiceNumber: discountOrder.invoiceNumber,
+                    type: discTypeInput,
+                    value: val,
+                    percentEquivalent: pctEq,
+                    amount,
+                    code: '',
+                    reason: discReasonInput.trim(),
+                    customerName: discountOrder.customerName || '',
+                    managerPassword: discMgrPass.trim(),
+                  });
+                  if (!res.ok) {
+                    showToast(res.error || 'تعذر تطبيق الخصم.', 'err');
+                    return;
+                  }
+                  const discount = {
+                    type: discTypeInput,
+                    value: val,
+                    scope: 'order' as const,
+                    reason: discReasonInput.trim(),
+                    amount,
+                    byName: currentUser.name,
+                    approvedByManager: isAdmin || Boolean(res.data?.approvedByManager),
+                  };
+                  const totals = computeOrderTotals(discountOrder.items, discount, 'delivery', state.settings);
+                  await saveOrder({ ...discountOrder, discount, ...totals });
+                  setDiscountOrder(null);
+                  showToast(`تم تطبيق خصم ${formatEgp(amount, 'ar')}`);
+                }}
+                className="flex-1 rounded-xl bg-[#1B6B3A] py-2 text-xs font-black text-white"
+              >
+                تطبيق الخصم
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {closingOpen && currentUser && (
         <ShiftClosingModal
           cashierUid={currentUser.uid}
@@ -608,7 +819,7 @@ export default function DeliveryCashierPage({ onNavigate }: DeliveryCashierPageP
           cashierRole={currentUser.role}
           orders={state.orders}
           voidLogs={state.voidLogs}
-          holdsCount={0}
+          holdsCount={state.holdLogs.filter((h) => h.cashierUid === currentUser.uid && (h.heldAt || '').slice(0, 10) === new Date().toISOString().slice(0, 10)).length}
           shiftOpenedAt={myLock?.shiftOpenedAt}
           onClose={() => setClosingOpen(false)}
           onConfirmClose={async (closing) => {

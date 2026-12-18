@@ -33,10 +33,19 @@ export default function ShiftClosingModal({
 
   const today = new Date().toISOString().slice(0, 10);
 
+  const ROLE_LABELS: Record<string, string> = {
+    admin: 'إدارة',
+    owner: 'المالك',
+    cashier: 'كاشير',
+    hall_cashier: 'كاشير صالة',
+    delivery_cashier: 'كاشير دليفري',
+    delivery: 'مندوب',
+  };
+
   const summary = useMemo(() => {
     const myTodayOrders = orders.filter(
       (o) =>
-        (o.cashierUid === cashierUid || cashierRole === 'admin') &&
+        o.cashierUid === cashierUid &&
         (o.openedAt || '').slice(0, 10) === today &&
         o.status !== 'voided'
     );
@@ -50,6 +59,7 @@ export default function ShiftClosingModal({
     let creditSales = 0;
     let discountsTotal = 0;
     let commissionTotal = 0;
+    let extrasTotal = 0;
     const itemsMap = new Map<string, { name: string; qty: number; total: number }>();
     const extrasMap = new Map<string, { name: string; count: number; total: number }>();
 
@@ -70,9 +80,12 @@ export default function ShiftClosingModal({
         cur.total += (Number(it.price) || 0) * (Number(it.qty) || 1);
         itemsMap.set(it.name, cur);
         for (const ex of it.extras || []) {
+          const exCount = (Number(ex.qty) || 1) * (Number(it.qty) || 1);
+          const exLineTotal = (Number(ex.price) || 0) * exCount;
+          extrasTotal += exLineTotal;
           const exCur = extrasMap.get(ex.name) || { name: ex.name, count: 0, total: 0 };
-          exCur.count += (Number(ex.qty) || 1) * (Number(it.qty) || 1);
-          exCur.total += (Number(ex.price) || 0) * (Number(ex.qty) || 1) * (Number(it.qty) || 1);
+          exCur.count += exCount;
+          exCur.total += exLineTotal;
           extrasMap.set(ex.name, exCur);
         }
       }
@@ -80,7 +93,7 @@ export default function ShiftClosingModal({
 
     const totalSales = Math.round((cashSales + visaSales + walletSales + creditSales) * 100) / 100;
     const voidsTotal = voidLogs
-      .filter((v) => (v.cashierUid === cashierUid || cashierRole === 'admin') && (v.createdAt || '').slice(0, 10) === today)
+      .filter((v) => v.cashierUid === cashierUid && (v.createdAt || '').slice(0, 10) === today)
       .reduce((s, v) => s + (Number(v.total) || 0), 0);
     const netTotal = Math.max(0, Math.round((totalSales - commissionTotal) * 100) / 100);
     const expectedCash = Math.round(cashSales * 100) / 100;
@@ -95,13 +108,14 @@ export default function ShiftClosingModal({
       totalSales,
       discountsTotal,
       voidsTotal,
+      extrasTotal: Math.round(extrasTotal * 100) / 100,
       commissionTotal,
       netTotal,
       expectedCash,
       itemsBreakdown: Array.from(itemsMap.values()),
       extrasBreakdown: Array.from(extrasMap.values()),
     };
-  }, [orders, voidLogs, cashierUid, cashierRole, today]);
+  }, [orders, voidLogs, cashierUid, today]);
 
   const actualCash = Number(actualCashInput || 0);
   const variance = Math.round((actualCash - summary.expectedCash) * 100) / 100;
@@ -114,6 +128,8 @@ export default function ShiftClosingModal({
       return;
     }
     setSaving(true);
+    const { extrasTotal: _ext, ...closingPayload } = summary;
+    void _ext;
     const closing: PosShiftClosing = {
       id: `cls_${Date.now()}`,
       shiftNumber: `S-${today.replace(/-/g, '')}-${String(Date.now()).slice(-3)}`,
@@ -123,7 +139,7 @@ export default function ShiftClosingModal({
       date: today,
       openedAt: shiftOpenedAt || `${today}T08:00:00.000Z`,
       closedAt: new Date().toISOString(),
-      ...summary,
+      ...closingPayload,
       holdsCount,
       actualCash,
       variance,
@@ -143,7 +159,9 @@ export default function ShiftClosingModal({
         <div className="flex items-center justify-between border-b border-[#12100E]/10 bg-[#0D0C0B] px-5 py-3.5 text-[#FAF6EE]">
           <div className="flex items-center gap-2">
             <Lock className="h-4.5 w-4.5 text-[#D4A43A]" />
-            <h3 className="text-sm font-black">تقفيلة اليوم — {cashierName}</h3>
+            <h3 className="text-sm font-black">
+              تقفيلة اليوم — {cashierName} ({ROLE_LABELS[cashierRole] || cashierRole})
+            </h3>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1 text-white/70 hover:bg-white/10">
             <X className="h-4 w-4" />
@@ -179,11 +197,14 @@ export default function ShiftClosingModal({
           </div>
 
           <div className="space-y-1.5 rounded-xl border border-[#12100E]/10 bg-white p-3.5 text-xs">
+            <div className="flex justify-between"><span>عدد الأوردرات الكلي</span><strong className="font-mono-num">{summary.hallOrdersCount + summary.deliveryOrdersCount} أوردر</strong></div>
             <div className="flex justify-between"><span>إجمالي المبيعات</span><strong className="font-mono-num">{formatEgp(summary.totalSales, 'ar')}</strong></div>
+            <div className="flex justify-between text-[#9C6F14]"><span>إجمالي الإضافات (Extras)</span><strong className="font-mono-num">{formatEgp(summary.extrasTotal, 'ar')}</strong></div>
             <div className="flex justify-between text-amber-700"><span>إجمالي الخصومات</span><strong className="font-mono-num">-{formatEgp(summary.discountsTotal, 'ar')}</strong></div>
             <div className="flex justify-between text-[#9E1C22]"><span>إجمالي الفويد</span><strong className="font-mono-num">{formatEgp(summary.voidsTotal, 'ar')}</strong></div>
             <div className="flex justify-between"><span>عدد عمليات الهولد</span><strong className="font-mono-num">{holdsCount}</strong></div>
             <div className="flex justify-between"><span>نسبة المطعم (دليفري)</span><strong className="font-mono-num">{formatEgp(summary.commissionTotal, 'ar')}</strong></div>
+            <div className="flex justify-between"><span>الصافي بعد النسبة</span><strong className="font-mono-num text-[#1B6B3A]">{formatEgp(summary.netTotal, 'ar')}</strong></div>
             <div className="flex justify-between border-t border-[#12100E]/10 pt-1.5 text-sm font-black">
               <span>الكاش المفروض تسليمه</span>
               <span className="font-mono-num text-[#1B6B3A]">{formatEgp(summary.expectedCash, 'ar')}</span>
