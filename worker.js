@@ -599,6 +599,8 @@ async function ensureExtendedSchema(db) {
     await safeAlter(db, "ALTER TABLE settings ADD COLUMN google_client_secret TEXT NOT NULL DEFAULT ''");
 
     await safeAlter(db, 'ALTER TABLE reservations ADD COLUMN guests_count INTEGER');
+    await safeAlter(db, "ALTER TABLE tables ADD COLUMN type TEXT DEFAULT 'عادية'");
+    await safeAlter(db, 'ALTER TABLE tables ADD COLUMN current_order_id TEXT DEFAULT NULL');
 
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN display_name TEXT');
     await safeAlter(db, 'ALTER TABLE users ADD COLUMN display_name_set INTEGER NOT NULL DEFAULT 0');

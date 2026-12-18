@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  apiCancelPosOrder,
   apiCloseCashierShift,
+  apiClosePosOrder,
   apiDeletePosExtra,
   apiDeletePosTable,
   apiRecordPosDiscount,
   apiRecordPosHold,
   apiRecordPosTransfer,
   apiRecordPosVoid,
+  apiReleasePosTable,
   apiSavePosExtra,
   apiSavePosOrder,
   apiSavePosSettings,
@@ -111,6 +114,48 @@ export function usePosData(enabled = true) {
     return res;
   }, [refresh]);
 
+  const closeOrder = useCallback(async (order: PosOrder) => {
+    setState((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === order.id ? { ...order, status: 'closed' } : o)),
+      tables: prev.tables.map((t) =>
+        t.id === order.tableId || t.activeOrderId === order.id
+          ? { ...t, status: 'available', activeOrderId: '', cleaningUntil: '' }
+          : t
+      ),
+    }));
+    const res = await apiClosePosOrder(order);
+    await refresh();
+    return res;
+  }, [refresh]);
+
+  const cancelOrder = useCallback(async (order: PosOrder, status: 'voided' | 'cancelled' = 'voided') => {
+    setState((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === order.id ? { ...order, status } : o)),
+      tables: prev.tables.map((t) =>
+        t.id === order.tableId || t.activeOrderId === order.id
+          ? { ...t, status: 'available', activeOrderId: '', cleaningUntil: '' }
+          : t
+      ),
+    }));
+    const res = await apiCancelPosOrder(order, status);
+    await refresh();
+    return res;
+  }, [refresh]);
+
+  const releaseTable = useCallback(async (tableId: string) => {
+    setState((prev) => ({
+      ...prev,
+      tables: prev.tables.map((t) =>
+        t.id === tableId ? { ...t, status: 'available', activeOrderId: '', cleaningUntil: '' } : t
+      ),
+    }));
+    const res = await apiReleasePosTable(tableId);
+    await refresh();
+    return res;
+  }, [refresh]);
+
   const recordVoid = useCallback(async (payload: Parameters<typeof apiRecordPosVoid>[0]) => {
     const res = await apiRecordPosVoid(payload);
     if (res.ok) await refresh();
@@ -162,6 +207,9 @@ export function usePosData(enabled = true) {
     deleteExtra,
     saveSettings,
     saveOrder,
+    closeOrder,
+    cancelOrder,
+    releaseTable,
     recordVoid,
     recordHold,
     recordDiscount,

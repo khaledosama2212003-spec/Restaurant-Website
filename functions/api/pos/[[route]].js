@@ -1,6 +1,8 @@
 const DEFAULT_POS_SETTINGS = {
   servicePercent: 12,
+  serviceEnabled: true,
   taxPercent: 14,
+  taxEnabled: true,
   deliveryCommissionType: 'percent',
   deliveryCommissionValue: 10,
   deliveryCommissionBase: 'total',
@@ -16,6 +18,7 @@ const DEFAULT_TABLES = Array.from({ length: 20 }, (_, i) => ({
   name: i < 12 ? `صالة ${i + 1}` : i < 17 ? `تراس ${i - 11}` : `VIP ${i - 16}`,
   seats: i < 8 ? 4 : i < 14 ? 2 : i < 17 ? 6 : 8,
   area: i < 12 ? 'indoor' : i < 17 ? 'terrace' : 'vip',
+  type: i < 12 ? 'عادية' : i < 17 ? 'تراس' : 'VIP',
   status: 'available',
   reservedBy: '',
   reservedAt: '',
@@ -138,9 +141,120 @@ function isAdminUser(u) {
   return Boolean(u && (u.role === 'admin' || u.role === 'owner' || u.provider === 'token'));
 }
 
+function isOwnerUser(u) {
+  return Boolean(
+    u &&
+      (u.role === 'owner' ||
+        String(u.email || '').toLowerCase() === 'admin@elmotam.com' ||
+        u.provider === 'token')
+  );
+}
+
+function isHallOrOwnerUser(u) {
+  if (!u) return false;
+  const r = String(u.role || '').toLowerCase();
+  return r === 'owner' || r === 'admin' || r === 'hall_cashier' || r === 'cashier' || u.provider === 'token';
+}
+
+function normalizeTableTypeAndArea(rawType, rawArea) {
+  const val = String(rawType || rawArea || '').trim();
+  if (val === 'VIP' || val.toLowerCase() === 'vip') {
+    return { type: 'VIP', area: 'vip' };
+  }
+  if (val === 'تراس' || val.toLowerCase() === 'terrace') {
+    return { type: 'تراس', area: 'terrace' };
+  }
+  return { type: 'عادية', area: 'indoor' };
+}
+
+async function readD1KvSettings(db) {
+  const out = {};
+  try {
+    const info = await db.prepare('PRAGMA table_info(settings)').all();
+    const cols = new Set((info?.results || []).map((r) => String(r?.name || '').toLowerCase()));
+    const tableName = cols.has('key') && cols.has('value') ? 'settings' : 'app_settings';
+    const res = await db.prepare(`SELECT key, value FROM ${tableName}`).all();
+    for (const row of res?.results || []) {
+      if (row?.key) out[String(row.key)] = row.value === null || row.value === undefined ? '' : String(row.value);
+    }
+  } catch {
+    // ignore if settings table doesn't exist yet
+  }
+  return out;
+}
+
+async function upsertD1KvSettings(db, pairs, now) {
+  try {
+    const info = await db.prepare('PRAGMA table_info(settings)').all();
+    const cols = new Set((info?.results || []).map((r) => String(r?.name || '').toLowerCase()));
+    const tableName = cols.has('key') && cols.has('value') ? 'settings' : 'app_settings';
+    await db
+      .prepare(`CREATE TABLE IF NOT EXISTS ${tableName} (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`)
+      .run();
+    for (const [key, value] of Object.entries(pairs)) {
+      await db
+        .prepare(
+          `INSERT INTO ${tableName} (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+        )
+        .bind(key, String(value), now)
+        .run();
+    }
+  } catch {
+    // ignore if table write fails
+  }
+}
+
+async function releaseTableAndHoldsInDb(db, tableId, orderId, now) {
+  if (tableId) {
+    await db
+      .prepare(
+        "UPDATE pos_tables SET status = 'available', active_order_id = '', cleaning_until = '', reserved_by = '', reserved_at = '', updated_at = ? WHERE id = ?"
+      )
+      .bind(now, String(tableId))
+      .run();
+  }
+  if (orderId) {
+    await db
+      .prepare(
+        "UPDATE pos_tables SET status = 'available', active_order_id = '', cleaning_until = '', reserved_by = '', reserved_at = '', updated_at = ? WHERE active_order_id = ?"
+      )
+      .bind(now, String(orderId))
+      .run();
+    try {
+      await db
+        .prepare("UPDATE pos_hold_logs SET released_at = ? WHERE order_id = ? AND (released_at IS NULL OR released_at = '')")
+        .bind(now, String(orderId))
+        .run();
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    if (tableId) {
+      await db
+        .prepare(
+          "UPDATE tables SET status = 'available', current_order_id = NULL, opened_at = '', cashier_email = '', updated_at = ? WHERE id = ?"
+        )
+        .bind(now, String(tableId))
+        .run();
+    }
+    if (orderId) {
+      await db
+        .prepare(
+          "UPDATE tables SET status = 'available', current_order_id = NULL, opened_at = '', cashier_email = '', updated_at = ? WHERE current_order_id = ?"
+        )
+        .bind(now, String(orderId))
+        .run();
+    }
+  } catch {
+    // ignore if tables table isn't created yet
+  }
+}
+
 async function ensurePosSchema(db) {
   const stmts = [
-    `CREATE TABLE IF NOT EXISTS pos_tables (id TEXT PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, area TEXT NOT NULL DEFAULT 'indoor', status TEXT NOT NULL DEFAULT 'available', reserved_by TEXT DEFAULT '', reserved_at TEXT DEFAULT '', cleaning_until TEXT DEFAULT '', active_order_id TEXT DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS pos_tables (id TEXT PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, area TEXT NOT NULL DEFAULT 'indoor', type TEXT NOT NULL DEFAULT 'عادية', status TEXT NOT NULL DEFAULT 'available', reserved_by TEXT DEFAULT '', reserved_at TEXT DEFAULT '', cleaning_until TEXT DEFAULT '', active_order_id TEXT DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS pos_extras (id TEXT PRIMARY KEY, name TEXT NOT NULL, price REAL NOT NULL DEFAULT 0, applies_to TEXT NOT NULL DEFAULT 'all', required INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS pos_orders (id TEXT PRIMARY KEY, invoice_number TEXT NOT NULL, daily_seq INTEGER NOT NULL DEFAULT 1, type TEXT NOT NULL DEFAULT 'hall', status TEXT NOT NULL DEFAULT 'open', table_id TEXT DEFAULT '', table_code TEXT DEFAULT '', cashier_uid TEXT NOT NULL, cashier_name TEXT NOT NULL, opened_at TEXT NOT NULL, closed_at TEXT DEFAULT '', total REAL NOT NULL DEFAULT 0, data_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS pos_void_logs (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, invoice_number TEXT NOT NULL, table_code TEXT DEFAULT '', item_name TEXT NOT NULL, price REAL NOT NULL DEFAULT 0, qty INTEGER NOT NULL DEFAULT 1, total REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL, note TEXT DEFAULT '', cashier_uid TEXT NOT NULL, cashier_name TEXT NOT NULL, approved_by_manager INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
@@ -154,14 +268,29 @@ async function ensurePosSchema(db) {
   for (const s of stmts) {
     await db.prepare(s).run();
   }
+  try {
+    await db.prepare("ALTER TABLE pos_tables ADD COLUMN type TEXT NOT NULL DEFAULT 'عادية'").run();
+  } catch {
+    // column already exists
+  }
+  try {
+    await db.prepare("ALTER TABLE tables ADD COLUMN type TEXT DEFAULT 'عادية'").run();
+  } catch {
+    // ignore
+  }
+  try {
+    await db.prepare("ALTER TABLE tables ADD COLUMN current_order_id TEXT DEFAULT NULL").run();
+  } catch {
+    // ignore
+  }
 
   const now = new Date().toISOString();
   const tblCount = await db.prepare('SELECT COUNT(*) as cnt FROM pos_tables').first();
   if (!tblCount || Number(tblCount.cnt) === 0) {
     for (const t of DEFAULT_TABLES) {
       await db
-        .prepare('INSERT OR IGNORE INTO pos_tables (id, code, name, seats, area, status, sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(t.id, t.code, t.name, t.seats, t.area, t.status, t.sortOrder, now)
+        .prepare('INSERT OR IGNORE INTO pos_tables (id, code, name, seats, area, type, status, sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(t.id, t.code, t.name, t.seats, t.area, t.type, t.status, t.sortOrder, now)
         .run();
     }
   }
@@ -238,7 +367,7 @@ export async function onRequest(context) {
     // GET /api/pos/state
     if (subPath === 'state' && request.method === 'GET') {
       const admin = isAdminUser(authUser);
-      const [tablesRes, extrasRes, ordersRes, voidRes, holdRes, discountRes, transferRes, closingsRes, cfgRow, locksRes] = await Promise.all([
+      const [tablesRes, extrasRes, ordersRes, voidRes, holdRes, discountRes, transferRes, closingsRes, cfgRow, locksRes, d1Kv] = await Promise.all([
         db.prepare('SELECT * FROM pos_tables ORDER BY sort_order ASC, code ASC').all(),
         db.prepare('SELECT * FROM pos_extras ORDER BY created_at ASC').all(),
         db.prepare('SELECT * FROM pos_orders ORDER BY opened_at DESC LIMIT 600').all(),
@@ -249,27 +378,61 @@ export async function onRequest(context) {
         db.prepare('SELECT * FROM pos_shift_closings ORDER BY closed_at DESC LIMIT 300').all(),
         db.prepare('SELECT settings_json FROM pos_settings WHERE id = 1').first(),
         db.prepare('SELECT * FROM pos_shift_locks').all(),
+        readD1KvSettings(db),
       ]);
 
+      const allOrders = (ordersRes?.results || []).map((o) => {
+        try { return JSON.parse(o.data_json); } catch { return null; }
+      }).filter(Boolean);
+      const openOrderById = new Map();
+      const openOrderByTableId = new Map();
+      for (const ord of allOrders) {
+        if (ord.type === 'hall' && ord.status === 'open') {
+          openOrderById.set(ord.id, ord);
+          if (ord.tableId) openOrderByTableId.set(ord.tableId, ord);
+        }
+      }
+
+      const staleResetIds = [];
       const tables = (tablesRes?.results || []).map((t) => {
         let status = t.status || 'available';
-        if (status === 'cleaning' && t.cleaning_until && new Date(t.cleaning_until).getTime() <= Date.now()) {
+        let activeOrderId = t.active_order_id || '';
+        if (status === 'cleaning' && (!t.cleaning_until || new Date(t.cleaning_until).getTime() <= Date.now())) {
           status = 'available';
         }
+        // Auto-release tables stuck in occupied status when their referenced order is closed/voided/missing
+        if (status === 'occupied') {
+          const matchingOpen = (activeOrderId && openOrderById.get(activeOrderId)) || openOrderByTableId.get(t.id);
+          if (matchingOpen) {
+            activeOrderId = matchingOpen.id;
+          } else {
+            status = 'available';
+            activeOrderId = '';
+            staleResetIds.push(t.id);
+          }
+        }
+        const { type, area } = normalizeTableTypeAndArea(t.type, t.area);
         return {
           id: t.id,
           code: t.code,
           name: t.name,
           seats: Number(t.seats) || 4,
-          area: t.area || 'indoor',
+          area,
+          type,
           status,
           reservedBy: t.reserved_by || '',
           reservedAt: t.reserved_at || '',
-          cleaningUntil: t.cleaning_until || '',
-          activeOrderId: t.active_order_id || '',
+          cleaningUntil: status === 'available' ? '' : t.cleaning_until || '',
+          activeOrderId,
           sortOrder: Number(t.sort_order) || 0,
         };
       });
+
+      if (staleResetIds.length > 0) {
+        for (const sid of staleResetIds) {
+          await releaseTableAndHoldsInDb(db, sid, null, now);
+        }
+      }
 
       const extras = (extrasRes?.results || []).map((e) => ({
         id: e.id,
@@ -279,10 +442,6 @@ export async function onRequest(context) {
         required: Boolean(e.required),
         active: e.active !== 0,
       }));
-
-      const allOrders = (ordersRes?.results || []).map((o) => {
-        try { return JSON.parse(o.data_json); } catch { return null; }
-      }).filter(Boolean);
 
       // Strict per-cashier isolation: admin/owner sees all; each cashier sees ONLY their own work
       const orders = admin
@@ -308,10 +467,30 @@ export async function onRequest(context) {
         };
       }
 
-      let settings = DEFAULT_POS_SETTINGS;
+      let settings = { ...DEFAULT_POS_SETTINGS };
       if (cfgRow?.settings_json) {
         try { settings = { ...DEFAULT_POS_SETTINGS, ...JSON.parse(cfgRow.settings_json) }; } catch { /* fallback */ }
       }
+      // Sync live Owner tax/service settings from D1 `settings` table
+      const serviceEnabled =
+        d1Kv.service_fee_enabled !== undefined
+          ? d1Kv.service_fee_enabled !== '0' && d1Kv.service_fee_enabled !== 'false'
+          : settings.serviceEnabled !== false;
+      const taxEnabled =
+        d1Kv.tax_enabled !== undefined
+          ? d1Kv.tax_enabled !== '0' && d1Kv.tax_enabled !== 'false'
+          : settings.taxEnabled !== false;
+      const rawServicePct =
+        d1Kv.service_fee_percent !== undefined ? Number(d1Kv.service_fee_percent) : Number(settings.servicePercent ?? 12);
+      const rawTaxPct =
+        d1Kv.tax_percent !== undefined ? Number(d1Kv.tax_percent) : Number(settings.taxPercent ?? 14);
+      settings = {
+        ...settings,
+        serviceEnabled,
+        taxEnabled,
+        servicePercent: serviceEnabled ? Math.max(0, Number.isFinite(rawServicePct) ? rawServicePct : 0) : 0,
+        taxPercent: taxEnabled ? Math.max(0, Number.isFinite(rawTaxPct) ? rawTaxPct : 0) : 0,
+      };
 
       const voidLogs = (voidRes?.results || [])
         .filter((v) => admin || v.cashier_uid === authUser.uid)
@@ -401,19 +580,38 @@ export async function onRequest(context) {
       return json({ ok, success: ok, error: ok ? undefined : 'باسورد المدير غير صحيح' }, ok ? 200 : 403);
     }
 
-    // POST /api/pos/tables (save/upsert table)
+    // POST /api/pos/tables (save/upsert table — supports up to 100 tables & Hall Cashier / Owner type edits)
     if (parts[0] === 'tables' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const id = String(body?.id || `tbl_${Date.now()}`).trim();
       const code = String(body?.code || '').trim();
       const name = String(body?.name || code).trim();
       if (!code) return json({ ok: false, error: 'رقم الطاولة مطلوب' }, 400);
+
+      const existing = await db.prepare('SELECT * FROM pos_tables WHERE id = ?').bind(id).first();
+      if (!existing) {
+        const cntRow = await db.prepare('SELECT COUNT(*) as cnt FROM pos_tables').first();
+        if (Number(cntRow?.cnt || 0) >= 100) {
+          return json({ ok: false, error: 'الحد الأقصى لعدد الطاولات هو 100 طاولة.' }, 400);
+        }
+      }
+
+      const { type, area } = normalizeTableTypeAndArea(body?.type ?? existing?.type, body?.area ?? existing?.area);
+      const prevNorm = existing ? normalizeTableTypeAndArea(existing.type, existing.area) : null;
+      const isChangingType = !existing || (prevNorm && prevNorm.type !== type);
+      if (isChangingType && !isHallOrOwnerUser(authUser)) {
+        return json({ ok: false, error: 'تحديد أو تعديل نوع الطاولة متاح لكاشير الصالة والمالك فقط.' }, 403);
+      }
+
+      const status = String(body?.status || existing?.status || 'available');
+      const activeOrderId = status === 'available' ? '' : String(body?.activeOrderId ?? existing?.active_order_id ?? '');
+
       await db
         .prepare(
-          `INSERT INTO pos_tables (id, code, name, seats, area, status, reserved_by, reserved_at, cleaning_until, active_order_id, sort_order, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO pos_tables (id, code, name, seats, area, type, status, reserved_by, reserved_at, cleaning_until, active_order_id, sort_order, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
-             code=excluded.code, name=excluded.name, seats=excluded.seats, area=excluded.area,
+             code=excluded.code, name=excluded.name, seats=excluded.seats, area=excluded.area, type=excluded.type,
              status=excluded.status, reserved_by=excluded.reserved_by, reserved_at=excluded.reserved_at,
              cleaning_until=excluded.cleaning_until, active_order_id=excluded.active_order_id,
              sort_order=excluded.sort_order, updated_at=excluded.updated_at`
@@ -422,25 +620,99 @@ export async function onRequest(context) {
           id,
           code,
           name,
-          Number(body?.seats) || 4,
-          String(body?.area || 'indoor'),
-          String(body?.status || 'available'),
-          String(body?.reservedBy || ''),
-          String(body?.reservedAt || ''),
-          String(body?.cleaningUntil || ''),
-          String(body?.activeOrderId || ''),
-          Number(body?.sortOrder) || 0,
+          Number(body?.seats ?? existing?.seats) || 4,
+          area,
+          type,
+          status,
+          String(body?.reservedBy ?? existing?.reserved_by ?? ''),
+          String(body?.reservedAt ?? existing?.reserved_at ?? ''),
+          status === 'available' ? '' : String(body?.cleaningUntil ?? existing?.cleaning_until ?? ''),
+          activeOrderId,
+          Number(body?.sortOrder ?? existing?.sort_order) || 0,
           now
         )
         .run();
-      return json({ ok: true, success: true, id });
+
+      // Sync to core D1 `tables` table if present
+      try {
+        const tblNum = parseInt(code.replace(/[^\d]/g, ''), 10) || Number(body?.sortOrder) || 0;
+        await db
+          .prepare(
+            `INSERT INTO tables (id, name, branch_id, table_number, seats, location, type, status, current_order_id, opened_at, cashier_email, updated_at)
+             VALUES (?, ?, 'downtown', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name=excluded.name, table_number=excluded.table_number, seats=excluded.seats, location=excluded.location,
+               type=excluded.type, status=excluded.status, current_order_id=excluded.current_order_id, updated_at=excluded.updated_at`
+          )
+          .bind(
+            id,
+            name,
+            tblNum,
+            Number(body?.seats ?? existing?.seats) || 4,
+            area,
+            type,
+            status,
+            status === 'available' ? null : activeOrderId || null,
+            status === 'occupied' ? now : '',
+            status === 'occupied' ? authUser.email : '',
+            now
+          )
+          .run();
+      } catch {
+        // ignore if tables table unavailable
+      }
+
+      return json({ ok: true, success: true, id, table: { id, code, name, seats: Number(body?.seats ?? existing?.seats) || 4, area, type, status, activeOrderId } });
     }
 
     // DELETE /api/pos/tables/:id
     if (parts[0] === 'tables' && parts[1] && request.method === 'DELETE') {
       if (!isAdminUser(authUser)) return json({ ok: false, error: 'صلاحية الإدارة فقط' }, 403);
-      await db.prepare('DELETE FROM pos_tables WHERE id = ?').bind(decodeURIComponent(parts[1])).run();
+      const targetId = decodeURIComponent(parts[1]);
+      await db.prepare('DELETE FROM pos_tables WHERE id = ?').bind(targetId).run();
+      try {
+        await db.prepare('DELETE FROM tables WHERE id = ?').bind(targetId).run();
+      } catch {
+        // ignore
+      }
       return json({ ok: true, success: true });
+    }
+
+    // POST /api/pos/release-table — Manual force release for Hall Cashier & Owner/Admin
+    if (subPath === 'release-table' && request.method === 'POST') {
+      if (!isHallOrOwnerUser(authUser) || authUser.role === 'delivery_cashier') {
+        return json({ ok: false, error: 'تحرير الطاولة متاح لكاشير الصالة والمالك فقط.' }, 403);
+      }
+      const body = await request.json().catch(() => ({}));
+      const tableId = String(body?.tableId || body?.id || '').trim();
+      if (!tableId) return json({ ok: false, error: 'معرف الطاولة مطلوب.' }, 400);
+
+      const tbl = await db.prepare('SELECT * FROM pos_tables WHERE id = ?').bind(tableId).first();
+      const activeOrdId = tbl?.active_order_id ? String(tbl.active_order_id) : '';
+
+      // Close/void any open order linked to this table so it doesn't stay hanging
+      const openRows = await db
+        .prepare("SELECT id, data_json FROM pos_orders WHERE (table_id = ? OR id = ?) AND status = 'open'")
+        .bind(tableId, activeOrdId)
+        .all();
+      for (const row of openRows?.results || []) {
+        try {
+          const parsed = JSON.parse(row.data_json);
+          const hasValidItems = Array.isArray(parsed.items) && parsed.items.some((i) => !i.voided);
+          const nextStatus = hasValidItems ? 'closed' : 'voided';
+          const closedOrd = { ...parsed, status: nextStatus, closedAt: now, updatedAt: now };
+          await db
+            .prepare('UPDATE pos_orders SET status = ?, closed_at = ?, data_json = ?, updated_at = ? WHERE id = ?')
+            .bind(nextStatus, now, JSON.stringify(closedOrd), now, row.id)
+            .run();
+          await releaseTableAndHoldsInDb(db, tableId, row.id, now);
+        } catch {
+          // fallback
+        }
+      }
+
+      await releaseTableAndHoldsInDb(db, tableId, activeOrdId || null, now);
+      return json({ ok: true, success: true, tableId, status: 'available', message: 'تم تحرير الطاولة بنجاح.' });
     }
 
     // POST /api/pos/extras
@@ -472,12 +744,145 @@ export async function onRequest(context) {
     if (subPath === 'settings' && request.method === 'POST') {
       if (!isAdminUser(authUser)) return json({ ok: false, error: 'صلاحية الإدارة فقط' }, 403);
       const body = await request.json().catch(() => ({}));
-      const merged = { ...DEFAULT_POS_SETTINGS, ...body };
+      const existingRow = await db.prepare('SELECT settings_json FROM pos_settings WHERE id = 1').first();
+      let existingSettings = { ...DEFAULT_POS_SETTINGS };
+      if (existingRow?.settings_json) {
+        try { existingSettings = { ...DEFAULT_POS_SETTINGS, ...JSON.parse(existingRow.settings_json) }; } catch { /* ignore */ }
+      }
+      const touchesTaxOrService =
+        body?.servicePercent !== undefined ||
+        body?.serviceEnabled !== undefined ||
+        body?.taxPercent !== undefined ||
+        body?.taxEnabled !== undefined;
+      if (touchesTaxOrService && !isOwnerUser(authUser)) {
+        return json({ ok: false, error: 'تعديل الضرائب ورسوم الخدمة متاح للمالك فقط.' }, 403);
+      }
+
+      const merged = { ...existingSettings, ...body };
       await db
         .prepare('INSERT INTO pos_settings (id, settings_json, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET settings_json=excluded.settings_json, updated_at=excluded.updated_at')
         .bind(JSON.stringify(merged), now)
         .run();
+
+      if (touchesTaxOrService) {
+        const kvUpdates = {};
+        if (body?.servicePercent !== undefined) kvUpdates.service_fee_percent = String(Math.max(0, Number(body.servicePercent) || 0));
+        if (body?.serviceEnabled !== undefined) kvUpdates.service_fee_enabled = body.serviceEnabled ? '1' : '0';
+        if (body?.taxPercent !== undefined) kvUpdates.tax_percent = String(Math.max(0, Number(body.taxPercent) || 0));
+        if (body?.taxEnabled !== undefined) kvUpdates.tax_enabled = body.taxEnabled ? '1' : '0';
+        await upsertD1KvSettings(db, kvUpdates, now);
+      }
       return json({ ok: true, success: true, settings: merged });
+    }
+
+    // POST /api/pos/close-order — Close order, release table to available, clear holds
+    if (subPath === 'close-order' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const rawOrder = body?.order || null;
+      const orderId = String(body?.orderId || rawOrder?.id || '').trim();
+      if (!orderId) return json({ ok: false, error: 'معرف الأوردر مطلوب.' }, 400);
+
+      const existingRow = await db.prepare('SELECT * FROM pos_orders WHERE id = ?').bind(orderId).first();
+      let baseOrder = rawOrder;
+      if (!baseOrder && existingRow?.data_json) {
+        try { baseOrder = JSON.parse(existingRow.data_json); } catch { baseOrder = null; }
+      }
+      if (!baseOrder) return json({ ok: false, error: 'الأوردر غير موجود.' }, 404);
+
+      if (!isAdminUser(authUser) && existingRow?.cashier_uid && existingRow.cashier_uid !== authUser.uid) {
+        return json({ ok: false, error: 'ممنوع إغلاق أوردر خاص بكاشير آخر.' }, 403);
+      }
+
+      const closedOrder = {
+        ...baseOrder,
+        payments: body?.payments || baseOrder.payments || [],
+        paidBills: body?.paidBills || baseOrder.paidBills || {},
+        status: 'closed',
+        closedAt: baseOrder.closedAt || now,
+        updatedAt: now,
+      };
+      await db
+        .prepare(
+          `INSERT INTO pos_orders (id, invoice_number, daily_seq, type, status, table_id, table_code, cashier_uid, cashier_name, opened_at, closed_at, total, data_json, updated_at)
+           VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             status='closed', closed_at=excluded.closed_at, total=excluded.total, data_json=excluded.data_json, updated_at=excluded.updated_at`
+        )
+        .bind(
+          String(closedOrder.id),
+          String(closedOrder.invoiceNumber || '#1'),
+          Number(closedOrder.dailySeq) || 1,
+          String(closedOrder.type || 'hall'),
+          String(closedOrder.tableId || ''),
+          String(closedOrder.tableCode || ''),
+          String(closedOrder.cashierUid || authUser.uid),
+          String(closedOrder.cashierName || authUser.name),
+          String(closedOrder.openedAt || now),
+          String(closedOrder.closedAt),
+          Number(closedOrder.total) || 0,
+          JSON.stringify(closedOrder),
+          now
+        )
+        .run();
+
+      const tableId = String(closedOrder.tableId || existingRow?.table_id || '');
+      await releaseTableAndHoldsInDb(db, tableId, orderId, now);
+      return json({ ok: true, success: true, order: closedOrder, releasedTableId: tableId });
+    }
+
+    // POST /api/pos/cancel-order — Cancel / void whole order, reset table to available, clear holds
+    if (subPath === 'cancel-order' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const rawOrder = body?.order || null;
+      const orderId = String(body?.orderId || rawOrder?.id || '').trim();
+      if (!orderId) return json({ ok: false, error: 'معرف الأوردر مطلوب.' }, 400);
+
+      const existingRow = await db.prepare('SELECT * FROM pos_orders WHERE id = ?').bind(orderId).first();
+      let baseOrder = rawOrder;
+      if (!baseOrder && existingRow?.data_json) {
+        try { baseOrder = JSON.parse(existingRow.data_json); } catch { baseOrder = null; }
+      }
+      if (!baseOrder) return json({ ok: false, error: 'الأوردر غير موجود.' }, 404);
+
+      if (!isAdminUser(authUser) && existingRow?.cashier_uid && existingRow.cashier_uid !== authUser.uid) {
+        return json({ ok: false, error: 'ممنوع إلغاء أوردر خاص بكاشير آخر.' }, 403);
+      }
+
+      const nextStatus = body?.status === 'cancelled' ? 'cancelled' : 'voided';
+      const cancelledOrder = {
+        ...baseOrder,
+        status: nextStatus,
+        closedAt: baseOrder.closedAt || now,
+        updatedAt: now,
+      };
+      await db
+        .prepare(
+          `INSERT INTO pos_orders (id, invoice_number, daily_seq, type, status, table_id, table_code, cashier_uid, cashier_name, opened_at, closed_at, total, data_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             status=excluded.status, closed_at=excluded.closed_at, total=excluded.total, data_json=excluded.data_json, updated_at=excluded.updated_at`
+        )
+        .bind(
+          String(cancelledOrder.id),
+          String(cancelledOrder.invoiceNumber || '#1'),
+          Number(cancelledOrder.dailySeq) || 1,
+          String(cancelledOrder.type || 'hall'),
+          nextStatus,
+          String(cancelledOrder.tableId || ''),
+          String(cancelledOrder.tableCode || ''),
+          String(cancelledOrder.cashierUid || authUser.uid),
+          String(cancelledOrder.cashierName || authUser.name),
+          String(cancelledOrder.openedAt || now),
+          String(cancelledOrder.closedAt),
+          Number(cancelledOrder.total) || 0,
+          JSON.stringify(cancelledOrder),
+          now
+        )
+        .run();
+
+      const tableId = String(cancelledOrder.tableId || existingRow?.table_id || '');
+      await releaseTableAndHoldsInDb(db, tableId, orderId, now);
+      return json({ ok: true, success: true, order: cancelledOrder, releasedTableId: tableId });
     }
 
     // POST /api/pos/orders
@@ -537,6 +942,24 @@ export async function onRequest(context) {
           now
         )
         .run();
+
+      const st = String(nextOrder.status || 'open').toLowerCase();
+      if (st === 'closed' || st === 'voided' || st === 'cancelled' || st === 'paid') {
+        await releaseTableAndHoldsInDb(db, nextOrder.tableId, nextOrder.id, now);
+      } else if (nextOrder.type === 'hall' && nextOrder.tableId && st === 'open') {
+        await db
+          .prepare("UPDATE pos_tables SET status = 'occupied', active_order_id = ?, cleaning_until = '', updated_at = ? WHERE id = ?")
+          .bind(String(nextOrder.id), now, String(nextOrder.tableId))
+          .run();
+        try {
+          await db
+            .prepare("UPDATE tables SET status = 'occupied', current_order_id = ?, opened_at = COALESCE(NULLIF(opened_at,''), ?), updated_at = ? WHERE id = ?")
+            .bind(String(nextOrder.id), String(nextOrder.openedAt || now), now, String(nextOrder.tableId))
+            .run();
+        } catch {
+          // ignore
+        }
+      }
 
       return json({ ok: true, success: true, order: nextOrder });
     }

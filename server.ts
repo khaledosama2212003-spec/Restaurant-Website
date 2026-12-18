@@ -594,6 +594,10 @@ async function startServer() {
     restaurant_commission_percent: '10',
     payment_gateway_active: 'manual',
     working_hours: '11:00 - 02:00',
+    service_fee_percent: '12',
+    service_fee_enabled: '1',
+    tax_percent: '14',
+    tax_enabled: '1',
   };
   let devSettingsKv: Record<string, string> = { ...DEFAULT_SETTINGS_KV };
   try {
@@ -642,7 +646,9 @@ async function startServer() {
     table_number: number;
     seats?: number;
     location?: string;
+    type?: string;
     status: string;
+    current_order_id?: string | null;
     opened_at?: string;
     cashier_email?: string;
     updated_at: string;
@@ -996,7 +1002,18 @@ async function startServer() {
       res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط لتعديل الإعدادات.' });
       return;
     }
+    const isOwner =
+      role === 'owner' ||
+      String(authUser.email || '').toLowerCase() === 'admin@elmotam.com' ||
+      authUser.provider === 'token';
+
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const OWNER_ONLY = new Set([
+      'service_fee_percent',
+      'service_fee_enabled',
+      'tax_percent',
+      'tax_enabled',
+    ]);
     const ALLOWED = new Set([
       'whatsapp_number',
       'restaurant_name',
@@ -1012,6 +1029,10 @@ async function startServer() {
       'vodafone_cash_number',
       'instapay_handle',
       'welcome_message',
+      'service_fee_percent',
+      'service_fee_enabled',
+      'tax_percent',
+      'tax_enabled',
     ]);
     const rawUpdates: Record<string, unknown> = {};
     if (typeof body.key === 'string' && body.value !== undefined) {
@@ -1025,6 +1046,10 @@ async function startServer() {
     for (const [k, v] of Object.entries(rawUpdates)) {
       const key = String(k || '').trim();
       if (!ALLOWED.has(key)) continue;
+      if (OWNER_ONLY.has(key) && !isOwner) {
+        res.status(403).json({ ok: false, success: false, error: 'تعديل إعدادات الضرائب والخدمة متاح للمالك فقط.' });
+        return;
+      }
       devSettingsKv[key] = v === null || v === undefined ? '' : String(v).trim();
       changedCount += 1;
     }
@@ -1050,9 +1075,31 @@ async function startServer() {
         if (rawUpdates.instapay_handle !== undefined) suiteStore.settings.instapayHandle = devSettingsKv.instapay_handle;
         persistSuiteStore();
       }
-      if (typeof posStore !== 'undefined' && posStore?.settings && rawUpdates.restaurant_commission_percent !== undefined) {
-        posStore.settings.deliveryCommissionValue = Number(devSettingsKv.restaurant_commission_percent) || 0;
-        persistPosStore();
+      if (typeof posStore !== 'undefined' && posStore?.settings) {
+        let posChanged = false;
+        if (rawUpdates.restaurant_commission_percent !== undefined) {
+          posStore.settings.deliveryCommissionValue = Number(devSettingsKv.restaurant_commission_percent) || 0;
+          posChanged = true;
+        }
+        if (rawUpdates.service_fee_percent !== undefined) {
+          posStore.settings.servicePercent = Math.max(0, Number(devSettingsKv.service_fee_percent) || 0);
+          posChanged = true;
+        }
+        if (rawUpdates.service_fee_enabled !== undefined) {
+          posStore.settings.serviceEnabled =
+            devSettingsKv.service_fee_enabled !== '0' && devSettingsKv.service_fee_enabled !== 'false';
+          posChanged = true;
+        }
+        if (rawUpdates.tax_percent !== undefined) {
+          posStore.settings.taxPercent = Math.max(0, Number(devSettingsKv.tax_percent) || 0);
+          posChanged = true;
+        }
+        if (rawUpdates.tax_enabled !== undefined) {
+          posStore.settings.taxEnabled =
+            devSettingsKv.tax_enabled !== '0' && devSettingsKv.tax_enabled !== 'false';
+          posChanged = true;
+        }
+        if (posChanged) persistPosStore();
       }
     } catch {
       // ignore if companion store not yet initialized
@@ -2864,6 +2911,8 @@ async function startServer() {
       res.status(401).json({ ok: false, success: false, error: 'غير مصرح — يرجى تسجيل الدخول.' });
       return;
     }
+    const role = String(authUser.role || '').toLowerCase();
+    const canEditType = role === 'owner' || role === 'admin' || role === 'hall_cashier' || role === 'cashier' || authUser.provider === 'token';
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const items = Array.isArray(body.tables) ? body.tables : [body];
     const now = new Date().toISOString();
@@ -2871,19 +2920,34 @@ async function startServer() {
       const branchId = String(t.branch_id || t.branchId || body.branchId || 'downtown').trim() || 'downtown';
       const tableNumber = Math.round(Number(t.table_number ?? t.tableNumber ?? 0)) || 0;
       const id = String(t.id || '').trim() || `tbl_${branchId}_${tableNumber || Date.now()}`;
+      const idx = devTables.findIndex((x) => x.id === id);
+      if (idx < 0 && devTables.length >= 100) {
+        res.status(400).json({ ok: false, success: false, error: 'الحد الأقصى لعدد الطاولات هو 100 طاولة.' });
+        return;
+      }
+      if ((t.type !== undefined || t.location !== undefined) && !canEditType) {
+        res.status(403).json({ ok: false, success: false, error: 'تحديد أو تعديل نوع الطاولة متاح لكاشير الصالة والمالك فقط.' });
+        return;
+      }
+      const existing = idx >= 0 ? devTables[idx] : null;
+      const rawTypeVal = String(t.type || t.location || existing?.type || existing?.location || '').trim();
+      const type = rawTypeVal === 'VIP' || rawTypeVal.toLowerCase() === 'vip' ? 'VIP' : rawTypeVal === 'تراس' || rawTypeVal.toLowerCase() === 'terrace' ? 'تراس' : 'عادية';
+      const location = type === 'VIP' ? 'vip' : type === 'تراس' ? 'terrace' : 'indoor';
+      const status = String(t.status || existing?.status || 'available').trim();
       const record = {
         id,
-        name: String(t.name || (tableNumber ? `طاولة ${tableNumber}` : id)).trim(),
+        name: String(t.name || existing?.name || (tableNumber ? `طاولة ${tableNumber}` : id)).trim(),
         branch_id: branchId,
         table_number: tableNumber,
-        seats: Number(t.seats) || 4,
-        location: String(t.location || 'indoor').trim(),
-        status: String(t.status || 'available').trim(),
-        opened_at: t.opened_at !== undefined ? String(t.opened_at || '') : '',
-        cashier_email: t.cashier_email !== undefined ? String(t.cashier_email || '') : '',
+        seats: Number(t.seats ?? existing?.seats ?? 4),
+        location,
+        type,
+        status,
+        current_order_id: status === 'available' ? null : (t.current_order_id ?? existing?.current_order_id ?? null),
+        opened_at: status === 'available' ? '' : (t.opened_at !== undefined ? String(t.opened_at || '') : String(existing?.opened_at || '')),
+        cashier_email: status === 'available' ? '' : (t.cashier_email !== undefined ? String(t.cashier_email || '') : String(existing?.cashier_email || '')),
         updated_at: now,
       };
-      const idx = devTables.findIndex((x) => x.id === id);
       if (idx >= 0) devTables[idx] = { ...devTables[idx], ...record };
       else devTables.push(record);
     }
@@ -2897,11 +2961,20 @@ async function startServer() {
       res.status(401).json({ ok: false, success: false, error: 'غير مصرح — يرجى تسجيل الدخول.' });
       return;
     }
+    const role = String(authUser.role || '').toLowerCase();
+    const canEditType = role === 'owner' || role === 'admin' || role === 'hall_cashier' || role === 'cashier' || authUser.provider === 'token';
     const id = String(req.params.id || '').trim();
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if ((body.type !== undefined || body.location !== undefined) && !canEditType) {
+      res.status(403).json({ ok: false, success: false, error: 'تعديل نوع الطاولة متاح لكاشير الصالة والمالك فقط.' });
+      return;
+    }
     const now = new Date().toISOString();
     const idx = devTables.findIndex((x) => x.id === id);
     const existing = idx >= 0 ? devTables[idx] : null;
+    const rawTypeVal = String(body.type || body.location || existing?.type || existing?.location || '').trim();
+    const type = rawTypeVal === 'VIP' || rawTypeVal.toLowerCase() === 'vip' ? 'VIP' : rawTypeVal === 'تراس' || rawTypeVal.toLowerCase() === 'terrace' ? 'تراس' : 'عادية';
+    const location = type === 'VIP' ? 'vip' : type === 'تراس' ? 'terrace' : 'indoor';
     const branchId = String(body.branch_id || body.branchId || existing?.branch_id || 'downtown').trim();
     const tableNumber = Number(body.table_number ?? body.tableNumber ?? existing?.table_number ?? 0) || 0;
     const status = String(body.status || existing?.status || 'available').trim();
@@ -2911,21 +2984,38 @@ async function startServer() {
       branch_id: branchId,
       table_number: tableNumber,
       seats: Number(body.seats ?? existing?.seats ?? 4),
-      location: String(body.location ?? existing?.location ?? 'indoor'),
+      location,
+      type,
       status,
+      current_order_id: status === 'available' ? null : (body.current_order_id ?? existing?.current_order_id ?? null),
       opened_at:
-        body.opened_at !== undefined
+        status === 'available'
+          ? ''
+          : body.opened_at !== undefined
           ? String(body.opened_at || '')
           : status === 'reserved' || status === 'occupied'
           ? existing?.opened_at || now
           : '',
-      cashier_email: String(body.cashier_email ?? existing?.cashier_email ?? authUser.email ?? ''),
+      cashier_email: status === 'available' ? '' : String(body.cashier_email ?? existing?.cashier_email ?? authUser.email ?? ''),
       updated_at: now,
     };
     if (idx >= 0) devTables[idx] = record;
     else devTables.push(record);
     persistDevTables();
     res.json({ ok: true, success: true, message: 'تم الحفظ بنجاح', table: record });
+  });
+
+  app.delete('/api/tables/:id', (req, res) => {
+    const authUser = authenticate(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح.' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    const idx = devTables.findIndex((x) => x.id === id);
+    if (idx >= 0) devTables.splice(idx, 1);
+    persistDevTables();
+    res.json({ ok: true, success: true, message: 'تم الحذف بنجاح', deleted: id });
   });
 
   // Reservations CRUD with Customer Isolation (403)
@@ -3178,7 +3268,9 @@ async function startServer() {
   const POS_SNAPSHOT_FILE = '/tmp/nimr-pos-store.json';
   const defaultPosSettings = {
     servicePercent: 12,
+    serviceEnabled: true,
     taxPercent: 14,
+    taxEnabled: true,
     deliveryCommissionType: 'percent',
     deliveryCommissionValue: 10,
     deliveryCommissionBase: 'total',
@@ -3194,6 +3286,7 @@ async function startServer() {
       name: i < 12 ? `صالة ${i + 1}` : i < 17 ? `تراس ${i - 11}` : `VIP ${i - 16}`,
       seats: i < 8 ? 4 : i < 14 ? 2 : i < 17 ? 6 : 8,
       area: i < 12 ? 'indoor' : i < 17 ? 'terrace' : 'vip',
+      type: i < 12 ? 'عادية' : i < 17 ? 'تراس' : 'VIP',
       status: 'available',
       reservedBy: '',
       reservedAt: '',
@@ -3277,6 +3370,49 @@ async function startServer() {
   };
 
   const isPosAdmin = (u: any) => Boolean(u && (u.role === 'admin' || u.role === 'owner' || u.provider === 'token'));
+  const isPosOwner = (u: any) =>
+    Boolean(u && (u.role === 'owner' || String(u.email || '').toLowerCase() === 'admin@elmotam.com' || u.provider === 'token'));
+  const isPosHallOrOwner = (u: any) => {
+    if (!u) return false;
+    const r = String(u.role || '').toLowerCase();
+    return r === 'owner' || r === 'admin' || r === 'hall_cashier' || r === 'cashier' || u.provider === 'token';
+  };
+  const normalizePosTableType = (rawType: unknown, rawArea: unknown) => {
+    const val = String(rawType || rawArea || '').trim();
+    if (val === 'VIP' || val.toLowerCase() === 'vip') return { type: 'VIP', area: 'vip' };
+    if (val === 'تراس' || val.toLowerCase() === 'terrace') return { type: 'تراس', area: 'terrace' };
+    return { type: 'عادية', area: 'indoor' };
+  };
+  const releaseDevTableAndHolds = (tableId: string, orderId?: string) => {
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    posStore.tables = posStore.tables.map((t) => {
+      if ((tableId && t.id === tableId) || (orderId && t.activeOrderId === orderId)) {
+        changed = true;
+        return { ...t, status: 'available', activeOrderId: '', cleaningUntil: '', reservedBy: '', reservedAt: '' };
+      }
+      return t;
+    });
+    if (orderId) {
+      for (const h of posStore.holdLogs) {
+        if (h.orderId === orderId && !h.releasedAt) {
+          h.releasedAt = nowIso;
+          changed = true;
+        }
+      }
+    }
+    for (const dt of devTables) {
+      if ((tableId && dt.id === tableId) || (orderId && dt.current_order_id === orderId)) {
+        dt.status = 'available';
+        dt.current_order_id = null;
+        dt.opened_at = '';
+        dt.cashier_email = '';
+        dt.updated_at = nowIso;
+      }
+    }
+    persistDevTables();
+    if (changed) persistPosStore();
+  };
 
   app.get('/api/pos/state', (req, res) => {
     const authUser = authPosStaff(req);
@@ -3285,12 +3421,40 @@ async function startServer() {
       return;
     }
     const nowMs = Date.now();
-    const tables = posStore.tables.map((t) => {
-      if (t.status === 'cleaning' && t.cleaningUntil && new Date(t.cleaningUntil).getTime() <= nowMs) {
-        return { ...t, status: 'available', cleaningUntil: '' };
+    const openById = new Map<string, any>();
+    const openByTable = new Map<string, any>();
+    for (const ord of posStore.orders) {
+      if (ord.type === 'hall' && ord.status === 'open') {
+        openById.set(ord.id, ord);
+        if (ord.tableId) openByTable.set(ord.tableId, ord);
       }
-      return t;
+    }
+    let sanitized = false;
+    posStore.tables = posStore.tables.map((t) => {
+      const norm = normalizePosTableType(t.type, t.area);
+      let nextStatus = t.status || 'available';
+      let nextActiveId = t.activeOrderId || '';
+      let nextClean = t.cleaningUntil || '';
+      if (nextStatus === 'cleaning' && (!nextClean || new Date(nextClean).getTime() <= nowMs)) {
+        nextStatus = 'available';
+        nextClean = '';
+        sanitized = true;
+      }
+      if (nextStatus === 'occupied') {
+        const match = (nextActiveId && openById.get(nextActiveId)) || openByTable.get(t.id);
+        if (match) {
+          nextActiveId = match.id;
+        } else {
+          nextStatus = 'available';
+          nextActiveId = '';
+          sanitized = true;
+        }
+      }
+      return { ...t, type: norm.type, area: norm.area, status: nextStatus, activeOrderId: nextActiveId, cleaningUntil: nextClean };
     });
+    if (sanitized) persistPosStore();
+    const tables = posStore.tables;
+
     const admin = isPosAdmin(authUser);
     const orders = admin
       ? posStore.orders
@@ -3310,6 +3474,26 @@ async function startServer() {
       ? { [authUser.uid]: posStore.shiftLocks[authUser.uid] }
       : {};
 
+    const serviceEnabled =
+      devSettingsKv.service_fee_enabled !== undefined
+        ? devSettingsKv.service_fee_enabled !== '0' && devSettingsKv.service_fee_enabled !== 'false'
+        : posStore.settings.serviceEnabled !== false;
+    const taxEnabled =
+      devSettingsKv.tax_enabled !== undefined
+        ? devSettingsKv.tax_enabled !== '0' && devSettingsKv.tax_enabled !== 'false'
+        : posStore.settings.taxEnabled !== false;
+    const rawServicePct =
+      devSettingsKv.service_fee_percent !== undefined ? Number(devSettingsKv.service_fee_percent) : Number(posStore.settings.servicePercent ?? 12);
+    const rawTaxPct =
+      devSettingsKv.tax_percent !== undefined ? Number(devSettingsKv.tax_percent) : Number(posStore.settings.taxPercent ?? 14);
+    const effectiveSettings = {
+      ...posStore.settings,
+      serviceEnabled,
+      taxEnabled,
+      servicePercent: serviceEnabled ? Math.max(0, Number.isFinite(rawServicePct) ? rawServicePct : 0) : 0,
+      taxPercent: taxEnabled ? Math.max(0, Number.isFinite(rawTaxPct) ? rawTaxPct : 0) : 0,
+    };
+
     res.json({
       ok: true,
       success: true,
@@ -3321,7 +3505,7 @@ async function startServer() {
       discountLogs,
       transferLogs,
       closings,
-      settings: posStore.settings,
+      settings: effectiveSettings,
       shiftLocks,
     });
   });
@@ -3348,20 +3532,34 @@ async function startServer() {
       res.status(400).json({ ok: false, success: false, error: 'رقم الطاولة مطلوب' });
       return;
     }
+    const idx = posStore.tables.findIndex((t) => t.id === id);
+    if (idx < 0 && posStore.tables.length >= 100) {
+      res.status(400).json({ ok: false, success: false, error: 'الحد الأقصى لعدد الطاولات هو 100 طاولة.' });
+      return;
+    }
+    const existing = idx >= 0 ? posStore.tables[idx] : null;
+    const norm = normalizePosTableType(req.body?.type ?? existing?.type, req.body?.area ?? existing?.area);
+    const prevNorm = existing ? normalizePosTableType(existing.type, existing.area) : null;
+    if ((!existing || (prevNorm && prevNorm.type !== norm.type)) && !isPosHallOrOwner(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'تحديد أو تعديل نوع الطاولة متاح لكاشير الصالة والمالك فقط.' });
+      return;
+    }
+    const status = String(req.body?.status || existing?.status || 'available');
+    const activeOrderId = status === 'available' ? '' : String(req.body?.activeOrderId ?? existing?.activeOrderId ?? '');
     const nextTable = {
       id,
       code,
-      name: String(req.body?.name || code).trim(),
-      seats: Number(req.body?.seats) || 4,
-      area: String(req.body?.area || 'indoor'),
-      status: String(req.body?.status || 'available'),
-      reservedBy: String(req.body?.reservedBy || ''),
-      reservedAt: String(req.body?.reservedAt || ''),
-      cleaningUntil: String(req.body?.cleaningUntil || ''),
-      activeOrderId: String(req.body?.activeOrderId || ''),
-      sortOrder: Number(req.body?.sortOrder) || posStore.tables.length + 1,
+      name: String(req.body?.name || existing?.name || code).trim(),
+      seats: Number(req.body?.seats ?? existing?.seats) || 4,
+      area: norm.area,
+      type: norm.type,
+      status,
+      reservedBy: String(req.body?.reservedBy ?? existing?.reservedBy ?? ''),
+      reservedAt: String(req.body?.reservedAt ?? existing?.reservedAt ?? ''),
+      cleaningUntil: status === 'available' ? '' : String(req.body?.cleaningUntil ?? existing?.cleaningUntil ?? ''),
+      activeOrderId,
+      sortOrder: Number(req.body?.sortOrder ?? existing?.sortOrder) || posStore.tables.length + 1,
     };
-    const idx = posStore.tables.findIndex((t) => t.id === id);
     if (idx >= 0) posStore.tables[idx] = nextTable;
     else posStore.tables.push(nextTable);
     persistPosStore();
@@ -3377,6 +3575,36 @@ async function startServer() {
     posStore.tables = posStore.tables.filter((t) => t.id !== req.params.id);
     persistPosStore();
     res.json({ ok: true, success: true });
+  });
+
+  app.post('/api/pos/release-table', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    if (!isPosHallOrOwner(authUser) || authUser.role === 'delivery_cashier') {
+      res.status(403).json({ ok: false, success: false, error: 'تحرير الطاولة متاح لكاشير الصالة والمالك فقط.' });
+      return;
+    }
+    const tableId = String(req.body?.tableId || req.body?.id || '').trim();
+    if (!tableId) {
+      res.status(400).json({ ok: false, success: false, error: 'معرف الطاولة مطلوب.' });
+      return;
+    }
+    const tbl = posStore.tables.find((t) => t.id === tableId);
+    const activeOrdId = tbl?.activeOrderId ? String(tbl.activeOrderId) : '';
+    const nowIso = new Date().toISOString();
+    posStore.orders = posStore.orders.map((o) => {
+      if ((o.tableId === tableId || (activeOrdId && o.id === activeOrdId)) && o.status === 'open') {
+        const hasValidItems = Array.isArray(o.items) && o.items.some((i: any) => !i.voided);
+        return { ...o, status: hasValidItems ? 'closed' : 'voided', closedAt: nowIso, updatedAt: nowIso };
+      }
+      return o;
+    });
+    releaseDevTableAndHolds(tableId, activeOrdId || undefined);
+    persistPosStore();
+    res.json({ ok: true, success: true, tableId, status: 'available', message: 'تم تحرير الطاولة بنجاح.' });
   });
 
   app.post('/api/pos/extras', (req, res) => {
@@ -3423,9 +3651,103 @@ async function startServer() {
       res.status(403).json({ ok: false, success: false, error: 'صلاحية الإدارة فقط' });
       return;
     }
-    posStore.settings = { ...defaultPosSettings, ...posStore.settings, ...(req.body || {}) };
+    const body = req.body || {};
+    const touchesTaxOrService =
+      body.servicePercent !== undefined ||
+      body.serviceEnabled !== undefined ||
+      body.taxPercent !== undefined ||
+      body.taxEnabled !== undefined;
+    if (touchesTaxOrService && !isPosOwner(authUser)) {
+      res.status(403).json({ ok: false, success: false, error: 'تعديل الضرائب ورسوم الخدمة متاح للمالك فقط.' });
+      return;
+    }
+    posStore.settings = { ...defaultPosSettings, ...posStore.settings, ...body };
+    if (touchesTaxOrService) {
+      if (body.servicePercent !== undefined) devSettingsKv.service_fee_percent = String(Math.max(0, Number(body.servicePercent) || 0));
+      if (body.serviceEnabled !== undefined) devSettingsKv.service_fee_enabled = body.serviceEnabled ? '1' : '0';
+      if (body.taxPercent !== undefined) devSettingsKv.tax_percent = String(Math.max(0, Number(body.taxPercent) || 0));
+      if (body.taxEnabled !== undefined) devSettingsKv.tax_enabled = body.taxEnabled ? '1' : '0';
+      persistSettingsKv();
+    }
     persistPosStore();
     res.json({ ok: true, success: true, settings: posStore.settings });
+  });
+
+  app.post('/api/pos/close-order', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const rawOrder = req.body?.order || null;
+    const orderId = String(req.body?.orderId || rawOrder?.id || '').trim();
+    if (!orderId) {
+      res.status(400).json({ ok: false, success: false, error: 'معرف الأوردر مطلوب.' });
+      return;
+    }
+    const idx = posStore.orders.findIndex((o) => o.id === orderId);
+    const baseOrder = rawOrder || (idx >= 0 ? posStore.orders[idx] : null);
+    if (!baseOrder) {
+      res.status(404).json({ ok: false, success: false, error: 'الأوردر غير موجود.' });
+      return;
+    }
+    if (!isPosAdmin(authUser) && idx >= 0 && posStore.orders[idx].cashierUid && posStore.orders[idx].cashierUid !== authUser.uid) {
+      res.status(403).json({ ok: false, success: false, error: 'ممنوع إغلاق أوردر خاص بكاشير آخر.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const closedOrder = {
+      ...baseOrder,
+      payments: req.body?.payments || baseOrder.payments || [],
+      paidBills: req.body?.paidBills || baseOrder.paidBills || {},
+      status: 'closed',
+      closedAt: baseOrder.closedAt || nowIso,
+      updatedAt: nowIso,
+    };
+    if (idx >= 0) posStore.orders[idx] = closedOrder;
+    else posStore.orders.unshift(closedOrder);
+    const tableId = String(closedOrder.tableId || '');
+    releaseDevTableAndHolds(tableId, orderId);
+    persistPosStore();
+    res.json({ ok: true, success: true, order: closedOrder, releasedTableId: tableId });
+  });
+
+  app.post('/api/pos/cancel-order', (req, res) => {
+    const authUser = authPosStaff(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, success: false, error: 'غير مصرح لك بالوصول.' });
+      return;
+    }
+    const rawOrder = req.body?.order || null;
+    const orderId = String(req.body?.orderId || rawOrder?.id || '').trim();
+    if (!orderId) {
+      res.status(400).json({ ok: false, success: false, error: 'معرف الأوردر مطلوب.' });
+      return;
+    }
+    const idx = posStore.orders.findIndex((o) => o.id === orderId);
+    const baseOrder = rawOrder || (idx >= 0 ? posStore.orders[idx] : null);
+    if (!baseOrder) {
+      res.status(404).json({ ok: false, success: false, error: 'الأوردر غير موجود.' });
+      return;
+    }
+    if (!isPosAdmin(authUser) && idx >= 0 && posStore.orders[idx].cashierUid && posStore.orders[idx].cashierUid !== authUser.uid) {
+      res.status(403).json({ ok: false, success: false, error: 'ممنوع إلغاء أوردر خاص بكاشير آخر.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const nextStatus = req.body?.status === 'cancelled' ? 'cancelled' : 'voided';
+    const cancelledOrder = {
+      ...baseOrder,
+      status: nextStatus,
+      closedAt: baseOrder.closedAt || nowIso,
+      updatedAt: nowIso,
+    };
+    if (idx >= 0) posStore.orders[idx] = cancelledOrder;
+    else posStore.orders.unshift(cancelledOrder);
+    const tableId = String(cancelledOrder.tableId || '');
+    releaseDevTableAndHolds(tableId, orderId);
+    persistPosStore();
+    res.json({ ok: true, success: true, order: cancelledOrder, releasedTableId: tableId });
   });
 
   app.post('/api/pos/orders', (req, res) => {
@@ -3458,13 +3780,32 @@ async function startServer() {
         return;
       }
     }
+    const nowIso = new Date().toISOString();
     const nextOrder = {
       ...order,
       cashierUid: !isPosAdmin(authUser) ? authUser.uid : String(order.cashierUid || authUser.uid),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     };
     if (idx >= 0) posStore.orders[idx] = nextOrder;
     else posStore.orders.unshift(nextOrder);
+
+    const st = String(nextOrder.status || 'open').toLowerCase();
+    if (st === 'closed' || st === 'voided' || st === 'cancelled' || st === 'paid') {
+      releaseDevTableAndHolds(String(nextOrder.tableId || ''), String(nextOrder.id));
+    } else if (nextOrder.type === 'hall' && nextOrder.tableId && st === 'open') {
+      posStore.tables = posStore.tables.map((t) =>
+        t.id === nextOrder.tableId ? { ...t, status: 'occupied', activeOrderId: nextOrder.id, cleaningUntil: '' } : t
+      );
+      for (const dt of devTables) {
+        if (dt.id === nextOrder.tableId) {
+          dt.status = 'occupied';
+          dt.current_order_id = nextOrder.id;
+          dt.opened_at = dt.opened_at || nextOrder.openedAt || nowIso;
+          dt.updated_at = nowIso;
+        }
+      }
+      persistDevTables();
+    }
     persistPosStore();
     res.json({ ok: true, success: true, order: nextOrder });
   });

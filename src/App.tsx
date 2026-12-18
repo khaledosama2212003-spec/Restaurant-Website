@@ -30,7 +30,7 @@ import { buildMenuTargetKey } from './utils/qrExport';
 
 function resolveInitialPage(): AppPage {
   const path = window.location.pathname.replace(/\/+$/, '');
-  if (path === '/admin') return 'admin';
+  if (path === '/admin' || path.startsWith('/admin/')) return 'admin';
   if (path === '/admin-login') return 'admin-login';
   if (path === '/cashier') return 'cashier';
   if (path === '/hall-cashier') return 'hall-cashier';

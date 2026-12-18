@@ -1,4 +1,5 @@
 export type PosTableArea = 'indoor' | 'terrace' | 'vip';
+export type PosTableType = 'عادية' | 'تراس' | 'VIP';
 export type PosTableStatus = 'available' | 'occupied' | 'reserved' | 'cleaning';
 
 export interface PosPaymentMethodsAllowed {
@@ -28,6 +29,7 @@ export interface PosTable {
   name: string;
   seats: number;
   area: PosTableArea;
+  type?: PosTableType;
   status: PosTableStatus;
   reservedBy?: string;
   reservedAt?: string;
@@ -119,7 +121,8 @@ export type PosOrderStatus =
   | 'delivering'
   | 'delivered'
   | 'closed'
-  | 'voided';
+  | 'voided'
+  | 'cancelled';
 
 export interface PosOrder {
   id: string;
@@ -265,7 +268,9 @@ export interface PosPromoCode {
 
 export interface PosSettings {
   servicePercent: number;
+  serviceEnabled?: boolean;
   taxPercent: number;
+  taxEnabled?: boolean;
   deliveryCommissionType: 'percent' | 'fixed';
   deliveryCommissionValue: number;
   deliveryCommissionBase: 'total' | 'count';

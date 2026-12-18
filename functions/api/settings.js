@@ -1,6 +1,13 @@
 import { DEFAULT_SETTINGS_MAP, ensureCoreSchema, getDbBinding, getSettingsKvInfo } from './_init.js';
 import { authenticateAdmin, json } from './_auth.js';
 
+const OWNER_ONLY_KEYS = new Set([
+  'service_fee_percent',
+  'service_fee_enabled',
+  'tax_percent',
+  'tax_enabled',
+]);
+
 const ALLOWED_KEYS = new Set([
   'whatsapp_number',
   'restaurant_name',
@@ -16,6 +23,10 @@ const ALLOWED_KEYS = new Set([
   'vodafone_cash_number',
   'instapay_handle',
   'welcome_message',
+  'service_fee_percent',
+  'service_fee_enabled',
+  'tax_percent',
+  'tax_enabled',
 ]);
 
 async function readAllSettings(db, kvTable) {
@@ -82,11 +93,31 @@ async function syncCompanionTables(db, updates, now, hasLegacySettingsRow) {
   }
 
   try {
-    if (updates.restaurant_commission_percent !== undefined) {
+    const needsPosSync =
+      updates.restaurant_commission_percent !== undefined ||
+      updates.service_fee_percent !== undefined ||
+      updates.service_fee_enabled !== undefined ||
+      updates.tax_percent !== undefined ||
+      updates.tax_enabled !== undefined;
+    if (needsPosSync) {
       const posRow = await db.prepare('SELECT settings_json FROM pos_settings WHERE id = 1').first();
       if (posRow?.settings_json) {
         const cur = JSON.parse(posRow.settings_json);
-        cur.deliveryCommissionValue = Number(updates.restaurant_commission_percent) || 0;
+        if (updates.restaurant_commission_percent !== undefined) {
+          cur.deliveryCommissionValue = Number(updates.restaurant_commission_percent) || 0;
+        }
+        if (updates.service_fee_percent !== undefined) {
+          cur.servicePercent = Math.max(0, Number(updates.service_fee_percent) || 0);
+        }
+        if (updates.service_fee_enabled !== undefined) {
+          cur.serviceEnabled = updates.service_fee_enabled !== '0' && updates.service_fee_enabled !== 'false';
+        }
+        if (updates.tax_percent !== undefined) {
+          cur.taxPercent = Math.max(0, Number(updates.tax_percent) || 0);
+        }
+        if (updates.tax_enabled !== undefined) {
+          cur.taxEnabled = updates.tax_enabled !== '0' && updates.tax_enabled !== 'false';
+        }
         await db
           .prepare('UPDATE pos_settings SET settings_json = ?, updated_at = ? WHERE id = 1')
           .bind(JSON.stringify(cur), now)
@@ -142,10 +173,21 @@ export async function onRequest(context) {
         Object.assign(rawUpdates, body);
       }
 
+      const isOwner =
+        auth.role === 'owner' ||
+        String(auth.email || '').toLowerCase() === 'admin@elmotam.com' ||
+        auth.provider === 'token';
+
       const updates = {};
       for (const [k, v] of Object.entries(rawUpdates)) {
         const key = String(k || '').trim();
         if (!ALLOWED_KEYS.has(key)) continue;
+        if (OWNER_ONLY_KEYS.has(key) && !isOwner) {
+          return json(
+            { ok: false, success: false, error: 'تعديل إعدادات الضرائب والخدمة متاح للمالك فقط.' },
+            403
+          );
+        }
         updates[key] = v === null || v === undefined ? '' : String(v).trim();
       }
 

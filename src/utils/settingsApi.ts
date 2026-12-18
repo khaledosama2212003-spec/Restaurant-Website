@@ -13,6 +13,10 @@ export interface AppDbSettings {
   working_hours: string;
   vodafone_cash_number?: string;
   instapay_handle?: string;
+  service_fee_percent?: string;
+  service_fee_enabled?: string;
+  tax_percent?: string;
+  tax_enabled?: string;
   [key: string]: string | undefined;
 }
 
@@ -27,6 +31,10 @@ export const DEFAULT_DB_SETTINGS: AppDbSettings = {
   restaurant_commission_percent: '10',
   payment_gateway_active: 'manual',
   working_hours: '11:00 - 02:00',
+  service_fee_percent: '12',
+  service_fee_enabled: '1',
+  tax_percent: '14',
+  tax_enabled: '1',
 };
 
 export async function fetchDbSettings(): Promise<{

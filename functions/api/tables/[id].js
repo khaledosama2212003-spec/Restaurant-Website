@@ -30,32 +30,67 @@ export async function onRequest(context) {
 
       const existing = await db.prepare('SELECT * FROM tables WHERE id = ?').bind(id).first();
       const now = new Date().toISOString();
+      const role = String(auth.role || '').toLowerCase();
+      const canEditType = role === 'owner' || role === 'admin' || role === 'hall_cashier' || role === 'cashier' || auth.provider === 'token';
+      if ((body.type !== undefined || body.location !== undefined) && !canEditType) {
+        return json({ ok: false, success: false, error: 'تعديل نوع الطاولة متاح لكاشير الصالة والمالك فقط.' }, 403);
+      }
+
+      const rawTypeVal = String(body.type || body.location || existing?.type || existing?.location || '').trim();
+      const type =
+        rawTypeVal === 'VIP' || rawTypeVal.toLowerCase() === 'vip'
+          ? 'VIP'
+          : rawTypeVal === 'تراس' || rawTypeVal.toLowerCase() === 'terrace'
+          ? 'تراس'
+          : 'عادية';
+      const location = type === 'VIP' ? 'vip' : type === 'تراس' ? 'terrace' : 'indoor';
+
       const branchId = String(body.branch_id || body.branchId || existing?.branch_id || 'downtown').trim();
       const tableNumber = Number(body.table_number ?? body.tableNumber ?? existing?.table_number ?? 0) || 0;
       const name = String(body.name || existing?.name || (tableNumber ? `طاولة ${tableNumber}` : id)).trim();
+      const seats = Number(body.seats ?? existing?.seats ?? 4) || 4;
       const status = String(body.status || existing?.status || 'available').trim();
+      const currentOrderId =
+        status === 'available'
+          ? null
+          : body.current_order_id !== undefined
+          ? body.current_order_id
+            ? String(body.current_order_id)
+            : null
+          : existing?.current_order_id || null;
       const openedAt =
-        body.opened_at !== undefined
+        status === 'available'
+          ? ''
+          : body.opened_at !== undefined
           ? String(body.opened_at || '')
           : status === 'reserved' || status === 'occupied'
           ? existing?.opened_at || now
           : '';
-      const cashierEmail = body.cashier_email !== undefined ? String(body.cashier_email || '') : String(existing?.cashier_email || auth.email || '');
+      const cashierEmail =
+        status === 'available'
+          ? ''
+          : body.cashier_email !== undefined
+          ? String(body.cashier_email || '')
+          : String(existing?.cashier_email || auth.email || '');
 
       await db
         .prepare(
-          `INSERT INTO tables (id, name, branch_id, table_number, seats, location, status, opened_at, cashier_email, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO tables (id, name, branch_id, table_number, seats, location, type, status, current_order_id, opened_at, cashier_email, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              branch_id = excluded.branch_id,
              table_number = excluded.table_number,
+             seats = excluded.seats,
+             location = excluded.location,
+             type = excluded.type,
              status = excluded.status,
+             current_order_id = excluded.current_order_id,
              opened_at = excluded.opened_at,
              cashier_email = excluded.cashier_email,
              updated_at = excluded.updated_at`
         )
-        .bind(id, name, branchId, tableNumber, Number(existing?.seats || 4), String(existing?.location || 'indoor'), status, openedAt, cashierEmail, now)
+        .bind(id, name, branchId, tableNumber, seats, location, type, status, currentOrderId, openedAt, cashierEmail, now)
         .run();
 
       const updated = await db.prepare('SELECT * FROM tables WHERE id = ?').bind(id).first();
@@ -63,7 +98,7 @@ export async function onRequest(context) {
         ok: true,
         success: true,
         message: 'تم الحفظ بنجاح',
-        table: updated || { id, name, branch_id: branchId, table_number: tableNumber, status, opened_at: openedAt },
+        table: updated || { id, name, branch_id: branchId, table_number: tableNumber, seats, location, type, status, current_order_id: currentOrderId, opened_at: openedAt },
       });
     }
 

@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Crown,
   FileSpreadsheet,
+  Leaf,
   Lock,
   Plus,
   Printer,
@@ -11,7 +13,7 @@ import {
 import { formatEgp } from '../data/restaurant';
 import { useStore } from '../store/useStore';
 import { exportRowsToExcel, getElapsedMinutes } from './posApi';
-import { PosShiftClosing, PosTableArea, VOID_REASONS } from './posTypes';
+import { PosShiftClosing, PosTableArea, PosTableType, VOID_REASONS } from './posTypes';
 import PosPrintModal, { PosVoidReportPayload } from './PosPrintModal';
 import { usePosData } from './usePosData';
 
@@ -25,21 +27,50 @@ const ADMIN_ROLE_LABELS: Record<string, string> = {
   all: 'تقرير مجمع (كل الكاشيرية)',
 };
 
+const TYPE_TO_AREA: Record<PosTableType, PosTableArea> = {
+  عادية: 'indoor',
+  تراس: 'terrace',
+  VIP: 'vip',
+};
+
+function resolveTableType(type?: PosTableType, area?: PosTableArea): PosTableType {
+  if (type === 'VIP' || type === 'تراس' || type === 'عادية') return type;
+  if (area === 'vip') return 'VIP';
+  if (area === 'terrace') return 'تراس';
+  return 'عادية';
+}
+
 export function AdminPosConfigPanel() {
-  const { menuItems, categories } = useStore();
-  const { state, saveTable, deleteTable, saveExtra, deleteExtra, saveSettings } = usePosData(true);
+  const { currentUser, menuItems, categories } = useStore();
+  const { state, saveTable, deleteTable, releaseTable, saveExtra, deleteExtra, saveSettings } = usePosData(true);
+
+  const isOwner =
+    currentUser?.email?.toLowerCase() === 'admin@elmotam.com' ||
+    (currentUser?.role as string) === 'owner';
+  const canManageTables =
+    isOwner ||
+    currentUser?.role === 'admin' ||
+    currentUser?.role === 'hall_cashier' ||
+    currentUser?.role === 'cashier';
 
   const [msg, setMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
   const notify = (t: string) => {
+    setErrMsg('');
     setMsg(t);
     window.setTimeout(() => setMsg(''), 3000);
+  };
+  const notifyErr = (t: string) => {
+    setMsg('');
+    setErrMsg(t);
+    window.setTimeout(() => setErrMsg(''), 4000);
   };
 
   // New Table
   const [tblCode, setTblCode] = useState('');
   const [tblName, setTblName] = useState('');
   const [tblSeats, setTblSeats] = useState('4');
-  const [tblArea, setTblArea] = useState<PosTableArea>('indoor');
+  const [tblType, setTblType] = useState<PosTableType>('عادية');
 
   // New Extra
   const [extName, setExtName] = useState('');
@@ -49,12 +80,26 @@ export function AdminPosConfigPanel() {
 
   // Settings
   const [servicePct, setServicePct] = useState(String(state.settings.servicePercent ?? 12));
+  const [serviceEnabled, setServiceEnabled] = useState(state.settings.serviceEnabled !== false);
   const [taxPct, setTaxPct] = useState(String(state.settings.taxPercent ?? 14));
+  const [taxEnabled, setTaxEnabled] = useState(state.settings.taxEnabled !== false);
   const [commType, setCommType] = useState<'percent' | 'fixed'>(state.settings.deliveryCommissionType);
   const [commVal, setCommVal] = useState(String(state.settings.deliveryCommissionValue ?? 10));
   const [commBase, setCommBase] = useState<'total' | 'count'>(state.settings.deliveryCommissionBase);
   const [overrideLim, setOverrideLim] = useState(String(state.settings.managerOverrideLimit ?? 200));
   const [maxDiscPct, setMaxDiscPct] = useState(String(state.settings.maxCashierDiscountPercent ?? 10));
+
+  useEffect(() => {
+    setServicePct(String(state.settings.servicePercent ?? 12));
+    setServiceEnabled(state.settings.serviceEnabled !== false);
+    setTaxPct(String(state.settings.taxPercent ?? 14));
+    setTaxEnabled(state.settings.taxEnabled !== false);
+    setCommType(state.settings.deliveryCommissionType);
+    setCommVal(String(state.settings.deliveryCommissionValue ?? 10));
+    setCommBase(state.settings.deliveryCommissionBase);
+    setOverrideLim(String(state.settings.managerOverrideLimit ?? 200));
+    setMaxDiscPct(String(state.settings.maxCashierDiscountPercent ?? 10));
+  }, [state.settings]);
 
   // Promo & Credit Customer
   const [promoCode, setPromoCode] = useState('');
@@ -66,55 +111,158 @@ export function AdminPosConfigPanel() {
   return (
     <div dir="rtl" className="space-y-6">
       {msg && <p className="rounded-xl border border-green-300 bg-green-50 px-4 py-2.5 text-xs font-black text-green-800">{msg}</p>}
+      {errMsg && <p className="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-xs font-black text-[#9E1C22]">{errMsg}</p>}
 
-      {/* 1. Tables Manager */}
+      {/* 1. Tables Manager (Up to 100 tables in D1) */}
       <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
-        <h2 className="text-base font-black">إدارة طاولات الصالة ({state.tables.length})</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-black">إدارة طاولات الصالة ({state.tables.length} / 100 طاولة)</h2>
+          <span className="rounded-lg bg-[#FAF6EE] px-3 py-1 text-[11px] font-bold text-[#12100E]/70">
+            الحد الأقصى 100 طاولة
+          </span>
+        </div>
+
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <input value={tblCode} onChange={(e) => setTblCode(e.target.value)} placeholder="الرقم (T21)" className="gb-input" />
-          <input value={tblName} onChange={(e) => setTblName(e.target.value)} placeholder="الاسم (VIP 4)" className="gb-input" />
+          <input value={tblCode} onChange={(e) => setTblCode(e.target.value)} placeholder="الرقم (مثال: T21)" className="gb-input" />
+          <input value={tblName} onChange={(e) => setTblName(e.target.value)} placeholder="الاسم (مثال: VIP 4)" className="gb-input" />
           <select value={tblSeats} onChange={(e) => setTblSeats(e.target.value)} className="gb-input">
-            {[2, 4, 6, 8, 10, 12].map((s) => <option key={s} value={s}>{s} كراسي</option>)}
+            {[2, 4, 6, 8, 10, 12, 16].map((s) => <option key={s} value={s}>{s} كراسي</option>)}
           </select>
-          <select value={tblArea} onChange={(e) => setTblArea(e.target.value as PosTableArea)} className="gb-input">
-            <option value="indoor">داخلي</option>
-            <option value="terrace">تراس</option>
-            <option value="vip">VIP</option>
+          <select value={tblType} onChange={(e) => setTblType(e.target.value as PosTableType)} className="gb-input">
+            <option value="عادية">عادية</option>
+            <option value="تراس">تراس</option>
+            <option value="VIP">VIP</option>
           </select>
           <button
             type="button"
+            disabled={state.tables.length >= 100}
             onClick={async () => {
-              if (!tblCode.trim()) return;
+              if (state.tables.length >= 100) {
+                notifyErr('الحد الأقصى المسموح به هو 100 طاولة.');
+                return;
+              }
+              const nextNum = state.tables.length + 1;
+              const code = tblCode.trim() || `T${nextNum}`;
               const res = await saveTable({
-                code: tblCode.trim(),
-                name: tblName.trim() || tblCode.trim(),
+                code,
+                name: tblName.trim() || `طاولة ${nextNum}`,
                 seats: Number(tblSeats) || 4,
-                area: tblArea,
+                area: TYPE_TO_AREA[tblType],
+                type: tblType,
                 status: 'available',
-                sortOrder: state.tables.length + 1,
+                sortOrder: nextNum,
               });
               if (res.ok) {
                 setTblCode('');
                 setTblName('');
-                notify('تم إضافة الطاولة بنجاح');
+                notify('تم إضافة الطاولة وحفظها في قاعدة البيانات');
+              } else {
+                notifyErr(res.error || 'تعذر إضافة الطاولة');
               }
             }}
-            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#0D0C0B] text-xs font-black text-[#D4A43A]"
+            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-black text-[#D4A43A] disabled:opacity-50"
           >
-            <Plus className="h-4 w-4" /> إضافة طاولة
+            <Plus className="h-4 w-4" /> + إضافة طاولة
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-5">
-          {state.tables.map((t) => (
-            <div key={t.id} className="flex items-center justify-between rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] px-3 py-2 text-xs">
-              <div>
-                <p className="font-black">{t.code} — {t.name}</p>
-                <p className="text-[10px] text-[#12100E]/60">{t.seats} كراسي | {t.area === 'vip' ? 'VIP' : t.area === 'terrace' ? 'تراس' : 'داخلي'}</p>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          {state.tables.map((t) => {
+            const tableType = resolveTableType(t.type, t.area);
+            const statusLabel =
+              t.status === 'occupied' ? 'مشغولة' : t.status === 'reserved' ? 'محجوزة' : 'فاضية';
+            const statusCls =
+              t.status === 'occupied'
+                ? 'bg-red-100 text-[#9E1C22]'
+                : t.status === 'reserved'
+                ? 'bg-amber-100 text-amber-900'
+                : 'bg-emerald-100 text-emerald-800';
+            return (
+              <div
+                key={t.id}
+                className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-xs ${
+                  tableType === 'VIP'
+                    ? 'border-[#D4A43A]/60 bg-amber-50/40'
+                    : tableType === 'تراس'
+                    ? 'border-emerald-300/70 bg-emerald-50/30'
+                    : 'border-[#12100E]/10 bg-[#FAF6EE]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-black text-[#12100E]">{t.code} — {t.name}</p>
+                    <p className="text-[10px] text-[#12100E]/65">{t.seats} كراسي</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${statusCls}`}>
+                      {statusLabel}
+                    </span>
+                    <button
+                      type="button"
+                      title="حذف طاولة"
+                      onClick={async () => {
+                        const res = await deleteTable(t.id);
+                        if (res.ok) notify(`تم حذف الطاولة ${t.code}`);
+                        else notifyErr(res.error || 'تعذر حذف الطاولة');
+                      }}
+                      className="rounded p-1 text-[#9E1C22] hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-black ${
+                    tableType === 'VIP'
+                      ? 'bg-[#D4A43A]/25 text-[#9C6F14]'
+                      : tableType === 'تراس'
+                      ? 'bg-emerald-800 text-white'
+                      : 'bg-blue-100 text-blue-900'
+                  }`}>
+                    {tableType === 'VIP' && <Crown className="h-3 w-3" />}
+                    {tableType === 'تراس' && <Leaf className="h-3 w-3" />}
+                    {tableType}
+                  </span>
+
+                  {canManageTables && (
+                    <select
+                      value={tableType}
+                      onChange={async (e) => {
+                        const nextType = e.target.value as PosTableType;
+                        const res = await saveTable({
+                          ...t,
+                          type: nextType,
+                          area: TYPE_TO_AREA[nextType],
+                        });
+                        if (res.ok) notify(`تم تحديث نوع الطاولة ${t.code} إلى ${nextType}`);
+                        else notifyErr(res.error || 'تعذر تعديل نوع الطاولة');
+                      }}
+                      className="rounded-lg border border-[#12100E]/15 bg-white px-2 py-1 text-[10px] font-bold"
+                    >
+                      <option value="عادية">عادية</option>
+                      <option value="تراس">تراس</option>
+                      <option value="VIP">VIP</option>
+                    </select>
+                  )}
+                </div>
+
+                {t.status !== 'available' && canManageTables && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await releaseTable(t.id);
+                      if (res.ok) notify(`تم تحرير الطاولة ${t.code} وإعادتها متاحة`);
+                      else notifyErr(res.error || 'تعذر تحرير الطاولة');
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-[#0D0C0B] py-1 text-[10px] font-black text-[#D4A43A]"
+                  >
+                    <Unlock className="h-3 w-3" /> فك / تحرير الطاولة
+                  </button>
+                )}
               </div>
-              <button type="button" onClick={() => deleteTable(t.id)} className="text-[#9E1C22] hover:opacity-75"><Trash2 className="h-3.5 w-3.5" /></button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -167,15 +315,63 @@ export function AdminPosConfigPanel() {
       {/* 3. POS Tax, Service & Delivery Commission Settings */}
       <div className="space-y-4 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-5">
         <h2 className="text-base font-black">إعدادات الخدمة والضريبة وعمولة الدليفري</h2>
+        {isOwner ? (
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#D4A43A]/45 bg-[#FAF6EE] p-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-black">ضريبة الخدمة % (الصالة)</label>
+                <button
+                  type="button"
+                  onClick={() => setServiceEnabled((v) => !v)}
+                  className={`rounded-lg px-2.5 py-1 text-[10px] font-black ${
+                    serviceEnabled ? 'bg-[#1B6B3A] text-white' : 'bg-[#9E1C22]/15 text-[#9E1C22]'
+                  }`}
+                >
+                  {serviceEnabled ? 'مفعلة ✓' : 'ملغاة ✕'}
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                disabled={!serviceEnabled}
+                value={servicePct}
+                onChange={(e) => setServicePct(e.target.value)}
+                className="gb-input disabled:opacity-50"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-black">الضريبة %</label>
+                <button
+                  type="button"
+                  onClick={() => setTaxEnabled((v) => !v)}
+                  className={`rounded-lg px-2.5 py-1 text-[10px] font-black ${
+                    taxEnabled ? 'bg-[#1B6B3A] text-white' : 'bg-[#9E1C22]/15 text-[#9E1C22]'
+                  }`}
+                >
+                  {taxEnabled ? 'مفعلة ✓' : 'ملغاة ✕'}
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                disabled={!taxEnabled}
+                value={taxPct}
+                onChange={(e) => setTaxPct(e.target.value)}
+                className="gb-input disabled:opacity-50"
+              />
+            </div>
+          </div>
+        ) : (
+          <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+            تعديل وتفعيل ضريبة الخدمة والضريبة متاح للمالك فقط (admin@elmotam.com). القيمة الحالية: الخدمة {state.settings.serviceEnabled !== false ? `${state.settings.servicePercent}%` : 'ملغاة'} | الضريبة {state.settings.taxEnabled !== false ? `${state.settings.taxPercent}%` : 'ملغاة'}
+          </p>
+        )}
+
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div>
-            <label className="mb-1 block text-xs font-bold">نسبة الخدمة % (الصالة)</label>
-            <input type="number" value={servicePct} onChange={(e) => setServicePct(e.target.value)} className="gb-input" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">نسبة الضريبة %</label>
-            <input type="number" value={taxPct} onChange={(e) => setTaxPct(e.target.value)} className="gb-input" />
-          </div>
           <div>
             <label className="mb-1 block text-xs font-bold">حد موافقة المدير للفويد (ج.م)</label>
             <input type="number" value={overrideLim} onChange={(e) => setOverrideLim(e.target.value)} className="gb-input" />
@@ -264,16 +460,22 @@ export function AdminPosConfigPanel() {
         <button
           type="button"
           onClick={async () => {
-            await saveSettings({
-              servicePercent: Number(servicePct) || 0,
-              taxPercent: Number(taxPct) || 0,
+            const payload: Record<string, unknown> = {
               deliveryCommissionType: commType,
               deliveryCommissionValue: Number(commVal) || 0,
               deliveryCommissionBase: commBase,
               managerOverrideLimit: Number(overrideLim) || 200,
               maxCashierDiscountPercent: Number(maxDiscPct) || 10,
-            });
-            notify('تم حفظ إعدادات الكاشير بنجاح');
+            };
+            if (isOwner) {
+              payload.servicePercent = Math.max(0, Number(servicePct) || 0);
+              payload.serviceEnabled = serviceEnabled;
+              payload.taxPercent = Math.max(0, Number(taxPct) || 0);
+              payload.taxEnabled = taxEnabled;
+            }
+            const res = await saveSettings(payload);
+            if (res.ok) notify('تم حفظ إعدادات الكاشير بنجاح');
+            else notifyErr(res.error || 'تعذر حفظ الإعدادات');
           }}
           className="rounded-xl bg-[#1B6B3A] px-6 py-2.5 text-xs font-black text-white"
         >

@@ -241,7 +241,13 @@ export default function AdminPage({ onOpenAuth, onNavigate }: AdminPageProps) {
   ];
 
   const allowedTabs = tabs.filter((tb) => tb.allowed);
-  const [selectedTab, setSelectedTab] = useState<AdminTab>(allowedTabs[0]?.id || 'orders');
+  const [selectedTab, setSelectedTab] = useState<AdminTab>(() => {
+    if (typeof window !== 'undefined') {
+      const sub = window.location.pathname.replace(/\/+$/, '');
+      if (sub === '/admin/settings') return 'settings';
+    }
+    return allowedTabs[0]?.id || 'orders';
+  });
   const activeTab = allowedTabs.some((tb) => tb.id === selectedTab)
     ? selectedTab
     : allowedTabs[0]?.id || 'orders';

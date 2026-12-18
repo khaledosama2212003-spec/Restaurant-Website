@@ -11,6 +11,10 @@ export const DEFAULT_SETTINGS_MAP = {
   restaurant_commission_percent: '10',
   payment_gateway_active: 'manual',
   working_hours: '11:00 - 02:00',
+  service_fee_percent: '12',
+  service_fee_enabled: '1',
+  tax_percent: '14',
+  tax_enabled: '1',
 };
 
 const CORE_SCHEMA_STATEMENTS = [
@@ -55,7 +59,9 @@ const CORE_SCHEMA_STATEMENTS = [
     table_number INTEGER,
     seats INTEGER DEFAULT 4,
     location TEXT DEFAULT 'indoor',
+    type TEXT DEFAULT 'عادية',
     status TEXT DEFAULT 'available',
+    current_order_id TEXT DEFAULT NULL,
     opened_at TEXT,
     cashier_email TEXT,
     updated_at TEXT
@@ -275,7 +281,9 @@ export async function ensureCoreSchema(db, force = false) {
       ['table_number', 'INTEGER'],
       ['seats', 'INTEGER DEFAULT 4'],
       ['location', "TEXT DEFAULT 'indoor'"],
+      ['type', "TEXT DEFAULT 'عادية'"],
       ['status', "TEXT DEFAULT 'available'"],
+      ['current_order_id', 'TEXT DEFAULT NULL'],
       ['opened_at', 'TEXT'],
       ['cashier_email', 'TEXT'],
       ['updated_at', 'TEXT'],

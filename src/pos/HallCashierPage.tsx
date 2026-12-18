@@ -3,6 +3,8 @@ import {
   ArrowLeftRight,
   Clock,
   CreditCard,
+  Crown,
+  Leaf,
   Lock,
   LogOut,
   PauseCircle,
@@ -15,6 +17,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Unlock,
   Users,
   Wallet,
   X,
@@ -38,6 +41,8 @@ import {
   PosSelectedExtra,
   PosShiftClosing,
   PosTable,
+  PosTableArea,
+  PosTableType,
   resolvePosPermissions,
   VOID_REASONS,
 } from './posTypes';
@@ -51,17 +56,27 @@ interface HallCashierPageProps {
   onNavigate: (page: AppPage) => void;
 }
 
-const AREA_LABELS: Record<string, string> = {
-  all: 'الكل',
-  indoor: 'داخلي',
-  terrace: 'تراس',
-  vip: 'VIP',
+type TableFilterKey = 'all' | 'عادية' | 'تراس' | 'VIP' | 'available' | 'occupied';
+
+const TYPE_TO_AREA: Record<PosTableType, PosTableArea> = {
+  عادية: 'indoor',
+  تراس: 'terrace',
+  VIP: 'vip',
 };
+
+function resolveTableType(tbl: PosTable): PosTableType {
+  if (tbl.type === 'VIP' || tbl.type === 'تراس' || tbl.type === 'عادية') return tbl.type;
+  if (tbl.area === 'vip') return 'VIP';
+  if (tbl.area === 'terrace') return 'تراس';
+  return 'عادية';
+}
 
 export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
   const { currentUser, menuItems, categories, restaurantSettings, signOut } = useStore();
   const posPerms = useMemo(() => resolvePosPermissions(currentUser), [currentUser]);
   const isAdmin = currentUser?.role === 'admin' || (currentUser?.role as string) === 'owner';
+  const canManageTableType =
+    isAdmin || currentUser?.role === 'hall_cashier' || currentUser?.role === 'cashier';
   const isAuthorized = Boolean(currentUser && (isAdmin || posPerms.canOpenHall));
 
   const {
@@ -69,7 +84,11 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     loading,
     refresh,
     saveTable,
+    deleteTable,
     saveOrder,
+    closeOrder,
+    cancelOrder,
+    releaseTable,
     recordVoid,
     recordHold,
     recordDiscount,
@@ -94,7 +113,13 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     return () => window.clearInterval(t);
   }, []);
 
-  const [areaFilter, setAreaFilter] = useState<'all' | 'indoor' | 'terrace' | 'vip'>('all');
+  const [tableFilter, setTableFilter] = useState<TableFilterKey>('all');
+  const [addTableModalOpen, setAddTableModalOpen] = useState(false);
+  const [newTblCode, setNewTblCode] = useState('');
+  const [newTblName, setNewTblName] = useState('');
+  const [newTblSeats, setNewTblSeats] = useState('4');
+  const [newTblType, setNewTblType] = useState<PosTableType>('عادية');
+  const [releasingTableId, setReleasingTableId] = useState<string | null>(null);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [menuSearch, setMenuSearch] = useState('');
   const [menuCategory, setMenuCategory] = useState<string>('all');
@@ -176,10 +201,35 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     [hallOrders, activeOrderId]
   );
 
+  const getOrderForTable = (tbl: PosTable): PosOrder | null => {
+    if (tbl.activeOrderId) {
+      const found = hallOrders.find((o) => o.id === tbl.activeOrderId && o.status === 'open');
+      if (found) return found;
+    }
+    return hallOrders.find((o) => o.tableId === tbl.id && o.status === 'open') || null;
+  };
+
   const filteredTables = useMemo(() => {
-    if (areaFilter === 'all') return state.tables;
-    return state.tables.filter((t) => t.area === areaFilter);
-  }, [state.tables, areaFilter]);
+    return state.tables.filter((t) => {
+      const tType = resolveTableType(t);
+      const hasOpenOrd = state.orders.some(
+        (o) =>
+          o.type === 'hall' &&
+          o.status === 'open' &&
+          (o.tableId === t.id || (t.activeOrderId && o.id === t.activeOrderId))
+      );
+      const isBusy = t.status === 'occupied' || hasOpenOrd;
+      if (tableFilter === 'all') return true;
+      if (tableFilter === 'available') return !isBusy && t.status !== 'reserved';
+      if (tableFilter === 'occupied') return isBusy;
+      return tType === tableFilter;
+    });
+  }, [state.tables, state.orders, tableFilter]);
+
+  const liveOrderTotals = useMemo(() => {
+    if (!activeOrder) return null;
+    return computeOrderTotals(activeOrder.items, activeOrder.discount, 'hall', state.settings);
+  }, [activeOrder, state.settings]);
 
   const filteredMenu = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
@@ -191,23 +241,14 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     });
   }, [menuItems, menuCategory, menuSearch]);
 
-  const getOrderForTable = (tbl: PosTable): PosOrder | null => {
-    if (tbl.activeOrderId) {
-      const found = hallOrders.find((o) => o.id === tbl.activeOrderId && o.status === 'open');
-      if (found) return found;
-    }
-    return hallOrders.find((o) => o.tableId === tbl.id && o.status === 'open') || null;
-  };
-
   const handleTableClick = (tbl: PosTable) => {
-    if (tbl.status === 'cleaning') return;
     const existing = getOrderForTable(tbl);
     if (existing) {
       setActiveOrderId(existing.id);
       return;
     }
     if (tbl.status === 'occupied' && !isAdmin) {
-      showToast('هذه الطاولة مفتوحة بواسطة كاشير آخر.', 'err');
+      showToast('هذه الطاولة مشغولة حالياً. يمكنك استخدام زر "فك الطاولة" إذا كانت معلقة.', 'err');
       return;
     }
     if (isShiftLocked) {
@@ -220,12 +261,37 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     setCustPhoneInput('');
   };
 
+  const handleManualReleaseTable = async (tbl: PosTable) => {
+    if (!canManageTableType) {
+      showToast('تحرير الطاولة متاح لكاشير الصالة والمالك فقط.', 'err');
+      return;
+    }
+    setReleasingTableId(tbl.id);
+    try {
+      const res = await releaseTable(tbl.id);
+      if (!res.ok) {
+        showToast(res.error || 'تعذر تحرير الطاولة.', 'err');
+        return;
+      }
+      if (activeOrder && activeOrder.tableId === tbl.id) {
+        setActiveOrderId(null);
+      }
+      showToast(`تم فك وتحرير الطاولة ${tbl.code} وإعادتها فاضية ✓`);
+    } finally {
+      setReleasingTableId(null);
+    }
+  };
+
   const handleCreateTableOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!openTableModal || !currentUser) return;
     const seq = nextDailySequence(state.orders, 'hall');
     const nowIso = new Date().toISOString();
     const orderId = `hord_${Date.now()}`;
+    const effServicePct =
+      state.settings.serviceEnabled === false ? 0 : Number(state.settings.servicePercent) || 0;
+    const effTaxPct =
+      state.settings.taxEnabled === false ? 0 : Number(state.settings.taxPercent) || 0;
     const newOrder: PosOrder = {
       id: orderId,
       invoiceNumber: `#${seq}`,
@@ -244,8 +310,8 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
       openedAt: nowIso,
       items: [],
       discount: null,
-      servicePercent: state.settings.servicePercent,
-      taxPercent: state.settings.taxPercent,
+      servicePercent: effServicePct,
+      taxPercent: effTaxPct,
       subtotal: 0,
       discountAmount: 0,
       serviceAmount: 0,
@@ -268,6 +334,7 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
       ...openTableModal,
       status: 'occupied',
       activeOrderId: orderId,
+      cleaningUntil: '',
     });
     setOpenTableModal(null);
     setActiveOrderId(orderId);
@@ -457,22 +524,24 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
     });
     const updated = await persistUpdatedOrder(activeOrder, nextItems);
     if (voidModal.wholeOrder) {
-      await saveOrder({ ...updated, status: 'voided', closedAt: new Date().toISOString() });
-      const tbl = state.tables.find((t) => t.id === activeOrder.tableId);
-      if (tbl) {
-        await saveTable({
-          ...tbl,
-          status: 'cleaning',
-          activeOrderId: '',
-          cleaningUntil: new Date(Date.now() + 5 * 60000).toISOString(),
-        });
+      const cancelRes = await cancelOrder(
+        { ...updated, status: 'voided', closedAt: new Date().toISOString() },
+        'voided'
+      );
+      if (!cancelRes.ok) {
+        showToast(cancelRes.error || 'تعذر إلغاء الأوردر وتحرير الطاولة.', 'err');
+        return;
       }
       setActiveOrderId(null);
     }
     setVoidModal(null);
     setVoidNote('');
     setManagerPassInput('');
-    showToast('تم تسجيل الفويد في قاعدة البيانات للمراجعة');
+    showToast(
+      voidModal.wholeOrder
+        ? 'تم إلغاء الأوردر وإرجاع الطاولة فاضية ✓'
+        : 'تم تسجيل الفويد في قاعدة البيانات للمراجعة'
+    );
   };
 
   const handleApplyDiscount = async () => {
@@ -566,13 +635,14 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
       ...destTable,
       status: 'occupied',
       activeOrderId: activeOrder.id,
+      cleaningUntil: '',
     });
     if (oldTable) {
       await saveTable({
         ...oldTable,
-        status: 'cleaning',
+        status: 'available',
         activeOrderId: '',
-        cleaningUntil: new Date(Date.now() + 5 * 60000).toISOString(),
+        cleaningUntil: '',
       });
     }
     setTransferModalOpen(false);
@@ -580,9 +650,10 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
   };
 
   const getBillDueAmount = (order: PosOrder, billIdx: number | null): number => {
-    if (order.splitMode === 'none' || billIdx === null) return order.total;
+    const totals = computeOrderTotals(order.items, order.discount, 'hall', state.settings);
+    if (order.splitMode === 'none' || billIdx === null) return totals.total;
     if (order.splitMode === 'equal') {
-      return Math.round((order.total / Math.max(1, order.splitCount)) * 100) / 100;
+      return Math.round((totals.total / Math.max(1, order.splitCount)) * 100) / 100;
     }
     const items = order.items.filter((i) => !i.voided && (i.billIndex || 1) === billIdx);
     const t = computeOrderTotals(items, null, 'hall', state.settings);
@@ -685,19 +756,31 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
       }
     }
 
+    const syncedTotals = computeOrderTotals(
+      activeOrder.items,
+      activeOrder.discount,
+      'hall',
+      state.settings
+    );
+
     const updatedOrder: PosOrder = {
       ...activeOrder,
+      ...syncedTotals,
       payments: nextPayments,
       paidBills: nextPaidBills,
       status: allPaid ? 'closed' : 'open',
       closedAt: allPaid ? new Date().toISOString() : undefined,
     };
 
-    await saveOrder(updatedOrder);
-    setPayModalOpen(false);
-    setPrintOrder(updatedOrder);
-
     if (allPaid) {
+      const closeRes = await closeOrder(updatedOrder);
+      if (!closeRes.ok) {
+        showToast(closeRes.error || 'تعذر إغلاق الفاتورة وتحرير الطاولة.', 'err');
+        return;
+      }
+      setPayModalOpen(false);
+      setPrintOrder(updatedOrder);
+
       const consumedItems = activeOrder.items
         .filter((i) => !i.voided && i.productId)
         .map((i) => ({ productId: i.productId, qty: i.qty }));
@@ -712,18 +795,12 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
           `فاتورة صالة ${updatedOrder.invoiceNumber}`
         );
       }
-      const tbl = state.tables.find((t) => t.id === activeOrder.tableId);
-      if (tbl) {
-        await saveTable({
-          ...tbl,
-          status: 'available',
-          activeOrderId: '',
-          cleaningUntil: '',
-        });
-      }
       setActiveOrderId(null);
-      showToast(`تم تحصيل الفاتورة ${updatedOrder.invoiceNumber} وإغلاق الطاولة ✓`);
+      showToast(`تم تحصيل الفاتورة ${updatedOrder.invoiceNumber} وإرجاع الطاولة فاضية ✓`);
     } else {
+      await saveOrder(updatedOrder);
+      setPayModalOpen(false);
+      setPrintOrder(updatedOrder);
       showToast(`تم تحصيل فاتورة العميل رقم ${payBillIndex} ✓ — الطاولة ما زالت مفتوحة لباقي العملاء.`);
     }
   };
@@ -864,115 +941,256 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
       {/* VIEW 1: Floor Map (when no table order selected) */}
       {!activeOrder ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3">
-            <div className="flex flex-wrap gap-1.5">
-              {(['all', 'indoor', 'terrace', 'vip'] as const).map((ar) => (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#12100E]/10 bg-[#FFFDF9] p-3.5 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `الكل (${state.tables.length})` },
+                  { id: 'عادية', label: 'عادية' },
+                  { id: 'تراس', label: 'تراس 🌿' },
+                  { id: 'VIP', label: 'VIP 👑' },
+                  { id: 'available', label: 'فاضية' },
+                  { id: 'occupied', label: 'مشغولة' },
+                ] as const
+              ).map((flt) => (
                 <button
-                  key={ar}
+                  key={flt.id}
                   type="button"
-                  onClick={() => setAreaFilter(ar)}
-                  className={`rounded-xl px-4 py-2 text-xs font-black ${
-                    areaFilter === ar ? 'bg-[#0D0C0B] text-[#D4A43A]' : 'bg-[#FAF6EE] text-[#12100E]'
+                  onClick={() => setTableFilter(flt.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-black transition ${
+                    tableFilter === flt.id
+                      ? 'bg-[#0D0C0B] text-[#D4A43A] shadow-sm'
+                      : 'bg-[#FAF6EE] text-[#12100E] hover:bg-[#EFE7D6]'
                   }`}
                 >
-                  {AREA_LABELS[ar]}
+                  {flt.label}
                 </button>
               ))}
             </div>
+
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
-              <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-green-600" /> متاحة</span>
-              <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-red-600" /> مشغولة</span>
-              <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-amber-500" /> محجوزة</span>
-              <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-neutral-500" /> تحت التنظيف</span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-800">
+                <i className="h-3 w-3 rounded-full bg-emerald-500" /> فاضية
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-red-700">
+                <i className="h-3 w-3 rounded-full bg-red-500" /> مشغولة
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-amber-700">
+                <i className="h-3 w-3 rounded-full bg-amber-400" /> محجوزة
+              </span>
+              {canManageTableType && (
+                <button
+                  type="button"
+                  disabled={state.tables.length >= 100}
+                  onClick={() => {
+                    const nextN = state.tables.length + 1;
+                    setNewTblCode(`T${nextN}`);
+                    setNewTblName(`طاولة ${nextN}`);
+                    setNewTblSeats('4');
+                    setNewTblType('عادية');
+                    setAddTableModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[#0D0C0B] px-3 py-1.5 text-xs font-black text-[#D4A43A] disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> + إضافة طاولة ({state.tables.length}/100)
+                </button>
+              )}
             </div>
           </div>
 
           {loading ? (
             <div className="py-12 text-center text-sm font-bold">جاري تحميل الطاولات...</div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {filteredTables.map((tbl) => {
                 const ord = getOrderForTable(tbl);
-                const isOccupied = Boolean(ord) || tbl.status === 'occupied';
-                const elapsedMin = ord ? getElapsedMinutes(ord.openedAt, nowMs) : 0;
-                const timerColor =
-                  elapsedMin >= 60 ? 'bg-red-700 text-white' : elapsedMin >= 30 ? 'bg-amber-400 text-[#0D0C0B]' : 'bg-black/25 text-white';
+                const anyOpenOrd = state.orders.find(
+                  (o) =>
+                    o.type === 'hall' &&
+                    o.status === 'open' &&
+                    (o.tableId === tbl.id || (tbl.activeOrderId && o.id === tbl.activeOrderId))
+                );
+                const displayOrd = ord || anyOpenOrd || null;
+                const isOccupied = Boolean(displayOrd) || tbl.status === 'occupied';
+                const isReserved = !isOccupied && tbl.status === 'reserved';
+                const tblType = resolveTableType(tbl);
+                const elapsedMin = displayOrd ? getElapsedMinutes(displayOrd.openedAt, nowMs) : 0;
 
-                const cardClass = isOccupied
-                  ? 'border-red-500 bg-red-600 text-white hover:bg-red-700'
-                  : tbl.status === 'reserved'
-                  ? 'border-amber-500 bg-amber-400 text-[#0D0C0B]'
-                  : tbl.status === 'cleaning'
-                  ? 'border-neutral-400 bg-neutral-500 text-white'
-                  : 'border-green-600 bg-green-600 text-white hover:bg-green-700';
+                const statusCardClass = isOccupied
+                  ? 'border-red-400 bg-gradient-to-br from-red-50 via-orange-50 to-amber-50 text-[#12100E] shadow-md'
+                  : isReserved
+                  ? 'border-amber-400 bg-amber-50/95 text-amber-950 shadow-sm'
+                  : 'border-emerald-300 bg-emerald-50/90 text-emerald-950 hover:border-emerald-500 hover:shadow-md';
+
+                const vipRingClass = tblType === 'VIP' ? 'ring-2 ring-[#D4A43A]/75' : '';
+
+                const typeBadgeClass =
+                  tblType === 'VIP'
+                    ? 'bg-gradient-to-r from-[#D4A43A] to-[#B6841D] text-[#0D0C0B]'
+                    : tblType === 'تراس'
+                    ? 'bg-emerald-800 text-white'
+                    : 'bg-blue-100 text-blue-900';
+
+                const timerBadgeClass =
+                  elapsedMin >= 60
+                    ? 'bg-[#9E1C22] text-white'
+                    : elapsedMin >= 30
+                    ? 'bg-amber-400 text-[#0D0C0B]'
+                    : 'bg-orange-600 text-white';
+
+                const liveTableTotal = displayOrd
+                  ? computeOrderTotals(displayOrd.items, displayOrd.discount, 'hall', state.settings).total
+                  : 0;
 
                 return (
                   <div
                     key={tbl.id}
                     onClick={() => handleTableClick(tbl)}
-                    className={`flex min-h-[140px] cursor-pointer flex-col justify-between rounded-2xl border-2 p-3.5 shadow-sm transition active:scale-[0.98] ${cardClass}`}
+                    className={`flex min-h-[190px] cursor-pointer flex-col justify-between gap-2.5 rounded-2xl border-2 p-3.5 transition active:scale-[0.99] ${statusCardClass} ${vipRingClass}`}
                   >
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <p className="font-mono-num text-xl font-black leading-none">{tbl.code}</p>
-                        <p className="mt-0.5 text-[11px] font-bold opacity-90">{tbl.name}</p>
+                    {/* Header: Number, Name, Type Badge & Status Badge */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono-num text-xl font-black leading-none text-[#12100E]">
+                            {tbl.code}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-black ${typeBadgeClass}`}
+                          >
+                            {tblType === 'VIP' && <Crown className="h-3 w-3" />}
+                            {tblType === 'تراس' && <Leaf className="h-3 w-3" />}
+                            {tblType}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate text-xs font-bold text-[#12100E]/75">{tbl.name}</p>
                       </div>
-                      <span className="inline-flex items-center gap-0.5 rounded-lg bg-black/20 px-1.5 py-0.5 text-[10px] font-bold">
-                        <Users className="h-3 w-3" /> {ord?.guestsCount || tbl.seats}
-                      </span>
+
+                      <div className="flex flex-col items-end gap-1">
+                        <span
+                          className={`rounded-lg px-2 py-0.5 text-[10px] font-black ${
+                            isOccupied
+                              ? 'bg-[#9E1C22] text-white'
+                              : isReserved
+                              ? 'bg-amber-400 text-[#0D0C0B]'
+                              : 'bg-emerald-600 text-white'
+                          }`}
+                        >
+                          {isOccupied ? 'مشغولة' : isReserved ? 'محجوزة' : 'فاضية'}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-black/5 px-1.5 py-0.5 text-[10px] font-bold text-[#12100E]/75">
+                          <Users className="h-3 w-3" /> {displayOrd?.guestsCount || tbl.seats}
+                        </span>
+                      </div>
                     </div>
 
-                    {isOccupied && ord ? (
-                      <div className="space-y-1">
-                        <div className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-mono-num text-[11px] font-black ${timerColor}`}>
-                          <Clock className="h-3 w-3" />
-                          {formatElapsedHms(ord.openedAt, nowMs)}
+                    {/* Body: Status details */}
+                    {isOccupied && displayOrd ? (
+                      <div className="space-y-1.5 rounded-xl border border-red-200 bg-white/80 p-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono-num font-black text-[#9E1C22]">
+                            فاتورة {displayOrd.invoiceNumber}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-mono-num text-[11px] font-black ${timerBadgeClass}`}
+                          >
+                            <Clock className="h-3 w-3" />
+                            {formatElapsedHms(displayOrd.openedAt, nowMs)}
+                          </span>
                         </div>
-                        {(ord as { kitchenAllReady?: boolean }).kitchenAllReady && (
-                          <p className="inline-flex items-center gap-1 rounded-md bg-[#1B6B3A] px-2 py-0.5 text-[10px] font-black text-white shadow-sm">
+                        {(displayOrd as { kitchenAllReady?: boolean }).kitchenAllReady && (
+                          <p className="inline-flex items-center gap-1 rounded-md bg-[#1B6B3A] px-2 py-0.5 text-[10px] font-black text-white">
                             ✓ جاهز للتسليم
                           </p>
                         )}
-                        {elapsedMin >= 60 && <p className="text-[10px] font-black">⚠️ طاولة متأخرة!</p>}
-                        {elapsedMin >= 30 && elapsedMin < 60 && <p className="text-[10px] font-bold">⏰ قربت تكمل ساعة</p>}
                         <div className="flex items-center justify-between text-[11px] font-bold">
-                          <span>{ord.items.filter((i) => !i.voided).length} صنف</span>
-                          <span className="font-mono-num font-black">{formatEgp(ord.total, 'ar')}</span>
+                          <span>{displayOrd.items.filter((i) => !i.voided).length} صنف</span>
+                          <span className="font-mono-num text-sm font-black text-[#12100E]">
+                            {formatEgp(liveTableTotal, 'ar')}
+                          </span>
                         </div>
-                        <p className="truncate text-[10px] opacity-85">كاشير: {ord.cashierName}</p>
+                        <p className="truncate text-[10px] font-bold text-[#12100E]/65">
+                          الكاشير: {displayOrd.cashierName}
+                        </p>
                       </div>
-                    ) : tbl.status === 'cleaning' ? (
-                      <div className="space-y-1.5">
-                        <p className="text-xs font-black">تحت التنظيف</p>
-                        <button
-                          type="button"
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            await saveTable({ ...tbl, status: 'available', cleaningUntil: '', activeOrderId: '' });
-                            showToast(`الطاولة ${tbl.code} جاهزة الآن`);
-                          }}
-                          className="w-full rounded-lg bg-white py-1.5 text-xs font-black text-[#12100E]"
-                        >
-                          جاهز ✓
-                        </button>
+                    ) : isOccupied ? (
+                      <div className="rounded-xl border border-red-200 bg-white/75 p-2.5 text-[11px] font-black text-[#9E1C22]">
+                        طاولة مشغولة بدون أوردر مفتوح ظاهر
                       </div>
-                    ) : isOccupied && !ord ? (
-                      <div className="space-y-1 text-[11px] font-black">
-                        <p>مشغولة (كاشير آخر)</p>
-                        <p className="text-[10px] opacity-80">غير متاحة للعرض</p>
-                      </div>
-                    ) : tbl.status === 'reserved' ? (
-                      <div className="text-[11px] font-bold">
-                        <p>محجوزة</p>
+                    ) : isReserved ? (
+                      <div className="rounded-xl border border-amber-300 bg-white/70 p-2.5 text-[11px] font-bold text-amber-950">
+                        <p className="font-black">طاولة محجوزة</p>
                         {tbl.reservedBy && <p className="truncate">{tbl.reservedBy}</p>}
                         {tbl.reservedAt && <p className="font-mono-num">{tbl.reservedAt}</p>}
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between text-xs font-black">
-                        <span>متاحة</span>
-                        <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px]">+ فتح</span>
+                      <div className="rounded-xl border border-emerald-200 bg-white/75 px-2.5 py-2 text-center text-xs font-black text-emerald-900">
+                        جاهزة لاستقبال الطلبات
                       </div>
                     )}
+
+                    {/* Footer Actions & Owner/Hall Type Selector */}
+                    <div
+                      className="space-y-1.5 pt-1"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {canManageTableType && (
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[10px] font-bold text-[#12100E]/60">نوع الطاولة:</span>
+                          <select
+                            value={tblType}
+                            onChange={async (e) => {
+                              const nextType = e.target.value as PosTableType;
+                              const res = await saveTable({
+                                ...tbl,
+                                type: nextType,
+                                area: TYPE_TO_AREA[nextType],
+                              });
+                              if (res.ok) showToast(`تم تغيير نوع ${tbl.code} إلى ${nextType}`);
+                              else showToast(res.error || 'تعذر تغيير نوع الطاولة', 'err');
+                            }}
+                            className="rounded-lg border border-[#12100E]/15 bg-white px-2 py-1 text-[10px] font-black text-[#12100E]"
+                          >
+                            <option value="عادية">عادية</option>
+                            <option value="تراس">تراس</option>
+                            <option value="VIP">VIP</option>
+                          </select>
+                        </div>
+                      )}
+
+                      {isOccupied || isReserved ? (
+                        <div className="flex gap-1.5">
+                          {ord && (
+                            <button
+                              type="button"
+                              onClick={() => handleTableClick(tbl)}
+                              className="flex-1 rounded-xl bg-[#0D0C0B] py-2 text-[11px] font-black text-[#D4A43A]"
+                            >
+                              فتح الطلب
+                            </button>
+                          )}
+                          {canManageTableType && (
+                            <button
+                              type="button"
+                              disabled={releasingTableId === tbl.id}
+                              onClick={() => void handleManualReleaseTable(tbl)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#9E1C22] px-2 py-2 text-[11px] font-black text-white hover:bg-[#7D151A] disabled:opacity-60"
+                            >
+                              <Unlock className="h-3.5 w-3.5" />
+                              {releasingTableId === tbl.id ? 'جاري الفك...' : 'فك / تحرير الطاولة'}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleTableClick(tbl)}
+                          className="w-full rounded-xl bg-emerald-600 py-2 text-xs font-black text-white shadow-sm hover:bg-emerald-700"
+                        >
+                          افتح الطاولة
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -1209,18 +1427,41 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
 
             {/* Totals & Actions */}
             <div className="space-y-2 border-t border-[#12100E]/10 bg-[#FAF6EE] p-3.5 rounded-b-2xl text-xs">
-              <div className="flex justify-between"><span>المجموع الفرعي</span><span className="font-mono-num font-bold">{formatEgp(activeOrder.subtotal, 'ar')}</span></div>
-              {activeOrder.discountAmount > 0 && (
+              <div className="flex justify-between">
+                <span>المجموع الفرعي</span>
+                <span className="font-mono-num font-bold">
+                  {formatEgp(liveOrderTotals?.subtotal ?? activeOrder.subtotal, 'ar')}
+                </span>
+              </div>
+              {(liveOrderTotals?.discountAmount ?? activeOrder.discountAmount) > 0 && (
                 <div className="flex justify-between font-bold text-amber-800">
                   <span>خصم ({activeOrder.discount?.byName})</span>
-                  <span className="font-mono-num">-{formatEgp(activeOrder.discountAmount, 'ar')}</span>
+                  <span className="font-mono-num">
+                    -{formatEgp(liveOrderTotals?.discountAmount ?? activeOrder.discountAmount, 'ar')}
+                  </span>
                 </div>
               )}
-              <div className="flex justify-between"><span>الخدمة ({activeOrder.servicePercent}%)</span><span className="font-mono-num">{formatEgp(activeOrder.serviceAmount, 'ar')}</span></div>
-              <div className="flex justify-between"><span>الضريبة ({activeOrder.taxPercent}%)</span><span className="font-mono-num">{formatEgp(activeOrder.taxAmount, 'ar')}</span></div>
+              {(liveOrderTotals?.servicePercent ?? activeOrder.servicePercent) > 0 && (
+                <div className="flex justify-between">
+                  <span>ضريبة الخدمة ({liveOrderTotals?.servicePercent ?? activeOrder.servicePercent}%)</span>
+                  <span className="font-mono-num">
+                    {formatEgp(liveOrderTotals?.serviceAmount ?? activeOrder.serviceAmount, 'ar')}
+                  </span>
+                </div>
+              )}
+              {(liveOrderTotals?.taxPercent ?? activeOrder.taxPercent) > 0 && (
+                <div className="flex justify-between">
+                  <span>الضريبة ({liveOrderTotals?.taxPercent ?? activeOrder.taxPercent}%)</span>
+                  <span className="font-mono-num">
+                    {formatEgp(liveOrderTotals?.taxAmount ?? activeOrder.taxAmount, 'ar')}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#12100E]/15 pt-1.5 text-base font-black">
                 <span>الإجمالي النهائي</span>
-                <span className="font-mono-num text-[#1B6B3A]">{formatEgp(activeOrder.total, 'ar')}</span>
+                <span className="font-mono-num text-[#1B6B3A]">
+                  {formatEgp(liveOrderTotals?.total ?? activeOrder.total, 'ar')}
+                </span>
               </div>
 
               {/* Split Bills Quick Pay */}
@@ -1278,7 +1519,11 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
                 )}
                 <button
                   type="button"
-                  onClick={() => setPrintOrder(activeOrder)}
+                  onClick={() =>
+                    setPrintOrder(
+                      liveOrderTotals ? { ...activeOrder, ...liveOrderTotals } : activeOrder
+                    )
+                  }
                   className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#12100E]/20 bg-white py-2 font-black"
                 >
                   <Printer className="h-3.5 w-3.5" /> طباعة
@@ -1292,11 +1537,97 @@ export default function HallCashierPage({ onNavigate }: HallCashierPageProps) {
                   onClick={() => handleOpenPayModal(null)}
                   className="w-full rounded-xl bg-[#1B6B3A] py-3 text-sm font-black text-white shadow disabled:opacity-50"
                 >
-                  تحصيل ودفع ({formatEgp(activeOrder.total, 'ar')})
+                  تحصيل ودفع ({formatEgp(liveOrderTotals?.total ?? activeOrder.total, 'ar')})
                 </button>
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MODAL: Add New Hall Table (up to 100 tables) */}
+      {addTableModalOpen && canManageTableType && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (state.tables.length >= 100) {
+                showToast('الحد الأقصى 100 طاولة.', 'err');
+                return;
+              }
+              const res = await saveTable({
+                code: newTblCode.trim() || `T${state.tables.length + 1}`,
+                name: newTblName.trim() || `طاولة ${state.tables.length + 1}`,
+                seats: Math.max(1, Number(newTblSeats) || 4),
+                area: TYPE_TO_AREA[newTblType],
+                type: newTblType,
+                status: 'available',
+                sortOrder: state.tables.length + 1,
+              });
+              if (!res.ok) {
+                showToast(res.error || 'تعذر إضافة الطاولة', 'err');
+                return;
+              }
+              setAddTableModalOpen(false);
+              showToast('تم إضافة الطاولة وحفظها في قاعدة البيانات ✓');
+            }}
+            className="w-full max-w-sm space-y-3 rounded-2xl bg-[#FFFDF9] p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black">إضافة طاولة جديدة ({state.tables.length}/100)</h3>
+              <button type="button" onClick={() => setAddTableModalOpen(false)}><X className="h-4 w-4" /></button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">رقم الطاولة *</label>
+              <input
+                type="text"
+                required
+                value={newTblCode}
+                onChange={(e) => setNewTblCode(e.target.value)}
+                placeholder="مثال: T21"
+                className="gb-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">اسم الطاولة</label>
+              <input
+                type="text"
+                value={newTblName}
+                onChange={(e) => setNewTblName(e.target.value)}
+                placeholder="مثال: طاولة 21"
+                className="gb-input"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold">عدد الكراسي</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={newTblSeats}
+                  onChange={(e) => setNewTblSeats(e.target.value)}
+                  className="gb-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold">نوع الطاولة</label>
+                <select
+                  value={newTblType}
+                  onChange={(e) => setNewTblType(e.target.value as PosTableType)}
+                  className="gb-input"
+                >
+                  <option value="عادية">عادية</option>
+                  <option value="تراس">تراس</option>
+                  <option value="VIP">VIP</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button type="button" onClick={() => setAddTableModalOpen(false)} className="flex-1 rounded-xl border py-2.5 text-xs font-bold">إلغاء</button>
+              <button type="submit" className="flex-1 rounded-xl bg-[#0D0C0B] py-2.5 text-xs font-black text-[#D4A43A]">حفظ الطاولة</button>
+            </div>
+          </form>
         </div>
       )}
 

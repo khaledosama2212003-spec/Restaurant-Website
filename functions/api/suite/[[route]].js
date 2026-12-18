@@ -585,6 +585,12 @@ export async function onRequest(context) {
       if (type === 'hall' && tableCode) {
         await db.prepare("UPDATE pos_tables SET status = 'occupied', active_order_id = ?, updated_at = ? WHERE upper(code) = ?")
           .bind(order.id, now, tableCode).run();
+        try {
+          await db.prepare("UPDATE tables SET status = 'occupied', current_order_id = ?, opened_at = ?, updated_at = ? WHERE id = ?")
+            .bind(order.id, now, now, order.tableId).run();
+        } catch {
+          // ignore if tables table doesn't have columns yet
+        }
       }
 
       // Earn loyalty points on online order if phone given

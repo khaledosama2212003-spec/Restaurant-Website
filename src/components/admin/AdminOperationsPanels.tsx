@@ -40,8 +40,6 @@ import {
 } from '../../types';
 import { apiFetch, safeReadJson } from '../../utils/apiAuth';
 import {
-  AppDbSettings,
-  DEFAULT_DB_SETTINGS,
   fetchDbSettings,
   saveDbSettings,
 } from '../../utils/settingsApi';
@@ -630,12 +628,17 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   } = useStore();
   const { lang, t } = useLanguage();
 
-  // Core Restaurant Settings persisted directly in D1 `settings` table
-  const [dbSettings, setDbSettings] = useState<AppDbSettings>(DEFAULT_DB_SETTINGS);
-  const [dbLoading, setDbLoading] = useState(true);
-  const [dbSaving, setDbSaving] = useState(false);
-  const [dbMsg, setDbMsg] = useState('');
-  const [dbErr, setDbErr] = useState('');
+  // Owner-only Tax & Service Fee settings (persisted in D1 `settings`)
+  const isOwner =
+    currentUser?.email?.toLowerCase() === 'admin@elmotam.com' ||
+    (currentUser?.role as string) === 'owner';
+  const [serviceFeePct, setServiceFeePct] = useState('12');
+  const [serviceFeeEnabled, setServiceFeeEnabled] = useState(true);
+  const [taxFeePct, setTaxFeePct] = useState('14');
+  const [taxFeeEnabled, setTaxFeeEnabled] = useState(true);
+  const [taxSaving, setTaxSaving] = useState(false);
+  const [taxMsg, setTaxMsg] = useState('');
+  const [taxErr, setTaxErr] = useState('');
 
   // Payment methods & numbers
   const [vfNumber, setVfNumber] = useState(restaurantSettings.vodafoneCashNumber);
@@ -721,16 +724,20 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
       .then((res) => {
         if (!active) return;
         if (res.ok && res.settings) {
-          setDbSettings(res.settings);
+          setServiceFeePct(res.settings.service_fee_percent ?? '12');
+          setServiceFeeEnabled(
+            res.settings.service_fee_enabled !== '0' &&
+              res.settings.service_fee_enabled !== 'false'
+          );
+          setTaxFeePct(res.settings.tax_percent ?? '14');
+          setTaxFeeEnabled(
+            res.settings.tax_enabled !== '0' && res.settings.tax_enabled !== 'false'
+          );
           if (res.settings.vodafone_cash_number) setVfNumber(res.settings.vodafone_cash_number);
           if (res.settings.instapay_handle) setInstaNumber(res.settings.instapay_handle);
-        } else {
-          setDbErr(res.error || 'تعذر تحميل الإعدادات من قاعدة البيانات.');
         }
       })
-      .finally(() => {
-        if (active) setDbLoading(false);
-      });
+      .catch(() => {});
 
     return () => {
       active = false;
@@ -747,42 +754,29 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
   const [settingsMsg, setSettingsMsg] = useState('');
   const [settingsErr, setSettingsErr] = useState('');
 
-  const handleSaveDbSettings = async (e: React.FormEvent) => {
+  const handleSaveOwnerTaxes = async (e: React.FormEvent) => {
     e.preventDefault();
-    setDbMsg('');
-    setDbErr('');
-    setDbSaving(true);
+    if (!isOwner) return;
+    setTaxMsg('');
+    setTaxErr('');
+    setTaxSaving(true);
     try {
-      const payload: Partial<AppDbSettings> = {
-        whatsapp_number: dbSettings.whatsapp_number.trim(),
-        restaurant_name: dbSettings.restaurant_name.trim(),
-        restaurant_address: dbSettings.restaurant_address.trim(),
-        restaurant_phone: dbSettings.restaurant_phone.trim(),
-        logo_url: dbSettings.logo_url.trim(),
-        delivery_fee: dbSettings.delivery_fee.trim(),
-        min_order: dbSettings.min_order.trim(),
-        restaurant_commission_percent: dbSettings.restaurant_commission_percent.trim(),
-        payment_gateway_active: dbSettings.payment_gateway_active,
-        working_hours: dbSettings.working_hours.trim(),
-      };
-      const res = await saveDbSettings(payload);
+      const cleanService = Math.max(0, Math.min(100, Number(serviceFeePct) || 0));
+      const cleanTax = Math.max(0, Math.min(100, Number(taxFeePct) || 0));
+      const res = await saveDbSettings({
+        service_fee_percent: String(cleanService),
+        service_fee_enabled: serviceFeeEnabled ? '1' : '0',
+        tax_percent: String(cleanTax),
+        tax_enabled: taxFeeEnabled ? '1' : '0',
+      });
       if (!res.ok) {
-        setDbErr(res.error || 'فشل حفظ الإعدادات في قاعدة البيانات.');
+        setTaxErr(res.error || 'تعذر حفظ إعدادات الضرائب والرسوم.');
         return;
       }
-      if (res.settings) {
-        setDbSettings(res.settings);
-        updateRestaurantSettings({
-          whatsappNumber: res.settings.whatsapp_number,
-          heroTitleAr: res.settings.restaurant_name,
-          hotline: res.settings.restaurant_phone,
-          logoUrl: res.settings.logo_url || undefined,
-        });
-      }
-      setDbMsg('تم الحفظ بنجاح');
-      window.setTimeout(() => setDbMsg(''), 3500);
+      setTaxMsg('تم حفظ إعدادات الضرائب والرسوم وتطبيقها على الكاشير والفواتير');
+      window.setTimeout(() => setTaxMsg(''), 3500);
     } finally {
-      setDbSaving(false);
+      setTaxSaving(false);
     }
   };
 
@@ -816,12 +810,6 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
       return;
     }
     updateRestaurantSettings(partial);
-    setDbSettings((prev) => ({
-      ...prev,
-      vodafone_cash_number: vfNumber.trim(),
-      instapay_handle: instaNumber.trim(),
-      working_hours: `${openTime} - ${closeTime}`,
-    }));
     setSettingsMsg(t('تم الحفظ بنجاح', 'Payment & working hours settings saved!'));
     window.setTimeout(() => setSettingsMsg(''), 3000);
   };
@@ -1009,181 +997,114 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
 
   return (
     <div className="space-y-6">
-      {/* Core D1 Settings Form (loads from GET /api/settings, saves via POST /api/settings) */}
-      <form
-        onSubmit={handleSaveDbSettings}
-        className="space-y-4 rounded-2xl border-2 border-[#D4A43A]/45 bg-[#FFFDF9] p-5 shadow-sm"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-black text-[#12100E]">
-              {t('إعدادات المطعم الأساسية (قاعدة البيانات D1)', 'Core Restaurant Settings (D1 Database)')}
-            </h2>
-            <p className="text-[11px] font-bold text-[#12100E]/60">
-              {t(
-                'يتم تحميل هذه البيانات مباشرة من قاعدة البيانات وحفظها بشكل دائم.',
-                'Loaded directly from database and persisted permanently.'
-              )}
-            </p>
-          </div>
-          {dbLoading && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#9C6F14]">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t('جاري التحميل...', 'Loading...')}
-            </span>
-          )}
-        </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('رقم الواتساب', 'WhatsApp Number')}
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={dbSettings.whatsapp_number}
-              onChange={(e) => setDbSettings((p) => ({ ...p, whatsapp_number: e.target.value }))}
-              placeholder="01034285561"
-              className="gb-input font-mono-num text-left"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('اسم المطعم', 'Restaurant Name')}
-            </label>
-            <input
-              type="text"
-              value={dbSettings.restaurant_name}
-              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_name: e.target.value }))}
-              className="gb-input"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('رقم الموبايل / الخط الساخن', 'Phone / Hotline')}
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={dbSettings.restaurant_phone}
-              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_phone: e.target.value }))}
-              className="gb-input font-mono-num text-left"
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-bold">
-              {t('عنوان المطعم', 'Restaurant Address')}
-            </label>
-            <input
-              type="text"
-              value={dbSettings.restaurant_address}
-              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_address: e.target.value }))}
-              className="gb-input"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('مواعيد العمل', 'Working Hours')}
-            </label>
-            <input
-              type="text"
-              dir="ltr"
-              value={dbSettings.working_hours}
-              onChange={(e) => setDbSettings((p) => ({ ...p, working_hours: e.target.value }))}
-              placeholder="11:00 - 02:00"
-              className="gb-input text-left"
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-bold">
-              {t('رابط اللوجو', 'Logo URL')}
-            </label>
-            <input
-              type="text"
-              dir="ltr"
-              value={dbSettings.logo_url}
-              onChange={(e) => setDbSettings((p) => ({ ...p, logo_url: e.target.value }))}
-              placeholder="/api/image/..."
-              className="gb-input text-left"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('بوابة الدفع المفعلة', 'Active Payment Gateway')}
-            </label>
-            <select
-              value={dbSettings.payment_gateway_active || 'manual'}
-              onChange={(e) => setDbSettings((p) => ({ ...p, payment_gateway_active: e.target.value }))}
-              className="gb-input"
-            >
-              <option value="manual">{t('يدوي (كاش / تحويل)', 'Manual (Cash / Transfer)')}</option>
-              <option value="paymob">Paymob</option>
-              <option value="fawry">Fawry</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('سعر التوصيل الافتراضي (ج)', 'Default Delivery Fee (EGP)')}
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="0.5"
-              value={dbSettings.delivery_fee}
-              onChange={(e) => setDbSettings((p) => ({ ...p, delivery_fee: e.target.value }))}
-              className="gb-input font-mono-num"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('الحد الأدنى للطلب (ج)', 'Minimum Order (EGP)')}
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="1"
-              value={dbSettings.min_order}
-              onChange={(e) => setDbSettings((p) => ({ ...p, min_order: e.target.value }))}
-              className="gb-input font-mono-num"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold">
-              {t('نسبة المطعم (%)', 'Restaurant Commission (%)')}
-            </label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.5"
-              value={dbSettings.restaurant_commission_percent}
-              onChange={(e) => setDbSettings((p) => ({ ...p, restaurant_commission_percent: e.target.value }))}
-              className="gb-input font-mono-num"
-            />
-          </div>
-        </div>
-
-        {dbMsg && (
-          <p className="rounded-xl bg-[#1B6B3A]/10 px-4 py-2 text-xs font-black text-[#1B6B3A]">
-            {dbMsg}
-          </p>
-        )}
-        {dbErr && (
-          <p className="rounded-xl bg-[#9E1C22]/10 px-4 py-2 text-xs font-black text-[#9E1C22]">
-            {dbErr}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={dbSaving || dbLoading}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#0D0C0B] px-8 py-3 text-xs font-black text-[#D4A43A] hover:bg-[#1E1B18] disabled:opacity-60"
+      {/* Owner-only Tax & Service Settings (الضرائب والرسوم) */}
+      {isOwner && (
+        <form
+          onSubmit={handleSaveOwnerTaxes}
+          className="space-y-4 rounded-2xl border-2 border-[#D4A43A]/60 bg-[#FFFDF9] p-5 shadow-sm"
         >
-          {dbSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-          {dbSaving ? t('جاري الحفظ...', 'Saving...') : t('حفظ الإعدادات الأساسية', 'Save Core Settings')}
-        </button>
-      </form>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-black text-[#12100E]">
+                <ShieldCheck className="h-4.5 w-4.5 text-[#9C6F14]" />
+                <span>{t('الضرائب والرسوم (للمالك فقط)', 'Taxes & Service Fees (Owner Only)')}</span>
+              </h2>
+              <p className="text-[11px] font-bold text-[#12100E]/60">
+                {t(
+                  'عند إلغاء التفعيل أو تعيين النسبة 0، يختفي البند تلقائياً من شاشة الكاشير والفاتورة المطبوعة.',
+                  'When disabled or set to 0%, the fee is hidden from both POS and printed bills.'
+                )}
+              </p>
+            </div>
+            <span className="rounded-xl bg-[#0D0C0B] px-3 py-1 text-[11px] font-black text-[#D4A43A]">
+              admin@elmotam.com
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* ضريبة الخدمة % */}
+            <div className="space-y-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-black text-[#12100E]">
+                  {t('ضريبة الخدمة %', 'Service Fee %')}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setServiceFeeEnabled((v) => !v)}
+                  className={`rounded-xl px-3 py-1.5 text-[11px] font-black transition ${
+                    serviceFeeEnabled
+                      ? 'bg-[#1B6B3A] text-white'
+                      : 'bg-[#9E1C22]/15 text-[#9E1C22]'
+                  }`}
+                >
+                  {serviceFeeEnabled ? t('مفعلة ✓ (اضغط للإلغاء)', 'Enabled ✓') : t('ملغاة ✕ (اضغط للتفعيل)', 'Disabled ✕')}
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                disabled={!serviceFeeEnabled}
+                value={serviceFeePct}
+                onChange={(e) => setServiceFeePct(e.target.value)}
+                className="gb-input font-mono-num disabled:opacity-50"
+              />
+            </div>
+
+            {/* الضريبة % */}
+            <div className="space-y-2 rounded-xl border border-[#12100E]/10 bg-[#FAF6EE] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-black text-[#12100E]">
+                  {t('الضريبة %', 'Tax %')}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setTaxFeeEnabled((v) => !v)}
+                  className={`rounded-xl px-3 py-1.5 text-[11px] font-black transition ${
+                    taxFeeEnabled
+                      ? 'bg-[#1B6B3A] text-white'
+                      : 'bg-[#9E1C22]/15 text-[#9E1C22]'
+                  }`}
+                >
+                  {taxFeeEnabled ? t('مفعلة ✓ (اضغط للإلغاء)', 'Enabled ✓') : t('ملغاة ✕ (اضغط للتفعيل)', 'Disabled ✕')}
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                disabled={!taxFeeEnabled}
+                value={taxFeePct}
+                onChange={(e) => setTaxFeePct(e.target.value)}
+                className="gb-input font-mono-num disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          {taxMsg && (
+            <p className="rounded-xl bg-[#1B6B3A]/10 px-4 py-2 text-xs font-black text-[#1B6B3A]">
+              {taxMsg}
+            </p>
+          )}
+          {taxErr && (
+            <p className="rounded-xl bg-[#9E1C22]/10 px-4 py-2 text-xs font-black text-[#9E1C22]">
+              {taxErr}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={taxSaving}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#1B6B3A] px-6 py-2.5 text-xs font-black text-white hover:bg-[#15552E] disabled:opacity-60"
+          >
+            {taxSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {taxSaving ? t('جاري الحفظ...', 'Saving...') : t('حفظ الضرائب والرسوم', 'Save Taxes & Service')}
+          </button>
+        </form>
+      )}
 
       <form onSubmit={handleSaveGeneral} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Payments & Wallets */}
@@ -1196,10 +1117,14 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
           <div className="space-y-3 border-t border-[#12100E]/10 pt-3">
             <div className="grid grid-cols-2 gap-2 text-xs font-bold">
               {[
-                { key: 'cash' as const, label: t('كاش عند الاستلام', 'Cash on Delivery') },
-                { key: 'vodafone_cash' as const, label: t('فودافون كاش', 'Vodafone Cash') },
-                { key: 'instapay' as const, label: t('إنستا باي', 'InstaPay') },
-                { key: 'online_card' as const, label: t('دفع بالفيزا أونلاين', 'Online Card') },
+                { key: 'cash' as const, label: t('كاش عند الاستلام', 'Cash on Delivery'), icon: null },
+                { key: 'vodafone_cash' as const, label: t('فودافون كاش', 'Vodafone Cash'), icon: null },
+                { key: 'instapay' as const, label: t('إنستا باي', 'InstaPay'), icon: null },
+                {
+                  key: 'online_card' as const,
+                  label: t('دفع بالفيزا', 'Visa / Card'),
+                  icon: <CreditCard className="h-4 w-4 shrink-0 text-[#9C6F14]" />,
+                },
               ].map((pm) => (
                 <label
                   key={pm.key}
@@ -1213,6 +1138,7 @@ export function AdminSettingsOpsPanel({ onCredentialsUpdated }: AdminSettingsOps
                     }
                     className="accent-[#0D0C0B]"
                   />
+                  {pm.icon}
                   <span>{pm.label}</span>
                 </label>
               ))}

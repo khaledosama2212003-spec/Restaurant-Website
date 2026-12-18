@@ -14,7 +14,9 @@ import {
 
 export const DEFAULT_POS_SETTINGS: PosSettings = {
   servicePercent: 12,
+  serviceEnabled: true,
   taxPercent: 14,
+  taxEnabled: true,
   deliveryCommissionType: 'percent',
   deliveryCommissionValue: 10,
   deliveryCommissionBase: 'total',
@@ -50,8 +52,10 @@ export function computeOrderTotals(
         : Math.min(subtotal, discount.value);
   }
   const afterDiscount = Math.max(0, subtotal - discountAmount);
-  const servicePercent = type === 'hall' ? Number(settings.servicePercent ?? 12) : 0;
-  const taxPercent = type === 'hall' ? Number(settings.taxPercent ?? 14) : 0;
+  const serviceEnabled = settings.serviceEnabled !== false;
+  const taxEnabled = settings.taxEnabled !== false;
+  const servicePercent = type === 'hall' && serviceEnabled ? Math.max(0, Number(settings.servicePercent ?? 12)) : 0;
+  const taxPercent = type === 'hall' && taxEnabled ? Math.max(0, Number(settings.taxPercent ?? 14)) : 0;
   const serviceAmount = Math.round(afterDiscount * (servicePercent / 100) * 100) / 100;
   const taxAmount = Math.round((afterDiscount + serviceAmount) * (taxPercent / 100) * 100) / 100;
   const total = Math.round((afterDiscount + serviceAmount + taxAmount) * 100) / 100;
@@ -164,6 +168,20 @@ async function posPost(url: string, body: any): Promise<{ ok: boolean; data?: an
 
 export const apiSavePosOrder = (order: PosOrder, isNew = false) =>
   posPost('/api/pos/orders', { order, isNew });
+
+export const apiClosePosOrder = (order: PosOrder) =>
+  posPost('/api/pos/close-order', {
+    orderId: order.id,
+    order,
+    payments: order.payments,
+    paidBills: order.paidBills,
+  });
+
+export const apiCancelPosOrder = (order: PosOrder, status: 'voided' | 'cancelled' = 'voided') =>
+  posPost('/api/pos/cancel-order', { orderId: order.id, order, status });
+
+export const apiReleasePosTable = (tableId: string) =>
+  posPost('/api/pos/release-table', { tableId });
 
 export const apiSavePosTable = (table: Partial<PosTable>) =>
   posPost('/api/pos/tables', table);
